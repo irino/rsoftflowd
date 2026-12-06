@@ -67,8 +67,7 @@ once per clone (from the top of the repository):
 git config core.hooksPath .githooks
 ```
 
-The hook also keeps its earlier check of the clang-format of the staged C
-changes. `git commit --no-verify` skips it for one commit; CI still runs.
+`git commit --no-verify` skips it for one commit; CI still runs.
 
 ## Differences from the C version
 

@@ -66,9 +66,7 @@ Rust のソースを変える commit のたびに実行するには、clone ご�
 git config core.hooksPath .githooks
 ```
 
-このフックは、ステージした C の変更の clang-format 検査(従来からの検査)も
-そのまま行います。`git commit --no-verify` で 1 回の commit だけ省略できます。
-CI は実行されます。
+`git commit --no-verify` で 1 回の commit だけ省略できます。CI は実行されます。
 
 ## C 版との違い
 

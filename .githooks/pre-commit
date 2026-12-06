@@ -1,0 +1,24 @@
+#!/bin/sh
+# For a commit that changes the source of the Rust version, run the same
+# checks as the CI job "rust": cargo fmt, clippy and the tests.
+# They run on the working tree, so changes that are not staged are checked.
+# Enable once per clone:  git config core.hooksPath .githooks
+# Skip them for one commit:  git commit --no-verify  (CI still runs)
+
+# Only a commit of the source needs the checks.
+rust_pattern='^(src/|tests/|build\.rs$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
+if git diff --cached --name-only | grep -Eq "$rust_pattern"; then
+  command -v cargo >/dev/null 2>&1 || {
+    echo "pre-commit: cargo not found (see README.en.md)" >&2
+    exit 1
+  }
+  echo "pre-commit: the commit changes the Rust version; running its checks"
+  cd "$(git rev-parse --show-toplevel)" &&
+    cargo fmt --check &&
+    cargo clippy --all-targets -- -D warnings &&
+    cargo test || {
+    echo "pre-commit: the checks of the Rust version failed" >&2
+    echo "Fix them, or skip them with: git commit --no-verify" >&2
+    exit 1
+  }
+fi
