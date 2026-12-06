@@ -1,0 +1,4 @@
+/target/
+__pycache__/
+# The test programs (softflowd-tools), checked out by CI or by hand
+/tools/
