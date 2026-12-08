@@ -40,7 +40,7 @@ mod tests {
     fn usage_text_is_the_text_of_c() {
         let text = usage_text();
         assert!(text.starts_with("Usage: rsoftflowd [options] [bpf_program]\n"));
-        assert!(text.contains("This is rsoftflowd version 0.1.0. Valid commandline options:\n"));
+        assert!(text.contains("This is rsoftflowd version 1.0.0. Valid commandline options:\n"));
         assert!(!text.contains("{prog}") && !text.contains("{version}"));
         assert_eq!(text.lines().count(), 70);
         assert!(text.ends_with("(default     60)\n\n"));

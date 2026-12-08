@@ -1,6 +1,6 @@
 # C and Rust functions: correspondence
 
-Each function of the C sources in the top-level directory (without `softflowctl.c`, `softflowd_collector.c` and `compat/`, found with `ctags`) and the function of `rust/src/` that does its work. The Rust names follow the C names where the structure is the same; the rest is listed with the reason. The `Original:` lines in the doc comments of the Rust source name the C function.
+Each function of the C sources in the top-level directory of softflowd (without `softflowctl.c`, `softflowd_collector.c` and `compat/`, found with `ctags`) and the function of `src/` that does its work. The Rust names follow the C names where the structure is the same; the rest is listed with the reason. The `Original:` lines in the doc comments of the Rust source name the C function.
 
 | | Meaning | Count |
 |---|---|---|

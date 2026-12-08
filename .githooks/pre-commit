@@ -9,7 +9,7 @@
 rust_pattern='^(src/|tests/|build\.rs$|Cargo\.(toml|lock)$|rust-toolchain\.toml$)'
 if git diff --cached --name-only | grep -Eq "$rust_pattern"; then
   command -v cargo >/dev/null 2>&1 || {
-    echo "pre-commit: cargo not found (see README.en.md)" >&2
+    echo "pre-commit: cargo not found (see README.md)" >&2
     exit 1
   }
   echo "pre-commit: the commit changes the Rust version; running its checks"

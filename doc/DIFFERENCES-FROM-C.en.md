@@ -2,9 +2,9 @@
 
 This is the record of the work: how each difference was found, fixed and
 checked.  The differences that remain are in the section "Differences from the
-C version" of [../README.en.md](../README.en.md).
+C version" of [../README.md](../README.md).
 
-Status of `rust/` compared with the C version of this tree.  Every item says
+Status of rsoftflowd compared with the C version (softflowd).  Every item says
 how it was found:
 
 - **measured**: found by running both binaries.
@@ -86,14 +86,14 @@ changes when a patch is applied.
 | D57 | `-M` (threaded export): C starts a packet processing thread and one thread per export (`use_thread` in `softflowd.c`, `expire.c`); Rust exported in the calling thread | 2026-12-05 | fixed | rsoftflowd: Add the export thread of -M | 2026-12-05. With `-M` one export thread starts after the fork of a daemon (`exporter/export_worker.rs`). It owns the sockets and a copy of the parameters; the flows that expire are moved to it (`Vec<Flow>`, no copy of a flow) in a queue of 16 batches, so the datagrams leave in the order of the batches, and the counters are published with atomic stores once per batch (no lock). Differences from C that remain: one thread for all the exports, not one per export (C does not keep the order of the datagrams); the packet thread is always on (C has it only with `-M`, Rust always reads the packets in its own thread); PSAMP is sent from the packet path as in C, so `-M` has no effect on it; the statistics asked for through the control socket do not count the batches that are still queued; `-g` prints `n/a with threaded export` as C (D27). Checked by `tests/export_worker.rs`: the datagrams (all bytes that do not change between two runs without `-M`) and the line `Flows exported` are the same with and without `-M`, at the end of a file and with `-m 5` (forced expiries, the queue fills up); the test fails when the thread is not waited for. Measured on one core (30e4 flows, 18e5 packets, `-g`): the export is 8.8% of the CPU time, so the gain of a second core is at most about 9% in this case |
 | D58 | `-e` with a name that has IPv4 and IPv6 addresses, and `-e` as the source address: Rust kept the first address only (one family of the option record was zero), and did not bind the export socket to it | 2026-12-05 | fixed | rsoftflowd: Use all the addresses of -e, and bind the export socket to the first that works, as C does | 2026-12-05, found with the question about `enc_exporterAddress()`. C keeps the list of `getaddrinfo()` (`option.exporterAddr`): each address field of the IPFIX option record takes the first address of its family, and `connsock()` binds the socket to the first address that can be bound (none that can: the socket is used as it is). Checked with `-r` and `-a -v 10`: `-e 127.0.0.2` and `-e localhost` give the same datagrams in C and Rust (the one byte that differs, at the offset 345, differs between two runs of C as well) and the source address 127.0.0.2 and 127.0.0.1. The IPv6 destination and the name with two families could not be run here (the sandbox has no IPv6); they are covered by the unit tests |
 | D59 | SIGSEGV: a daemon of C logs `Exiting immediately on unexpected signal 11` and exits with status 0 (`sighand_other()` in `daemon_setup.c`); Rust has no such handler | 2026-12-05 | accepted |  | 2026-12-05, decided by the author: the handler cannot be written without `unsafe`, and the crates forbid it (`#![forbid(unsafe_code)]` in `lib.rs` and the three programs). `signal-hook` refuses SIGSEGV (it is in its list of forbidden signals), and `sigaction()` and `signal()` of `nix` are `unsafe fn`. In safe Rust SIGSEGV comes only from a fault of a C library (libpcap, libzmq) or a stack overflow; then the program ends by the signal, with the status and the messages of the runtime, not with 0 and the line in the log |
-| D60 | `-v ntopng-json`: C has the old JSON export for ntopng 5.x or earlier (`./configure --enable-ntopng-json`, with `--enable-ntopng`; `compat/ntopng-json.c`); Rust does not have it | 2026-12-05 | accepted |  | 2026-12-05, decided by the author: it is an old implementation that stays only in C. `rsoftflowd -v ntopng-json` refuses the version (`Invalid NetFlow version`, exit status 1); `ntopng-json` is not in `rust/src`. `-v ntopng` (zeromq) is in both |
+| D60 | `-v ntopng-json`: C has the old JSON export for ntopng 5.x or earlier (`./configure --enable-ntopng-json`, with `--enable-ntopng`; `compat/ntopng-json.c`); Rust does not have it | 2026-12-05 | accepted |  | 2026-12-05, decided by the author: it is an old implementation that stays only in C. `rsoftflowd -v ntopng-json` refuses the version (`Invalid NetFlow version`, exit status 1); `ntopng-json` is not in `src`. `-v ntopng` (zeromq) is in both |
 | D30 | The flows left in the table were not exported at shutdown (SIGINT, SIGTERM, `softflowctl shutdown`) | 2026-11-15 | fixed | Export the flows left in the table at shutdown again | 2026-11-15, compat item "live on lo, burst over -m 10" (60 of 60 records; 50 or less before) |
 | D31 | Both ends with the same address (as on `lo`): C makes one Biflow, Rust makes two flows | 2026-11-15 | fixed | Handle same-address Biflow in FlowKey::canonical() using port comparison | 2026-11-15, unit test `test_d31_same_address_biflow` (fails on old code) |
-| R1 | `rust/AGENTS.md` does not match the repository | 2026-11-02 | fixed | 0006 Update AGENTS.md and the README of the Rust version to the current policy | 2026-11-02, read against the repository |
+| R1 | `AGENTS.md` does not match the repository | 2026-11-02 | fixed | 0006 Update AGENTS.md and the README of the Rust version to the current policy | 2026-11-02, read against the repository |
 | R2 | No Rust job in CI | 2026-11-02 | fixed | 0004 Add a CI job that checks the format, clippy and the tests of the Rust version | 2026-11-02, the commands run locally on a clean checkout |
 | R3 | `cargo fmt --check` fails | 2026-11-02 | fixed | 0002 Format the Rust version with cargo fmt | 2026-11-02, local |
 | R4 | `cargo clippy -D warnings` fails (20 warnings) | 2026-11-02 | fixed | 0003 Fix the warnings of clippy in the Rust version | 2026-11-02, local |
-| R5 | `cargo doc -D warnings` fails | 2026-11-02 | fixed | Escape unresolved link in rust/src/opts.rs | 2026-11-11, cargo doc passes |
+| R5 | `cargo doc -D warnings` fails | 2026-11-02 | fixed | Escape unresolved link in src/opts.rs | 2026-11-11, cargo doc passes |
 | R6 | The main part of the daemon is in the binary | 2026-11-02 | fixed | Split main() into functions (targets, capture, signals, loop) | cargo test, fmt, clippy -D warnings pass |
 | R6-1 | accumulate_stats() moved to stats.rs (part of R6) | 2026-11-11 | fixed | Move accumulate_stats() to stats.rs | cargo test, fmt, clippy -D warnings pass |
 | R6-2 | Expiry code moved to expire.rs (part of R6) | 2026-11-12 | fixed | Move expiry code to expire.rs | cargo test, fmt, clippy -D warnings pass |
@@ -103,7 +103,7 @@ changes when a patch is applied.
 | R7 | `unsafe` in 22 lines | 2026-11-02 | fixed | Replace static mut and raw pointer with safe code in export.rs and psamp.rs | cargo test, fmt, clippy -D warnings pass |
 | R7-1 | Replace the clock() calls with a safe CPU clock helper (part of R7) | 2026-11-14 | fixed | Replace clock() with nix clock_gettime CPU clock helper | cargo test, fmt, clippy -D warnings pass |
 | R7-3 | Remove the last unsafe code: signals, geteuid and SO_BINDTODEVICE (part of R7) | 2026-11-14 | fixed | Remove last unsafe code using signal-hook and nix setsockopt, and add #![forbid(unsafe_code)] | cargo test, fmt, clippy -D warnings pass |
-| R8 | `rust/tests/run_compat_tests.py` and `rust/doc/test.ja.md` duplicate the tools | 2026-11-02 | fixed | Delete `rust/tests/run_compat_tests.py` and `rust/doc/test.ja.md`; tools: Delete tools/deprecated/benchmark_export.sh | 2026-12-05: the two files of `rust/` were deleted earlier. Outside `rust/`: `tools/deprecated/benchmark_export.sh` is deleted (nothing in the tree used it, and `softflowd_bench.py` does its work); `tools/deprecated/collector.pl` stays, as decided by the author (an old file of the project that the author took over; `tools/README.md` documents it as deprecated) |
+| R8 | `tests/run_compat_tests.py` and `doc/test.ja.md` duplicate the tools | 2026-11-02 | fixed | Delete `tests/run_compat_tests.py` and `doc/test.ja.md`; tools: Delete tools/deprecated/benchmark_export.sh | 2026-12-05: the two files of rsoftflowd were deleted earlier. Outside rsoftflowd, in softflowd-tools: `tools/deprecated/benchmark_export.sh` is deleted (nothing in the tree used it, and `softflowd_bench.py` does its work); `tools/deprecated/collector.pl` stays, as decided by the author (an old file of the project that the author took over; `tools/README.md` documents it as deprecated) |
 | R9 | CI fails when the stable Rust gets newer: new clippy lints (`collapsible_if`, `manual_is_multiple_of`) | 2026-11-02 (the log of the `rust` job) | fixed | 0008 Fix the clippy findings of Rust 1.91 and require Rust 1.88; 0009 Pin the Rust version of the Rust version and let CI use it | 2026-11-02, the three cargo commands of the CI job with Rust 1.91.1: fmt, clippy and 18 tests pass; the CI job itself has not run yet |
 | R10 | Nothing checks the Rust version before a commit | 2026-11-02 | fixed | 0010 Add the checks of the Rust version to the pre-commit hook | 2026-11-02, tried in a scratch clone (see the text of R10) |
 
@@ -216,7 +216,7 @@ With `-d`, messages go to stderr as plain text without timestamp or level prefix
 
 | C Message / Format | C Level | Rust Message / Format | Rust Level |
 |---|---|---|---|
-| `%s v%s starting data collection` | `LOG_NOTICE` | `rsoftflowd v0.1.0 starting data collection` | `log::info!` |
+| `%s v%s starting data collection` | `LOG_NOTICE` | `rsoftflowd v1.0.0 starting data collection` | `log::info!` |
 | `Exporting flows from %s to [%s]:%s` | `LOG_NOTICE` | `Exporting flows from {} to [{}]:{}` | `log::info!` |
 | `Shutting down after pcap EOF` | `LOG_NOTICE` | `Shutting down after pcap EOF` | `log::info!` |
 | `Shutting down on user request` | `LOG_WARNING` | `Shutting down on user request` | `log::warn!` |
@@ -659,13 +659,13 @@ texts, was the interim state of the mixed plan).  D3 had been fixed first (exit
 status 1); the grammar was tested as D34; the texts were made like C on
 2026-11-24:
 
-- `rust/src/usage.txt` is the standard error of `softflowd -h` of C (default
+- `src/usage.txt` is the standard error of `softflowd -h` of C (default
   build: `-M` and `-S` present, no ntopng); only the program name and the
   version are placeholders.  It is **generated** by `tools/gen_usage_rs.py`:
-  run it again when an option of C changes.  `rust/src/usage.rs` has
+  run it again when an option of C changes.  `src/usage.rs` has
   `usage_text()`, `print_usage()` and `die_usage(message)` (message, usage,
   exit 1).
-- `rust/src/cli_errors.rs` (`parse_daemon_args_or_exit()`) turns the clap
+- `src/cli_errors.rs` (`parse_daemon_args_or_exit()`) turns the clap
   errors into the texts of C.  It is a module of its own because `build.rs`
   includes `opts.rs` alone, so `opts.rs` cannot refer to `crate::...`.  An
   option that takes a value takes the next word also when it begins with `-`
@@ -685,7 +685,7 @@ status 1); the grammar was tested as D34; the texts were made like C on
 
 *Test:* `tests/cli_errors.rs` fails with the old code.  *Table:* the exact
 first line and exit status of C and of Rust for each case are in
-`rust/doc/CLI-PARITY-CASES.md` (made by `tools/gen_cli_parity_cases.py`; a
+`doc/CLI-PARITY-CASES.md` (made by `tools/gen_cli_parity_cases.py`; a
 difference in the table is a row here).  *Gate:* the 66 entries of
 single cases are deleted; the entries `SUM` and D34 were left until D34 was fixed (the entry of D44 was deleted when D44 was fixed, and `SUM` went from 11 to 10), and are deleted now: the gate has no entry.
 
@@ -708,13 +708,13 @@ single cases are deleted; the entries `SUM` and D34 were left until D34 was fixe
 
 **Design of the change (2026-11-15, written for the implementer).**
 
-*File:* `rust/src/bin/rsoftflowd.rs`, the end of `main` (`if tracker.param.gauge_clock {`).
+*File:* `src/bin/rsoftflowd.rs`, the end of `main` (`if tracker.param.gauge_clock {`).
 
 *What C does* (`softflowd.c:535-545`): it prints `cpu clocks: N`, and then, if `-M` is given, the line `cpu clocks (export): n/a with threaded export`; without `-M` it prints `cpu clocks (export): N (K calls)`.  The Rust version accepts `-M` (`args.use_thread`) but exports in the calling thread, and always prints the number.
 
 *Change:* in the `if tracker.param.gauge_clock` block, print `cpu clocks (export): n/a with threaded export` when `args.use_thread` is true, and the existing line otherwise.  Do not change anything else (keep `eprintln!`; the stream is not part of this item).
 
-*Tests:* an integration test in `rust/tests/integration_tests.rs`: run `rsoftflowd -r <pcap> -g -M -n 127.0.0.1:<port>`; stderr contains `cpu clocks (export): n/a with threaded export` and no `calls)`; without `-M` it contains `calls)`.  It fails on the old code.
+*Tests:* an integration test in `tests/integration_tests.rs`: run `rsoftflowd -r <pcap> -g -M -n 127.0.0.1:<port>`; stderr contains `cpu clocks (export): n/a with threaded export` and no `calls)`; without `-M` it contains `calls)`.  It fails on the old code.
 
 *Gate:* delete the entry `D27` of `tools/gate_expected.json`; the compat items "cpu clocks of -g -M" (and "live on lo, cpu clocks of -g -M") are MATCHED; "cpu clocks of -g" stays MATCHED.  Set the row of D27 to `fixed` in both documents.
 
@@ -743,7 +743,7 @@ SIGTERM and SIGUSR1 are the same as C.
 
 **Design of the change (2026-11-15, written for the implementer).**  Six small edits; each one is a line or a few lines.  After each edit run the compat items named below.
 
-1. *`timeouts` reply* (`rust/src/control.rs`, the code that writes `tcp = 3600 ...`): write the eight lines of C (`stats.c:258-267`), exactly (`%d` is the value in seconds; the text before it is padded with spaces to the right edge):
+1. *`timeouts` reply* (`src/control.rs`, the code that writes `tcp = 3600 ...`): write the eight lines of C (`stats.c:258-267`), exactly (`%d` is the value in seconds; the text before it is padded with spaces to the right edge):
 ```
            TCP timeout: 3600s
   TCP post-RST timeout: 120s
@@ -783,7 +783,7 @@ program runs as root or not.
 
 - Measured: the test fails, as root, with `Shutting down after pcap EOF` as the
   first line.  `rsoftflowd -d -r FILE -n 127.0.0.1:9` gives: `Shutting down
-  after pcap EOF`, `Dropped privileges to nobody`, `rsoftflowd v0.1.0
+  after pcap EOF`, `Dropped privileges to nobody`, `rsoftflowd v1.0.0
   starting data collection`, ...; C gives `starting data collection` first.
 - Source: the capture thread of `-r` is started before `run_main_loop()`
   writes `starting data collection` (`rsoftflowd.rs:354`), and it logs
@@ -856,7 +856,7 @@ port 53 and `127.0.0.1` port 40000) are one Biflow, as in C (RFC 5103).
 **Context**
 
 - Measured (`http.cap -v 10 -a -e 192.0.2.1`): bytes 380-383 and 400-403 of the first datagram: C `c0 00 02 01`, Rust zeros.
-- Source: `rust/src/exporter/export_common.rs`, `send_ipfix_flows()`: after the interface name the record gets `packet.extend_from_slice(&[0u8; 40]);` (4 + 16 + 4 + 16 bytes).  `enc_exporterAddress()` (line 253) already knows how to write the address and is not used here.  C: `enc_exporterAddress()` in `export.c` writes the first address of the right family.
+- Source: `src/exporter/export_common.rs`, `send_ipfix_flows()`: after the interface name the record gets `packet.extend_from_slice(&[0u8; 40]);` (4 + 16 + 4 + 16 bytes).  `enc_exporterAddress()` (line 253) already knows how to write the address and is not used here.  C: `enc_exporterAddress()` in `export.c` writes the first address of the right family.
 - *Change:* replace the 40 zero bytes by four fields in the order of the option template (130/4, 131/16, 403/4, 404/16), each filled by the rule above.
 
 
@@ -927,7 +927,7 @@ A flow that is idle is exported at the same time as in C (to the second that the
 **Context**
 
 - Measured, 6 runs: `A at 3.0 s, B at 2.3 s`; `A 4.0, B 3.2`; `A 3.0, B 2.2`; MATCHED in some runs (`A 5.0, B 4.9`).  A is always a whole second, B is earlier by a part of a second.
-- Not the cause: the periodic scan of the main loop (removed in the same patch, as C scans only when `next_expire() == 0`).  To read: the clock that C uses in `next_expire()` and `check_expired()` (`expire.c`), against `next_expire_is_now()` and `scan_expiries()` in `rust/src/expire.rs`, and the clustering of expiries by `-t expint`.  Claude should do this item.
+- Not the cause: the periodic scan of the main loop (removed in the same patch, as C scans only when `next_expire() == 0`).  To read: the clock that C uses in `next_expire()` and `check_expired()` (`expire.c`), against `next_expire_is_now()` and `scan_expiries()` in `src/expire.rs`, and the clustering of expiries by `-t expint`.  Claude should do this item.
 
 ## Quality gate and tests (2026-11-15)
 
@@ -943,7 +943,7 @@ tools/softflowd_test_suite.py gate --rust-dir rust -- \
     --collector python --no-benchmark --no-gauge-clock
 ```
 
-It runs `softflowd_test.py --strict`, then `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` in `rust/`, and prints one last line, `GATE: PASS ...` or `GATE: FAIL ...`.  `--from-log FILE` judges a saved output; `--report FILE` writes JSON.  The rules, in `tools/softflowd_test_gate.py` and `tools/gate_expected.json`:
+It runs `softflowd_test.py --strict`, then `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` in `rust/` (this repository), and prints one last line, `GATE: PASS ...` or `GATE: FAIL ...`.  `--from-log FILE` judges a saved output; `--report FILE` writes JSON.  The rules, in `tools/softflowd_test_gate.py` and `tools/gate_expected.json`:
 
 | Class | Meaning | Gate |
 |---|---|---|
@@ -953,7 +953,7 @@ It runs `softflowd_test.py --strict`, then `cargo fmt --check`, `cargo clippy -D
 | STALE | an entry that no line matched: the difference is gone | **fails**: the patch that fixed it must delete the entry |
 | DOCS | an entry whose row here is missing or is `fixed` | **fails** |
 
-So a patch that fixes an item must: delete its entry from `gate_expected.json`, set the row of the item to `fixed` in **both** documents, and add a test that fails on the old code.  A patch that breaks something else gives an UNEXPECTED line.  Claude's review of a patch is: (1) `git am` applies; (2) `GATE: PASS` with the entries of the item deleted; (3) only the files named in the design were changed, and the diff is small; (4) the new test fails when `src/` is reverted (`git stash -- rust/src`); (5) the rows of both documents are updated; (6) the commit message says what and why.
+So a patch that fixes an item must: delete its entry from `gate_expected.json`, set the row of the item to `fixed` in **both** documents, and add a test that fails on the old code.  A patch that breaks something else gives an UNEXPECTED line.  Claude's review of a patch is: (1) `git am` applies; (2) `GATE: PASS` with the entries of the item deleted; (3) only the files named in the design were changed, and the diff is small; (4) the new test fails when `src/` is reverted (`git stash -- src`); (5) the rows of both documents are updated; (6) the commit message says what and why.
 
 ### Tests to add (proposals, in the order of value)
 
@@ -971,9 +971,9 @@ So a patch that fixes an item must: delete its entry from `gate_expected.json`, 
 IDs R1 to R8 of the Status table.  The state is the one on the "Measured on"
 date.
 
-- **R1**: `rust/AGENTS.md` says Conventional Commits, no `unsafe`, and
+- **R1**: `AGENTS.md` says Conventional Commits, no `unsafe`, and
   mentions `reference/` and goflowd.  The commit style here is not
-  Conventional Commits, `unsafe` is used (R7) and `rust/reference/` does not
+  Conventional Commits, `unsafe` is used (R7) and `reference/` does not
   exist.
 - **R2**: `.github/workflows/build.yml` has no Rust job.  The Rust build was
   only run by `compat`.
@@ -986,12 +986,12 @@ date.
 - **R7**: `unsafe` appears in 22 lines (`rsoftflowd.rs` 7, `export.rs` 12,
   `psamp.rs` 1, `lib.rs` 1, `net_util_unsafe.rs` 1; the word may be in a
   comment).
-- **R8**: `rust/tests/run_compat_tests.py` (480 lines) and `rust/doc/test.ja.md`
+- **R8**: `tests/run_compat_tests.py` (480 lines) and `doc/test.ja.md`
   were the prototype of `tools/softflowd_test.py`.  Both files have been
-  deleted, so the `rust/` part is fixed.  Whether other scripts in `tools/`
+  deleted, so the part in rsoftflowd is fixed.  Whether other scripts in `tools/`
   duplicate it was checked: only `tools/deprecated/collector.pl` and
   `tools/deprecated/benchmark_export.sh`, which `collect` and `bench` replace,
-  do.  The row is done when no file of `rust/` or `tools/` duplicates the tools,
+  do.  The row is done when no file of rsoftflowd or softflowd-tools duplicates the tools,
   except the files that the author decides to keep: `benchmark_export.sh` was
   deleted on 2026-12-05, and `collector.pl` stays.
 - **R9**: the `rust` job of CI installed the newest stable Rust, whose clippy

@@ -1,6 +1,6 @@
 # C と Rust の関数の対応
 
-トップレベルのCソース (`softflowctl.c`、`softflowd_collector.c`、`compat/` を除く。`ctags` で抽出) の各関数と、その処理を行う `rust/src/` の関数。構造が同じ所は Rust の名前を C に揃えており、それ以外は理由を書いた。Rust のソースの doc コメントの `Original:` 行が C の関数名を示す。
+softflowd のトップレベルのCソース (`softflowctl.c`、`softflowd_collector.c`、`compat/` を除く。`ctags` で抽出) の各関数と、その処理を行う `src/` の関数。構造が同じ所は Rust の名前を C に揃えており、それ以外は理由を書いた。Rust のソースの doc コメントの `Original:` 行が C の関数名を示す。
 
 | | 意味 | 件数 |
 |---|---|---|

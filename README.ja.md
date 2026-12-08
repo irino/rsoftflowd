@@ -1,5 +1,7 @@
 # rsoftflowd
 
+[English](README.md)
+
 [irino/softflowd](https://github.com/irino/softflowd)(フローベースの
 ネットワークモニタ)の Rust による書き直しです。実行ファイルは `rsoftflowd` と
 `rsoftflowctl` です。
@@ -12,9 +14,9 @@
 エクスポートします。IPv6 のフローの追跡と、IPv6 ホストへのエクスポートに
 対応しています。
 
-親ディレクトリの C 版が基準で、Rust 版はそれに合わせます(コマンドライン、
+C 版([irino/softflowd](https://github.com/irino/softflowd))が基準で、Rust 版はそれに合わせます(コマンドライン、
 エクスポートするデータグラム、制御ソケット)。残っている少数の違いは
-[C 版との違い](#c-版との違い) にあります。バージョン番号 (`0.1.0`) は C 版・C++ 版とは独立です。
+[C 版との違い](#c-版との違い) にあります。バージョン番号 (`1.0.0`) は C 版・C++ 版とは独立です。
 
 ## 関連プロジェクト: NetFlow コレクタ
 
@@ -24,7 +26,7 @@ NetFlow コレクタが必要なら、関連プロジェクト "flowd"
 
 ## ビルド
 
-Rust の版は `rust-toolchain.toml` で固定しています。`rust/` で最初に `cargo` を
+Rust の版は `rust-toolchain.toml` で固定しています。このディレクトリで最初に `cargo` を
 実行すると rustup が入れます。最低版は Rust 1.88 です。libpcap
 (`libpcap-dev`) も必要です。
 
@@ -94,11 +96,20 @@ git config core.hooksPath .githooks
 
 ## C 版との比較
 
-ツールは `../tools` にあります(Python、標準ライブラリのみ。
-[../tools/README.md](../tools/README.md) を見てください)。最上位ディレクトリで
-C 版をビルドし(`autoreconf -if; ./configure; make`、`../README.md` を参照)、
-上記のとおり Rust 版もビルドしておく必要があります。実行は最上位ディレクトリから
-行います。コマンドと、見つけた違いの記録は
+ツールは [softflowd-tools](https://github.com/irino/softflowd-tools) の
+Python プログラムです(標準ライブラリのみ。README.md を見てください)。
+[softflowd](https://github.com/irino/softflowd) リポジトリの構成を前提にしていて、そこではこのリポジトリが
+submodule の `rust/`、ツールが `tools/` です:
+
+```
+git clone --recurse-submodules https://github.com/irino/softflowd.git
+cd softflowd
+autoreconf -if; ./configure; make     # C 版
+(cd rust && cargo build --release)    # Rust 版(上記のとおり)
+```
+
+ツールは softflowd の最上位ディレクトリから実行します。以下のコマンドは
+そこでそのまま動きます。コマンドと、見つけた違いの記録は
 [doc/DIFFERENCES-FROM-C.ja.md](doc/DIFFERENCES-FROM-C.ja.md) にあります。
 
 **ゲート**は `cargo fmt --check`、`cargo clippy`、`cargo test` と、2 つのビルドの

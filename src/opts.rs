@@ -23,7 +23,7 @@ fn parse_pcap_buffer_size(value: &str) -> Result<usize, String> {
 #[command(
     name = "rsoftflowd",
     infer_long_args = true,
-    version = "0.1.0",
+    version = "1.0.0",
     about = "Traffic flow monitoring daemon rewritten in Rust",
     long_about = "rsoftflowd is a software implementation of a flow-based network traffic monitor.\n\
                   It reads network traffic and gathers information about active traffic flows. \n\
@@ -380,7 +380,7 @@ pub struct RsoftflowdArgs {
 #[derive(Parser, Debug)]
 #[command(
     name = "rsoftflowctl",
-    version = "0.1.0",
+    version = "1.0.0",
     about = "Control rsoftflowd daemon",
     long_about = "rsoftflowctl is a remote control program used to control a running rsoftflowd daemon via a Unix domain socket."
 )]

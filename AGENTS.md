@@ -1,7 +1,7 @@
 ## Project Overview
 - rsoftflowd and rsoftflowctl: the Rust version of softflowd (https://github.com/irino/softflowd).
   It exports NetFlow v1/v5/v9, IPFIX (https://datatracker.ietf.org/doc/html/rfc7011) and PSAMP.
-- The C version in the parent directory is the reference, and `cpp/` is the C++ version.
+- The C version (https://github.com/irino/softflowd) is the reference, and softflowd-cpp (https://github.com/irino/softflowd-cpp) is the C++ version.
   The Rust version follows the C version: command line, exported datagrams, control socket.
   A bug of the C version is fixed in the Rust version, not reproduced (the C++ version does the same).
 - goflowd (https://github.com/irino/goflowd) is not ported for now.
@@ -25,8 +25,8 @@
 - Pre-commit check: `git config core.hooksPath .githooks` once per clone.
   `.githooks/pre-commit` runs the three commands above for a commit that changes the source.
   Skip it for one commit with `git commit --no-verify` (CI still runs).
-- Comparison with the C version: `python3 tools/softflowd_test.py --skip-cpp`
-  (see the commands in `doc/DIFFERENCES-FROM-C.en.md`).
+- Comparison with the C version: `python3 tools/softflowd_test.py --skip-cpp`, run in the top directory of softflowd
+  (see "Comparison with the C version" in `README.md` and the commands in `doc/DIFFERENCES-FROM-C.en.md`).
 
 ## Code Style Guidelines
 - Rust Style Guideline https://doc.rust-lang.org/style-guide/
@@ -46,7 +46,7 @@
 - A patch that fixes a difference updates its row in `doc/DIFFERENCES-FROM-C.en.md` and `.ja.md`
   (status, patch number and subject, date of the check).
 - A difference that is kept on purpose (status `accepted`) is also written in the section
-  "Differences from the C version" of `README.en.md` and `README.ja.md`.
+  "Differences from the C version" of `README.md` and `README.ja.md`.
 
 ## Directory
 |Directory|Description                                                              |
@@ -60,6 +60,6 @@
 ## Issues for the AI agent
 - An Issue made with the form "AI coding task" (label `ai-task`) starts the Gemini Issue Agent
   (`.github/GEMINI-ISSUE-AGENT.en.md`, `.ja.md`).
-- The agent changes files under `rust/` only, and its pull request is reviewed and merged by the maintainer.
+- The agent changes files of this repository only, and its pull request is reviewed and merged by the maintainer.
 - Write one fix per Issue, in English, with a Goal, acceptance criteria that can be observed, and the context
   (the C file to follow, the row of `doc/DIFFERENCES-FROM-C.en.md`).

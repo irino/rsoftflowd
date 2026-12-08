@@ -3,7 +3,7 @@
 これは作業の記録です。各差分をどう見つけ、直し、確認したかを残します。
 残っている差分は [../README.ja.md](../README.ja.md) の「C 版との違い」にあります。
 
-`rust/` の現状を、この木の C 版と比べた記録です。各項目に、どう確認したかを付けます。
+rsoftflowd の現状を、C 版 (softflowd) と比べた記録です。各項目に、どう確認したかを付けます。
 
 - **実測**: 両方のバイナリを動かして確認した。
 - **ソース**: ソースやリポジトリを読んで確認した。実行はしていない。
@@ -84,14 +84,14 @@
 | D57 | `-M` (スレッド化したエクスポート): C はパケット処理スレッドとエクスポートごとのスレッドを起動する (`softflowd.c`、`expire.c` の `use_thread`)。Rust は呼び出したスレッドでエクスポートしていた | 2026-12-05 | 解消 | rsoftflowd: Add the export thread of -M | 2026-12-05。`-M` では、デーモンの fork の後にエクスポートスレッドを1本起動する (`exporter/export_worker.rs`)。スレッドはソケットとパラメータの複製を持ち、期限切れのフローは `Vec<Flow>` のまま渡される (フローのコピーなし)。キューは16バッチで、データグラムはバッチの順に出る。カウンタはバッチごとに atomic store で公開する (ロックなし)。C との違い (残るもの): エクスポートごとのスレッドではなく全体で1本 (C はデータグラムの順序を保たない)。パケットのスレッドは常に有効 (C は `-M` のときだけ。Rust は常にパケットを専用スレッドで読む)。PSAMP は C と同じくパケットの経路から送るので、`-M` は効かない。制御ソケットの `statistics` は、キューに残っているバッチを数えない。`-g` は C と同じく `n/a with threaded export` (D27)。`tests/export_worker.rs` で確認: データグラム (`-M` なしの2回の実行で変わらない全バイト) と `Flows exported` の行が、`-M` の有無で同じ。ファイルの終わりと `-m 5` (強制期限切れでキューが満杯になる) の両方で。スレッドを待たないと失敗する。1コアでの測定 (30万フロー、180万パケット、`-g`): エクスポートはCPU時間の8.8% なので、2コア目の効果はこの条件で最大9%程度 |
 | D58 | 名前が IPv4 と IPv6 の両方に解決される `-e`、および送信元アドレスとしての `-e`: Rust は最初のアドレスだけを保持し (オプションレコードの片方のファミリーは 0)、エクスポート用ソケットをそのアドレスに bind しなかった | 2026-12-05 | 解消 | rsoftflowd: Use all the addresses of -e, and bind the export socket to the first that works, as C does | 2026-12-05、`enc_exporterAddress()` の質問をきっかけに発見。C は `getaddrinfo()` のリスト (`option.exporterAddr`) を保持する。IPFIX オプションレコードの各アドレスフィールドは、そのファミリーの最初のアドレスを使い、`connsock()` は bind できた最初のアドレスにソケットを bind する (どれも bind できなければソケットはそのまま使う)。`-r` と `-a -v 10` で確認: `-e 127.0.0.2` と `-e localhost` は C と Rust で同じデータグラムになり (1バイトだけ違うが、offset 345 で、C を2回実行しても違う)、送信元アドレスは 127.0.0.2 と 127.0.0.1。IPv6 の宛先と2つのファミリーを持つ名前は、この環境に IPv6 がないため実行できず、ユニットテストで確認した |
 | D59 | SIGSEGV: C のデーモンは `Exiting immediately on unexpected signal 11` をログに書き、終了ステータス 0 で終了する (`daemon_setup.c` の `sighand_other()`)。Rust にはこのハンドラがない | 2026-12-05 | 許容 |  | 2026-12-05、作者の判断: ハンドラは `unsafe` なしでは書けず、クレートは `unsafe` を禁止している (`lib.rs` と3つのプログラムの `#![forbid(unsafe_code)]`)。`signal-hook` は SIGSEGV を拒否し (禁止シグナルの一覧にある)、`nix` の `sigaction()` と `signal()` は `unsafe fn`。安全な Rust で SIGSEGV が起きるのは、C のライブラリ (libpcap、libzmq) の不具合かスタックオーバーフローのときだけで、そのときプログラムはシグナルで終了する。ステータスとメッセージはランタイムのもので、0 とログの行にはならない |
-| D60 | `-v ntopng-json`: C には ntopng 5.x 以前向けの古い JSON エクスポートがある (`./configure --enable-ntopng-json`、`--enable-ntopng` と併用。`compat/ntopng-json.c`)。Rust にはない | 2026-12-05 | 許容 |  | 2026-12-05、作者の判断: C にだけ残る古い実装である。`rsoftflowd -v ntopng-json` はバージョンを拒否する (`Invalid NetFlow version`、終了ステータス 1)。`ntopng-json` は `rust/src` にない。`-v ntopng` (zeromq) は両方にある |
+| D60 | `-v ntopng-json`: C には ntopng 5.x 以前向けの古い JSON エクスポートがある (`./configure --enable-ntopng-json`、`--enable-ntopng` と併用。`compat/ntopng-json.c`)。Rust にはない | 2026-12-05 | 許容 |  | 2026-12-05、作者の判断: C にだけ残る古い実装である。`rsoftflowd -v ntopng-json` はバージョンを拒否する (`Invalid NetFlow version`、終了ステータス 1)。`ntopng-json` は `src` にない。`-v ntopng` (zeromq) は両方にある |
 | D30 | シャットダウン (SIGINT、SIGTERM、`softflowctl shutdown`) 時に、テーブルに残ったフローが export されなかった | 2026-11-15 | 解消 | Export the flows left in the table at shutdown again | 2026-11-15、compat の "live on lo, burst over -m 10" で 60 件中 60 件 (修正前は 50 件以下) |
 | D31 | 両端が同じアドレス (`lo` など): C は 1 つの Biflow にし、Rust は 2 つのフローにする | 2026-11-15 | 解消 | Handle same-address Biflow in FlowKey::canonical() using port comparison | 2026-11-15、統合テスト `test_d31_same_address_biflow` (旧コードで失敗) |
-| R1 | `rust/AGENTS.md` がリポジトリの実態と合わない | 2026-11-02 | 解消 | 0006 Update AGENTS.md and the README of the Rust version to the current policy | 2026-11-02、リポジトリと照合 |
+| R1 | `AGENTS.md` がリポジトリの実態と合わない | 2026-11-02 | 解消 | 0006 Update AGENTS.md and the README of the Rust version to the current policy | 2026-11-02、リポジトリと照合 |
 | R2 | CI に Rust のジョブがない | 2026-11-02 | 解消 | 0004 Add a CI job that checks the format, clippy and the tests of the Rust version | 2026-11-02、クリーンな checkout で同じコマンドをローカル実行 |
 | R3 | `cargo fmt --check` が失敗する | 2026-11-02 | 解消 | 0002 Format the Rust version with cargo fmt | 2026-11-02、ローカル |
 | R4 | `cargo clippy -D warnings` が失敗する (警告 20 件) | 2026-11-02 | 解消 | 0003 Fix the warnings of clippy in the Rust version | 2026-11-02、ローカル |
-| R5 | `cargo doc -D warnings` が失敗する | 2026-11-02 | 解消 | rust/src/opts.rs のリンク未解決をエスケープ | 2026-11-11、cargo doc 通過 |
+| R5 | `cargo doc -D warnings` が失敗する | 2026-11-02 | 解消 | src/opts.rs のリンク未解決をエスケープ | 2026-11-11、cargo doc 通過 |
 | R6 | デーモンの主処理がバイナリ側にある | 2026-11-02 | 解消 | main() を関数に分割 (targets, capture, signals, loop) | cargo test, fmt, clippy -D warnings 通過 |
 | R6-1 | accumulate_stats() を stats.rs に移動 (R6 の一部) | 2026-11-11 | 解消 | Move accumulate_stats() to stats.rs | cargo test, fmt, clippy -D warnings 通過 |
 | R6-2 | 有効期限切れ処理コードを expire.rs に移動 (R6 の一部) | 2026-11-12 | 解消 | Move expiry code to expire.rs | cargo test, fmt, clippy -D warnings 通過 |
@@ -101,7 +101,7 @@
 | R7 | `unsafe`が 22 行にある | 2026-11-02 | 解消 | Replace static mut and raw pointer with safe code in export.rs and psamp.rs | cargo test, fmt, clippy -D warnings 通過 |
 | R7-1 | clock() の呼び出しを安全な CPU クロックヘルパーに置き換え (R7 の一部) | 2026-11-14 | 解消 | clock() を nix の clock_gettime CPU クロックヘルパーに置き換え | cargo test, fmt, clippy -D warnings 通過 |
 | R7-3 | 最後の unsafe コードの削除: シグナル、geteuid、SO_BINDTODEVICE (R7 の一部) | 2026-11-14 | 解消 | signal-hook と nix setsockopt を使用して最後の unsafe コードを削除し、#![forbid(unsafe_code)] を追加 | cargo test, fmt, clippy -D warnings 通過 |
-| R8 | `rust/tests/run_compat_tests.py` と `rust/doc/test.ja.md` が tools と重複 | 2026-11-02 | 解消 | `rust/tests/run_compat_tests.py` と `rust/doc/test.ja.md` を削除; tools: Delete tools/deprecated/benchmark_export.sh | 2026-12-05: `rust/` の2ファイルは先に削除済み。`rust/` 外: `tools/deprecated/benchmark_export.sh` は削除した (ツリーのどこからも使われておらず、`softflowd_bench.py` が同じことをする)。`tools/deprecated/collector.pl` は、作者の判断で残す (作者が引き継いだプロジェクトの古いファイル。`tools/README.md` が非推奨と明記している) |
+| R8 | `tests/run_compat_tests.py` と `doc/test.ja.md` が tools と重複 | 2026-11-02 | 解消 | `tests/run_compat_tests.py` と `doc/test.ja.md` を削除; tools: Delete tools/deprecated/benchmark_export.sh | 2026-12-05: rsoftflowd の2ファイルは先に削除済み。rsoftflowd の外の softflowd-tools: `tools/deprecated/benchmark_export.sh` は削除した (ツリーのどこからも使われておらず、`softflowd_bench.py` が同じことをする)。`tools/deprecated/collector.pl` は、作者の判断で残す (作者が引き継いだプロジェクトの古いファイル。`tools/README.md` が非推奨と明記している) |
 | R9 | stable の Rust が新しくなると CI が失敗する: clippy の新しい lint (`collapsible_if`、`manual_is_multiple_of`) | 2026-11-02 (`rust` ジョブのログ) | 解消 | 0008 Fix the clippy findings of Rust 1.91 and require Rust 1.88; 0009 Pin the Rust version of the Rust version and let CI use it | 2026-11-02、Rust 1.91.1 で CI ジョブの 3 つの cargo コマンド: fmt、clippy、テスト 18 件が成功。CI のジョブ自体はまだ動かしていない |
 | R10 | commit の前に Rust 版を検査するものがない | 2026-11-02 | 解消 | 0010 Add the checks of the Rust version to the pre-commit hook | 2026-11-02、作業用の clone で確認(R10 の本文を参照) |
 
@@ -209,7 +209,7 @@ ntopng へのエクスポート (`-v ntopng`) はオプションの Cargo 機能
 
 | C のメッセージ / フォーマット | C のログレベル | Rust のメッセージ / フォーマット | Rust のログレベル |
 |---|---|---|---|
-| `%s v%s starting data collection` | `LOG_NOTICE` | `rsoftflowd v0.1.0 starting data collection` | `log::info!` |
+| `%s v%s starting data collection` | `LOG_NOTICE` | `rsoftflowd v1.0.0 starting data collection` | `log::info!` |
 | `Exporting flows from %s to [%s]:%s` | `LOG_NOTICE` | `Exporting flows from {} to [{}]:{}` | `log::info!` |
 | `Shutting down after pcap EOF` | `LOG_NOTICE` | `Shutting down after pcap EOF` | `log::info!` |
 | `Shutting down on user request` | `LOG_WARNING` | `Shutting down on user request` | `log::warn!` |
@@ -627,12 +627,12 @@ getopt_long 風の解析器) は大きな変更で、C (文言を許容する) �
 状態だった。先に D3 を直し (終了ステータス 1)、文法を D34 でテストし、文言は
 2026-11-24 に C と同じにした:
 
-- `rust/src/usage.txt` は C の `softflowd -h` の標準エラー (既定のビルド: `-M`
+- `src/usage.txt` は C の `softflowd -h` の標準エラー (既定のビルド: `-M`
   と `-S` あり、ntopng なし)。プログラム名とバージョンだけがプレースホルダ。
   `tools/gen_usage_rs.py` が**生成**する: C のオプションを変えたら再実行する。
-  `rust/src/usage.rs` に `usage_text()`、`print_usage()`、`die_usage(message)`
+  `src/usage.rs` に `usage_text()`、`print_usage()`、`die_usage(message)`
   (メッセージ、usage、終了 1)。
-- `rust/src/cli_errors.rs` (`parse_daemon_args_or_exit()`) が clap のエラーを
+- `src/cli_errors.rs` (`parse_daemon_args_or_exit()`) が clap のエラーを
   C の文言に変換する。別のモジュールにしたのは、`build.rs` が `opts.rs` を
   単独で取り込むため、`opts.rs` から `crate::...` を参照できないから。値を取る
   オプションは、次の語が `-` で始まっても値にする (getopt と同じ。位置引数の
@@ -649,7 +649,7 @@ getopt_long 風の解析器) は大きな変更で、C (文言を許容する) �
   `unix domain bind("PATH") error: ...`、`control socket path too long`。
 
 *テスト:* `tests/cli_errors.rs` は旧コードで失敗する。*表:* 各ケースの C と
-Rust の 1 行目と終了ステータスは `rust/doc/CLI-PARITY-CASES.md`
+Rust の 1 行目と終了ステータスは `doc/CLI-PARITY-CASES.md`
 (`tools/gen_cli_parity_cases.py` の生成物。表の差はここの行)。
 *ゲート:* ケースごとの 66 件の登録は削除した。合計の登録 `SUM` と D34 の登録は D34 を直すまで残し (D44 の登録は D44 を直したときに削除し、`SUM` は 11 から 10 にした)、今は削除した: ゲートの登録は 0 件。
 
@@ -672,13 +672,13 @@ Rust の 1 行目と終了ステータスは `rust/doc/CLI-PARITY-CASES.md`
 
 **変更の設計 (2026-11-15、実装者向け)。**
 
-*ファイル:* `rust/src/bin/rsoftflowd.rs` の `main` の末尾 (`if tracker.param.gauge_clock {`)。
+*ファイル:* `src/bin/rsoftflowd.rs` の `main` の末尾 (`if tracker.param.gauge_clock {`)。
 
 *C の動作* (`softflowd.c:535-545`): `cpu clocks: N` を出し、`-M` があれば `cpu clocks (export): n/a with threaded export` を出す。`-M` がなければ `cpu clocks (export): N (K calls)` を出す。Rust は `-M` (`args.use_thread`) を受け付けるが、呼び出したスレッドで export し、常に数値を出す。
 
 *変更:* `if tracker.param.gauge_clock` のブロックで、`args.use_thread` が真なら `cpu clocks (export): n/a with threaded export` を出し、偽なら今の行を出す。他は変えない (`eprintln!` のまま。出力先はこの項目の対象外)。
 
-*テスト:* `rust/tests/integration_tests.rs` に統合テストを追加する。`rsoftflowd -r <pcap> -g -M -n 127.0.0.1:<port>` を実行し、標準エラーに `cpu clocks (export): n/a with threaded export` があり `calls)` がないこと。`-M` なしでは `calls)` があること。旧コードで失敗する。
+*テスト:* `tests/integration_tests.rs` に統合テストを追加する。`rsoftflowd -r <pcap> -g -M -n 127.0.0.1:<port>` を実行し、標準エラーに `cpu clocks (export): n/a with threaded export` があり `calls)` がないこと。`-M` なしでは `calls)` があること。旧コードで失敗する。
 
 *ゲート:* `tools/gate_expected.json` の `D27` の登録を削除する。compat の "cpu clocks of -g -M" ("live on lo, cpu clocks of -g -M" も) が MATCHED で、"cpu clocks of -g" は MATCHED のまま。両方の文書で D27 の行を `解消` にする。
 
@@ -705,7 +705,7 @@ Rust の 1 行目と終了ステータスは `rust/doc/CLI-PARITY-CASES.md`
 
 **変更の設計 (2026-11-15、実装者向け)。** 6 つの小さな編集で、それぞれ 1 行から数行。編集のたびに、下に挙げる compat の項目を実行する。
 
-1. *`timeouts` の応答* (`rust/src/control.rs`、`tcp = 3600 ...` を書く所): C の 8 行 (`stats.c:258-267`) をそのまま書く (`%d` は秒。前の文字列は右端をそろえる空白つき):
+1. *`timeouts` の応答* (`src/control.rs`、`tcp = 3600 ...` を書く所): C の 8 行 (`stats.c:258-267`) をそのまま書く (`%d` は秒。前の文字列は右端をそろえる空白つき):
 ```
            TCP timeout: 3600s
   TCP post-RST timeout: 120s
@@ -744,7 +744,7 @@ Rust の 1 行目と終了ステータスは `rust/doc/CLI-PARITY-CASES.md`
 
 - 実測: テストは root で、最初の行が `Shutting down after pcap EOF` になって
   失敗する。`rsoftflowd -d -r FILE -n 127.0.0.1:9` は `Shutting down after pcap
-  EOF`、`Dropped privileges to nobody`、`rsoftflowd v0.1.0 starting data
+  EOF`、`Dropped privileges to nobody`、`rsoftflowd v1.0.0 starting data
   collection` …の順に出す。C は `starting data collection` が最初。
 - ソース: `-r` のキャプチャスレッドは、`run_main_loop()` が
   `starting data collection` を書く (`rsoftflowd.rs:354`) より前に起動し、
@@ -815,7 +815,7 @@ export してから終了する。
 **背景 (Context)**
 
 - 実測 (`http.cap -v 10 -a -e 192.0.2.1`): 最初のデータグラムの byte 380〜383 と 400〜403。C は `c0 00 02 01`、Rust はゼロ。
-- ソース: `rust/src/exporter/export_common.rs` の `send_ipfix_flows()`。interfaceName の後に `packet.extend_from_slice(&[0u8; 40]);` (4 + 16 + 4 + 16 バイト) を書いている。`enc_exporterAddress()` (253 行) はアドレスを書く方法を知っているが、ここでは使われていない。C は `export.c` の `enc_exporterAddress()` が、合う種類の最初のアドレスを書く。
+- ソース: `src/exporter/export_common.rs` の `send_ipfix_flows()`。interfaceName の後に `packet.extend_from_slice(&[0u8; 40]);` (4 + 16 + 4 + 16 バイト) を書いている。`enc_exporterAddress()` (253 行) はアドレスを書く方法を知っているが、ここでは使われていない。C は `export.c` の `enc_exporterAddress()` が、合う種類の最初のアドレスを書く。
 - *変更:* 40 個のゼロを、option template の順 (130/4、131/16、403/4、404/16) の 4 フィールドに置き換え、それぞれ上の規則で埋める。
 
 
@@ -887,7 +887,7 @@ idle のフローを、C と同じ時刻 (compat の項目が許す秒の範囲)
 **背景 (Context)**
 
 - 実測 6 回: `A 3.0 秒、B 2.3 秒`、`A 4.0、B 3.2`、`A 3.0、B 2.2`。MATCHED になる回もある (`A 5.0、B 4.9`)。A は常に整数秒で、B は秒の一部だけ早い。
-- 原因ではなかったもの: メインループの定期スキャン (C は `next_expire() == 0` のときしかスキャンしないので、同じパッチで削除した)。読むべきもの: C の `next_expire()` と `check_expired()` (`expire.c`) が使う時計と、`rust/src/expire.rs` の `next_expire_is_now()` と `scan_expiries()` の比較、`-t expint` による期限のクラスタ化。この項目は Claude が行う。
+- 原因ではなかったもの: メインループの定期スキャン (C は `next_expire() == 0` のときしかスキャンしないので、同じパッチで削除した)。読むべきもの: C の `next_expire()` と `check_expired()` (`expire.c`) が使う時計と、`src/expire.rs` の `next_expire_is_now()` と `scan_expiries()` の比較、`-t expint` による期限のクラスタ化。この項目は Claude が行う。
 
 ## 品質ゲートとテスト (2026-11-15)
 
@@ -903,7 +903,7 @@ tools/softflowd_test_suite.py gate --rust-dir rust -- \
     --collector python --no-benchmark --no-gauge-clock
 ```
 
-`softflowd_test.py --strict` を実行し、続いて `rust/` で `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` を実行して、最後の 1 行に `GATE: PASS ...` か `GATE: FAIL ...` を出す。`--from-log FILE` は保存した出力を判定し、`--report FILE` は JSON を書く。規則は `tools/softflowd_test_gate.py` と `tools/gate_expected.json` にある:
+`softflowd_test.py --strict` を実行し、続いて `rust/` (このリポジトリ) で `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test` を実行して、最後の 1 行に `GATE: PASS ...` か `GATE: FAIL ...` を出す。`--from-log FILE` は保存した出力を判定し、`--report FILE` は JSON を書く。規則は `tools/softflowd_test_gate.py` と `tools/gate_expected.json` にある:
 
 | 分類 | 意味 | ゲート |
 |---|---|---|
@@ -913,7 +913,7 @@ tools/softflowd_test_suite.py gate --rust-dir rust -- \
 | STALE | どの行にも当たらない登録 (差が消えた) | **失敗**: 直したパッチが登録を削除する |
 | DOCS | この文書の行がない、または `解消` の登録 | **失敗** |
 
-項目を直すパッチは、`gate_expected.json` の登録を削除し、**両方の**文書で項目の行を `解消` にし、旧コードで失敗するテストを足す。他を壊すパッチは UNEXPECTED の行を出す。Claude がパッチを見る手順: (1) `git am` が通る、(2) 項目の登録を削除して `GATE: PASS`、(3) 設計に書いたファイルだけが変わり、diff が小さい、(4) `src/` を戻す (`git stash -- rust/src`) と新しいテストが失敗する、(5) 両方の文書の行が更新されている、(6) コミットメッセージが何をなぜ直したかを書いている。
+項目を直すパッチは、`gate_expected.json` の登録を削除し、**両方の**文書で項目の行を `解消` にし、旧コードで失敗するテストを足す。他を壊すパッチは UNEXPECTED の行を出す。Claude がパッチを見る手順: (1) `git am` が通る、(2) 項目の登録を削除して `GATE: PASS`、(3) 設計に書いたファイルだけが変わり、diff が小さい、(4) `src/` を戻す (`git stash -- src`) と新しいテストが失敗する、(5) 両方の文書の行が更新されている、(6) コミットメッセージが何をなぜ直したかを書いている。
 
 ### 追加するテスト (提案。価値の高い順)
 
@@ -930,10 +930,10 @@ tools/softflowd_test_suite.py gate --rust-dir rust -- \
 
 状態表の R1〜R8 です。状態は「測定日」時点のものです。
 
-- **R1**: `rust/AGENTS.md` は、Conventional Commits、`unsafe` を使わない、
+- **R1**: `AGENTS.md` は、Conventional Commits、`unsafe` を使わない、
   `reference/` と goflowd への言及、と書いています。実際は、コミットは
   Conventional Commits ではなく、`unsafe` は使われていて (R7)、
-  `rust/reference/` はありません。
+  `reference/` はありません。
 - **R2**: `.github/workflows/build.yml` に Rust のジョブがありませんでした。
   Rust のビルドは `compat` の中でしか動きませんでした。
 - **R3、R4、R5**: CI に足す検査の当初の値は、`cargo fmt --check` が失敗
@@ -945,13 +945,13 @@ tools/softflowd_test_suite.py gate --rust-dir rust -- \
 - **R7**: `unsafe` は 22 行にあります(`rsoftflowd.rs` 7、`export.rs` 12、
   `psamp.rs` 1、`lib.rs` 1、`net_util_unsafe.rs` 1。コメント中の語を含む
   可能性があります)。
-- **R8**: `rust/tests/run_compat_tests.py` (480 行) と `rust/doc/test.ja.md` は
+- **R8**: `tests/run_compat_tests.py` (480 行) と `doc/test.ja.md` は
   `tools/softflowd_test.py` の原型でした。両ファイルは削除されたため、
-  `rust/` 部分は解消されました。
+  rsoftflowd の部分は解消されました。
   `tools/` の他のスクリプトが重複しているかは確認済みで、
   重複しているのは `tools/deprecated/collector.pl` と
   `tools/deprecated/benchmark_export.sh` だけです(`collect` と `bench` に
-  置き換え済み)。この行は、`rust/` と `tools/` のどのファイルも tools と重複しない
+  置き換え済み)。この行は、rsoftflowd と softflowd-tools のどのファイルも tools と重複しない
   状態で完了です。ただし作者が残すと決めたファイルは除きます。
   `benchmark_export.sh` は 2026-12-05 に削除し、`collector.pl` は残します。
 - **R9**: CI の `rust` ジョブは最新の stable の Rust を入れ、その clippy に新しい
