@@ -238,10 +238,32 @@ impl Selector for SampUniProbSelector {
     }
 }
 
+/// A Selector of a Selection Process, with its name and its counters.
+struct SelectorEntry {
+    name: String,
+    selector: Box<dyn Selector>,
+    packets_observed: u64,
+    packets_dropped: u64,
+}
+
+/// The counters of one Selector of a Selection Process (RFC 6728, `packetsObserved` and
+/// `packetsDropped`; RFC 6615 section 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectorStatistics<'a> {
+    /// The name of the Selector (the key of the list in the configuration).
+    pub name: &'a str,
+    /// The packets observed at the input of the Selector.  For the first Selector these are the
+    /// packets that entered the Selection Process; for each next one, the packets that the
+    /// Selector before it selected.
+    pub packets_observed: u64,
+    /// The packets that the Selector did not select.
+    pub packets_dropped: u64,
+}
+
 /// A composite selection process consisting of serially invoked selectors.
 pub struct SelectionProcess {
     name: String,
-    selectors: Vec<Box<dyn Selector>>,
+    selectors: Vec<SelectorEntry>,
 }
 
 impl std::fmt::Debug for SelectionProcess {
@@ -265,14 +287,19 @@ impl SelectionProcess {
     /// errors is not empty.
     fn new_collecting(config: &IpfixSelectionProcess) -> Result<Self, Vec<SelectorError>> {
         let name = config.name.clone().unwrap_or_else(|| "unnamed".to_string());
-        let mut selectors: Vec<Box<dyn Selector>> = Vec::new();
+        let mut selectors: Vec<SelectorEntry> = Vec::new();
         let mut errors = Vec::new();
 
         // The list is "ordered-by user": the order of the array in the JSON is the order of the
         // calls.
         for sel in &config.selector {
             match make_selector(&name, sel) {
-                Ok(selector) => selectors.push(selector),
+                Ok(selector) => selectors.push(SelectorEntry {
+                    name: sel.name.clone().unwrap_or_default(),
+                    selector,
+                    packets_observed: 0,
+                    packets_dropped: 0,
+                }),
                 Err(e) => errors.push(e),
             }
         }
@@ -290,13 +317,31 @@ impl SelectionProcess {
     }
 
     /// Evaluates a packet through all selectors in series (AND composition).
+    ///
+    /// The Selectors after the first one that does not select the packet are not called, and the
+    /// packet is not counted for them.  The counters are 64-bit counters that wrap around, as the
+    /// `counter64` of the model.
     pub fn select(&mut self, timestamp_secs: u64, timestamp_usecs: u32, packet: &[u8]) -> bool {
-        for selector in &mut self.selectors {
-            if !selector.select(timestamp_secs, timestamp_usecs, packet) {
+        for entry in &mut self.selectors {
+            entry.packets_observed = entry.packets_observed.wrapping_add(1);
+            if !entry
+                .selector
+                .select(timestamp_secs, timestamp_usecs, packet)
+            {
+                entry.packets_dropped = entry.packets_dropped.wrapping_add(1);
                 return false;
             }
         }
         true
+    }
+
+    /// The counters of the Selectors, in the order in which they are called.
+    pub fn statistics(&self) -> impl Iterator<Item = SelectorStatistics<'_>> {
+        self.selectors.iter().map(|entry| SelectorStatistics {
+            name: &entry.name,
+            packets_observed: entry.packets_observed,
+            packets_dropped: entry.packets_dropped,
+        })
     }
 
     /// Returns the name of the selection process.
@@ -738,5 +783,85 @@ mod tests {
             err,
             SelectorError::InvalidConfiguration("selection process 'empty' has no selector".into())
         );
+    }
+
+    /// The counters of a Selection Process as `(name, observed, dropped)`.
+    fn counters(process: &SelectionProcess) -> Vec<(String, u64, u64)> {
+        process
+            .statistics()
+            .map(|s| (s.name.to_string(), s.packets_observed, s.packets_dropped))
+            .collect()
+    }
+
+    fn process_of(selectors: &str) -> SelectionProcess {
+        let config = config_with(&format!(
+            r#"[{{"name": "SP1", "cache": "c1", "selector": {selectors}}}]"#
+        ));
+        build(&config)
+            .expect("every method is implemented")
+            .remove(0)
+    }
+
+    #[test]
+    fn counters_start_at_zero_and_follow_the_order_of_the_selectors() {
+        let process = process_of(
+            r#"[{"name": "b", "selectAll": [null]}, {"name": "a", "selectAll": [null]}]"#,
+        );
+        assert_eq!(
+            counters(&process),
+            [("b".to_string(), 0, 0), ("a".to_string(), 0, 0)]
+        );
+    }
+
+    #[test]
+    fn counters_of_a_selector_that_selects_everything() {
+        let mut process = process_of(r#"[{"name": "all", "selectAll": [null]}]"#);
+        for _ in 0..7 {
+            assert!(process.select(0, 0, b""));
+        }
+        assert_eq!(counters(&process), [("all".to_string(), 7, 0)]);
+    }
+
+    #[test]
+    fn the_next_selector_observes_what_the_one_before_it_selected() {
+        // The first Selector selects every second packet, the second one every second of those.
+        let mut process = process_of(
+            r#"[{"name": "s1", "sampCountBased": {"packetInterval": 1, "packetSpace": 1}},
+                {"name": "s2", "sampCountBased": {"packetInterval": 1, "packetSpace": 1}}]"#,
+        );
+        let selected = (0..10).filter(|_| process.select(0, 0, b"")).count();
+        assert_eq!(selected, 3);
+        let counters = counters(&process);
+        assert_eq!(
+            counters,
+            [("s1".to_string(), 10, 5), ("s2".to_string(), 5, 2)]
+        );
+        // packetsObserved of a Selector is packetsObserved - packetsDropped of the one before it.
+        assert_eq!(counters[1].1, counters[0].1 - counters[0].2);
+        // And what the last Selector does not drop is what the Selection Process selected.
+        assert_eq!(selected as u64, counters[1].1 - counters[1].2);
+    }
+
+    #[test]
+    fn a_selector_after_one_that_drops_everything_observes_nothing() {
+        let mut process = process_of(
+            r#"[{"name": "none", "sampUniProb": {"probability": 0}},
+                {"name": "all", "selectAll": [null]}]"#,
+        );
+        for _ in 0..100 {
+            assert!(!process.select(0, 0, b""));
+        }
+        assert_eq!(
+            counters(&process),
+            [("none".to_string(), 100, 100), ("all".to_string(), 0, 0)]
+        );
+    }
+
+    #[test]
+    fn the_counters_wrap_around_like_a_counter64() {
+        let mut process = process_of(r#"[{"name": "all", "selectAll": [null]}]"#);
+        process.selectors[0].packets_observed = u64::MAX;
+        assert!(process.select(0, 0, b""));
+        assert_eq!(counters(&process), [("all".to_string(), 0, 0)]);
     }
 }
