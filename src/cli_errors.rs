@@ -10,6 +10,7 @@
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{CommandFactory, FromArgMatches};
 
+use crate::config::{self, Ipfix};
 use crate::exporter::export_common::{
     IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE, IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE,
     ipfix_set_max_l4_payload_size,
@@ -61,6 +62,25 @@ pub fn parse_daemon_args_or_exit() -> RsoftflowdArgs {
     }
 }
 
+/// Reads and checks the configuration file of `--config`, and exits with 1 when it cannot.
+///
+/// This option does not exist in the C version.  The file is only read and checked for now: what
+/// is in it is not used.
+pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
+    let path = args.config.as_deref()?;
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("{PROGNAME}: cannot read the configuration file {path}: {e}");
+        std::process::exit(1);
+    });
+    match config::load(&text) {
+        Ok(config) => Some(config),
+        Err(e) => {
+            eprintln!("{PROGNAME}: invalid configuration file {path}: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// The long name in the text of a clap error ("--read <pcap_file>" is "read").
 fn clap_error_long_name(e: &clap::Error) -> Option<String> {
     match e.get(ContextKind::InvalidArg) {
@@ -92,7 +112,22 @@ fn die_clap_error(command: &clap::Command, e: &clap::Error, argv: &[std::ffi::Os
                 _ => String::new(),
             };
             if let Some(long) = arg.strip_prefix("--") {
-                eprintln!("{prog}: unrecognized option '--{long}'");
+                // getopt_long(): a short form that fits two or more long options is ambiguous.
+                let name = long.split('=').next().unwrap_or(long);
+                let candidates: Vec<String> = command
+                    .get_arguments()
+                    .filter_map(|a| a.get_long())
+                    .filter(|l| !name.is_empty() && l.starts_with(name))
+                    .map(|l| format!("'--{l}'"))
+                    .collect();
+                if candidates.len() > 1 {
+                    eprintln!(
+                        "{prog}: option '--{name}' is ambiguous; possibilities: {}",
+                        candidates.join(" ")
+                    );
+                } else {
+                    eprintln!("{prog}: unrecognized option '--{long}'");
+                }
             } else {
                 let c = arg.trim_start_matches('-').chars().next().unwrap_or('?');
                 eprintln!("{prog}: invalid option -- '{c}'");

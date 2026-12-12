@@ -317,6 +317,15 @@ pub struct RsoftflowdArgs {
     )]
     pub use_thread: bool,
 
+    /// Read and check a goflowd configuration file (RFC 6728 data model in JSON)
+    #[arg(
+        overrides_with = "config",
+        long = "config",
+        value_name = "config_file",
+        help = "Read and check a goflowd configuration file (not used yet)"
+    )]
+    pub config: Option<String>,
+
     /// Disable promiscuous mode
     #[arg(
         overrides_with = "no_promisc",

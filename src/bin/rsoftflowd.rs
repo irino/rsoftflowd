@@ -16,7 +16,7 @@ use rsoftflowd::capture::{
     CaptureStart, FileSource, PacketEvent, RawPacket, flow_cb, get_interface_mac,
     process_raw_packet, setup_packet_capture, spawn_psamp_receiver,
 };
-use rsoftflowd::cli_errors::{parse_daemon_args_or_exit, validate_options};
+use rsoftflowd::cli_errors::{load_config_or_exit, parse_daemon_args_or_exit, validate_options};
 use rsoftflowd::common::{FlowLookupMode, FlowTracker, TimeVal, TrackLevel, cpu_clock};
 use rsoftflowd::control::{ControlCommand, bind_control_socket, render_help, spawn_control_server};
 use rsoftflowd::daemon_setup::{
@@ -572,6 +572,7 @@ fn run_main_loop(
 /// Original: softflowd.c (`main()`)
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: RsoftflowdArgs = parse_daemon_args_or_exit();
+    let config = load_config_or_exit(&args);
 
     let rsock = validate_options(&args);
     let (track_level, boottime, if_index, mut tracker) = init_tracker(&args);
@@ -709,6 +710,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         "rsoftflowd v{} starting data collection",
         env!("CARGO_PKG_VERSION")
     );
+    if let (Some(path), Some(_)) = (args.config.as_deref(), config.as_ref()) {
+        log::info!(
+            "Read the configuration file {path}; it is checked, and its settings are not used yet"
+        );
+    }
     let cap_src = args
         .pcap_file
         .as_deref()

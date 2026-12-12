@@ -89,6 +89,7 @@ was found and checked is written.
 | SIGSEGV in a daemon (D59) | Logs `Exiting immediately on unexpected signal 11` and exits with status 0. | No handler: it cannot be written without `unsafe`, which the crates forbid (`#![forbid(unsafe_code)]`). |
 | A daemon of root (D48) | The user, the groups and the root directory are the same in both. `statistics` writes `Unknown (N)` for the protocols, because the name service cannot be loaded in the root directory. A program that is not root tries the `chroot` and exits with 1 (`Unable to chroot`). `--with-chrootdir` sets the directory. | The same user, groups and root directory. `statistics` writes the names of the protocols. A program that is not root changes nothing. The user (`nobody`) and the directory (`/var/empty`) are fixed. |
 | `-v ntopng-json` (D60) | `./configure --enable-ntopng-json` (with `--enable-ntopng`): the old JSON export for ntopng 5.x or earlier, which stays only in C. | None: the version is refused. `-v ntopng` is built with `cargo build --features ntopng`. |
+| `--config FILE` (D61) | No such option. | Reads and checks a goflowd configuration file; the settings are not used yet. `--c`, `--co` and `--con` (short forms of `--control-socket` in C) are ambiguous with it and are refused; `--cont` and longer forms work. |
 
 More documents in `doc/`: the record of every difference that was found, fixed
 or kept ([DIFFERENCES-FROM-C.en.md](doc/DIFFERENCES-FROM-C.en.md)); the

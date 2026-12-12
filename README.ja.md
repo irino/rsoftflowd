@@ -87,6 +87,7 @@ git config core.hooksPath .githooks
 | デーモンでの SIGSEGV (D59) | `Exiting immediately on unexpected signal 11` を記録し、終了ステータス 0 で終了する。 | ハンドラなし。`unsafe` なしでは書けず、クレートは `unsafe` を禁止している (`#![forbid(unsafe_code)]`)。 |
 | root のデーモン (D48) | ユーザー、グループ、ルートディレクトリは両者で同じ。`statistics` はプロトコル名を `Unknown (N)` と書く (ルートディレクトリの中ではネームサービスを読み込めないため)。root でないプログラムは `chroot` を試み、`Unable to chroot` で終了ステータス 1 になる。`--with-chrootdir` でディレクトリを指定できる。 | ユーザー、グループ、ルートディレクトリは同じ。`statistics` はプロトコル名を書く。root でないプログラムは何も変えない。ユーザー (`nobody`) とディレクトリ (`/var/empty`) は固定。 |
 | `-v ntopng-json` (D60) | `./configure --enable-ntopng-json` (`--enable-ntopng` と併用): ntopng 5.x 以前向けの古い JSON エクスポート。C にだけ残る。 | なし: バージョンを拒否する。`-v ntopng` は `cargo build --features ntopng` でビルドする。 |
+| `--config FILE` (D61) | このオプションはない。 | goflowd の設定ファイルを読み込んで検査する。中身はまだ使わない。`--c`、`--co`、`--con` (C では `--control-socket` の短縮形) はこれとあいまいになるので拒否する。`--cont` 以上の長さは通る。 |
 
 `doc/` にあるほかの文書: 見つけた差分とその修正・許容の記録
 ([DIFFERENCES-FROM-C.ja.md](doc/DIFFERENCES-FROM-C.ja.md))、C のソースの各関数の
