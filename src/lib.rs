@@ -19,5 +19,6 @@ pub mod format;
 pub mod netsock;
 pub mod opts;
 pub mod packet_parser;
+pub mod selector;
 pub mod stats;
 pub mod usage;
