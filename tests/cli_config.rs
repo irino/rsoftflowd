@@ -168,42 +168,13 @@ fn good_with_selector(selector: &str) -> String {
 }
 
 #[test]
-fn a_selector_that_is_not_implemented_is_refused_with_every_reason() {
-    let selectors = r#"{"name": "M", "filterMatch": {"ieName": "protocolIdentifier", "value": "6"}},
-        {"name": "H", "filterHash": {"selectedRange": [{"name": "r", "min": 0, "max": 9}]}}"#;
-    let file = ConfigFile::new("selectors", &good_with_selector(selectors));
-    let path = file.path();
-    let out = run(&["--config", &path, "-m", "0"]);
-    assert_eq!(out.status.code(), Some(1));
-    let text = stderr(&out);
-    assert!(
-        text.starts_with(&format!(
-            "rsoftflowd: cannot use the configuration file {path}:\n"
-        )),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "unimplemented selector: filterMatch in selector 'M' of selection process 'All'"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "unimplemented selector: filterHash in selector 'H' of selection process 'All'"
-        ),
-        "{text}"
-    );
-    // The reasons are the end of it: the checks of the other options are not reached.
-    assert!(!text.contains("Invalid maximum flows"), "{text}");
-}
-
-#[test]
 fn the_selectors_that_are_implemented_are_accepted() {
     let selectors = r#"{"name": "N", "sampCountBased": {"packetInterval": 1, "packetSpace": 3}},
         {"name": "T", "sampTimeBased": {"timeInterval": 1000, "timeSpace": 1000}},
         {"name": "R", "sampRandOutOfN": {"size": 1, "population": 4}},
-        {"name": "P", "sampUniProb": {"probability": 0.5}}"#;
+        {"name": "P", "sampUniProb": {"probability": 0.5}},
+        {"name": "M", "filterMatch": {"ieName": "protocolIdentifier", "value": "6"}},
+        {"name": "H", "filterHash": {"selectedRange": [{"name": "r", "min": 0, "max": 9}]}}"#;
     let file = ConfigFile::new("implemented", &good_with_selector(selectors));
     let out = run(&["--config", &file.path(), "-m", "0"]);
     assert!(
