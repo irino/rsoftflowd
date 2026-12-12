@@ -131,13 +131,24 @@ impl Selector for SampTimeBasedSelector {
 
 /// A selector for n-out-of-N packet sampling (`sampRandOutOfN`).
 ///
-/// RFC 5475 §5.2.1: `size` ($n$) packets are randomly sampled out of every population of `population` ($N$) packets.
+/// RFC 5475 §5.2.1: `size` (n) packets are selected at random out of every population of
+/// `population` (N) packets, so that each of the n-element subsets of the population is equally
+/// likely.
+///
+/// This is selection sampling (Knuth, The Art of Computer Programming, volume 2, Algorithm S):
+/// when `remaining` packets of the population are still to come and `needed` of them are still to
+/// be selected, the packet is selected with the probability `needed / remaining`.  It selects
+/// exactly n packets in every population, and it needs a few counters, not a list of N or n
+/// elements: the memory does not depend on the configuration, and nothing is done at the border of
+/// two populations.
 #[derive(Debug, Clone)]
 pub struct SampRandOutOfNSelector {
-    size: u32,
-    population: u32,
-    packet_counter: u32,
-    selected_indices: std::collections::BTreeSet<u32>,
+    size: u64,
+    population: u64,
+    /// The packets of the current population that were seen.
+    position: u64,
+    /// The packets of the current population that were selected.
+    selected: u64,
 }
 
 impl SampRandOutOfNSelector {
@@ -148,33 +159,44 @@ impl SampRandOutOfNSelector {
                 "invalid sampRandOutOfN parameters: size={size}, population={population}"
             )));
         }
-        let mut selector = Self {
-            size,
-            population,
-            packet_counter: 0,
-            selected_indices: std::collections::BTreeSet::new(),
-        };
-        selector.sample_new_population();
-        Ok(selector)
+        Ok(Self {
+            size: u64::from(size),
+            population: u64::from(population),
+            position: 0,
+            selected: 0,
+        })
     }
 
-    fn sample_new_population(&mut self) {
-        use rand::seq::SliceRandom;
-        let mut indices: Vec<u32> = (0..self.population).collect();
-        let mut rng = rand::thread_rng();
-        indices.shuffle(&mut rng);
-        self.selected_indices = indices.into_iter().take(self.size as usize).collect();
+    /// Decides for the next packet with the given source of random numbers.
+    ///
+    /// [`Selector::select`] uses `rand::thread_rng()`, a cryptographically secure generator that is
+    /// seeded from the system.  A test gives a generator with a seed.
+    pub fn select_with<R: rand::Rng + ?Sized>(&mut self, rng: &mut R) -> bool {
+        let remaining = self.population - self.position;
+        let needed = self.size - self.selected;
+        // needed <= remaining always: a packet is left out only when `needed < remaining`.
+        let chosen = if needed == 0 {
+            false
+        } else if needed == remaining {
+            true
+        } else {
+            rng.gen_range(0..remaining) < needed
+        };
+        if chosen {
+            self.selected += 1;
+        }
+        self.position += 1;
+        if self.position == self.population {
+            self.position = 0;
+            self.selected = 0;
+        }
+        chosen
     }
 }
 
 impl Selector for SampRandOutOfNSelector {
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, _packet: &[u8]) -> bool {
-        let index = self.packet_counter % self.population;
-        if index == 0 && self.packet_counter > 0 {
-            self.sample_new_population();
-        }
-        self.packet_counter = self.packet_counter.wrapping_add(1);
-        self.selected_indices.contains(&index)
+        self.select_with(&mut rand::thread_rng())
     }
 }
 
@@ -475,6 +497,77 @@ mod tests {
             }
         }
         assert_eq!(count, 2);
+    }
+
+    fn seeded(seed: u64) -> rand::rngs::StdRng {
+        rand::SeedableRng::seed_from_u64(seed)
+    }
+
+    #[test]
+    fn rand_out_of_n_selects_exactly_n_of_every_population() {
+        for (size, population) in [
+            (0, 1),
+            (1, 1),
+            (0, 7),
+            (7, 7),
+            (1, 7),
+            (3, 7),
+            (6, 7),
+            (50, 1000),
+        ] {
+            let mut selector = SampRandOutOfNSelector::new(size, population).unwrap();
+            let mut rng = seeded(1);
+            for block in 0..200 {
+                let count = (0..population)
+                    .filter(|_| selector.select_with(&mut rng))
+                    .count();
+                assert_eq!(count as u32, size, "n={size} N={population} block {block}");
+            }
+        }
+    }
+
+    #[test]
+    fn rand_out_of_n_makes_every_subset_equally_likely() {
+        // 2 out of 5: the 10 subsets of the population must be equally likely.
+        let mut selector = SampRandOutOfNSelector::new(2, 5).unwrap();
+        let mut rng = seeded(2026);
+        let blocks = 100_000u32;
+        let mut seen = std::collections::BTreeMap::<u32, u32>::new();
+        for _ in 0..blocks {
+            let mut subset = 0u32;
+            for position in 0..5 {
+                if selector.select_with(&mut rng) {
+                    subset |= 1 << position;
+                }
+            }
+            *seen.entry(subset).or_default() += 1;
+        }
+        assert_eq!(seen.len(), 10, "{seen:?}");
+        // Chi-square test with 9 degrees of freedom; 27.88 is the value for p = 0.001.  The seed is
+        // fixed, so the result does not change from run to run.
+        let expected = f64::from(blocks) / 10.0;
+        let chi_square: f64 = seen
+            .values()
+            .map(|&c| (f64::from(c) - expected).powi(2) / expected)
+            .sum();
+        assert!(chi_square < 27.88, "chi-square {chi_square}: {seen:?}");
+    }
+
+    #[test]
+    fn rand_out_of_n_needs_no_memory_for_the_population() {
+        // The state is a few counters, whatever n and N are.
+        assert!(std::mem::size_of::<SampRandOutOfNSelector>() <= 64);
+        // The largest population that the model allows: nothing is allocated for it.
+        let mut selector = SampRandOutOfNSelector::new(u32::MAX / 2, u32::MAX).unwrap();
+        let mut rng = seeded(3);
+        let selected = (0..1000).filter(|_| selector.select_with(&mut rng)).count();
+        assert!((400..=600).contains(&selected), "{selected}");
+    }
+
+    #[test]
+    fn rand_out_of_n_refuses_parameters_that_cannot_be_met() {
+        assert!(SampRandOutOfNSelector::new(3, 2).is_err());
+        assert!(SampRandOutOfNSelector::new(0, 0).is_err());
     }
 
     #[test]
