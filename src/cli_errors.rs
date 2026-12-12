@@ -17,6 +17,7 @@ use crate::exporter::export_common::{
 };
 use crate::netsock::recvsock;
 use crate::opts::RsoftflowdArgs;
+use crate::selector;
 use crate::usage::{PROGNAME, die_usage, print_usage};
 use std::net::{ToSocketAddrs, UdpSocket};
 
@@ -64,21 +65,30 @@ pub fn parse_daemon_args_or_exit() -> RsoftflowdArgs {
 
 /// Reads and checks the configuration file of `--config`, and exits with 1 when it cannot.
 ///
-/// This option does not exist in the C version.  The file is only read and checked for now: what
-/// is in it is not used.
+/// This option does not exist in the C version.  The file is read, checked, and its Selection
+/// Processes are made to find what is not implemented; what is in it is not used yet.
 pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
     let path = args.config.as_deref()?;
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("{PROGNAME}: cannot read the configuration file {path}: {e}");
         std::process::exit(1);
     });
-    match config::load(&text) {
-        Ok(config) => Some(config),
+    let config = match config::load(&text) {
+        Ok(config) => config,
         Err(e) => {
             eprintln!("{PROGNAME}: invalid configuration file {path}: {e}");
             std::process::exit(1);
         }
+    };
+    // A configuration that is valid for the model can still ask for what is not implemented.
+    if let Err(errors) = selector::build(&config) {
+        eprintln!("{PROGNAME}: cannot use the configuration file {path}:");
+        for e in errors {
+            eprintln!("  {e}");
+        }
+        std::process::exit(1);
     }
+    Some(config)
 }
 
 /// The long name in the text of a clap error ("--read <pcap_file>" is "read").

@@ -5,7 +5,8 @@
 //!
 //! Original: PSAMP selection processes (RFC 5475).
 
-use crate::config::generated::IpfixSelectionProcess;
+use crate::config::Ipfix;
+use crate::config::generated::{IpfixSelectionProcess, IpfixSelectionProcessSelector};
 
 /// Errors that can occur when building or running a selection process or selector.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,71 +223,39 @@ impl std::fmt::Debug for SelectionProcess {
 
 impl SelectionProcess {
     /// Creates a new `SelectionProcess` from a YANG configuration entry.
+    ///
+    /// When more than one Selector cannot be made, the first error is returned; [`build`] reports
+    /// all of them.
     pub fn new(config: &IpfixSelectionProcess) -> Result<Self, SelectorError> {
+        Self::new_collecting(config).map_err(|mut errors| errors.remove(0))
+    }
+
+    /// Like [`SelectionProcess::new`], but gives the errors of all the Selectors.  The list of
+    /// errors is not empty.
+    fn new_collecting(config: &IpfixSelectionProcess) -> Result<Self, Vec<SelectorError>> {
         let name = config.name.clone().unwrap_or_else(|| "unnamed".to_string());
         let mut selectors: Vec<Box<dyn Selector>> = Vec::new();
+        let mut errors = Vec::new();
 
+        // The list is "ordered-by user": the order of the array in the JSON is the order of the
+        // calls.
         for sel in &config.selector {
-            let sel_name = sel.name.as_deref().unwrap_or("unnamed selector");
-            if sel.select_all.is_some() {
-                selectors.push(Box::new(SelectAllSelector));
-            } else if let Some(samp) = &sel.samp_count_based {
-                let interval = samp.packet_interval.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration(
-                        "missing packetInterval in sampCountBased".into(),
-                    )
-                })?;
-                let space = samp.packet_space.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration(
-                        "missing packetSpace in sampCountBased".into(),
-                    )
-                })?;
-                selectors.push(Box::new(SampCountBasedSelector::new(interval, space)));
-            } else if let Some(samp) = &sel.samp_time_based {
-                let interval = samp.time_interval.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration(
-                        "missing timeInterval in sampTimeBased".into(),
-                    )
-                })?;
-                let space = samp.time_space.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration("missing timeSpace in sampTimeBased".into())
-                })?;
-                selectors.push(Box::new(SampTimeBasedSelector::new(interval, space)));
-            } else if let Some(samp) = &sel.samp_rand_out_of_n {
-                let size = samp.size.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration("missing size in sampRandOutOfN".into())
-                })?;
-                let population = samp.population.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration(
-                        "missing population in sampRandOutOfN".into(),
-                    )
-                })?;
-                selectors.push(Box::new(SampRandOutOfNSelector::new(size, population)?));
-            } else if let Some(samp) = &sel.samp_uni_prob {
-                let prob = samp.probability.ok_or_else(|| {
-                    SelectorError::InvalidConfiguration("missing probability in sampUniProb".into())
-                })?;
-                selectors.push(Box::new(SampUniProbSelector::new(prob)?));
-            } else if sel.filter_match.is_some() {
-                return Err(SelectorError::UnimplementedSelector(format!(
-                    "filterMatch in selector '{sel_name}'"
-                )));
-            } else if sel.filter_hash.is_some() {
-                return Err(SelectorError::UnimplementedSelector(format!(
-                    "filterHash in selector '{sel_name}'"
-                )));
-            } else {
-                return Err(SelectorError::InvalidConfiguration(format!(
-                    "selector '{sel_name}' has no recognized selection method"
-                )));
+            match make_selector(&name, sel) {
+                Ok(selector) => selectors.push(selector),
+                Err(e) => errors.push(e),
             }
         }
-
-        if selectors.is_empty() {
-            selectors.push(Box::new(SelectAllSelector));
+        // The model wants one Selector at least.  An empty list must not become "select all".
+        if config.selector.is_empty() {
+            errors.push(SelectorError::InvalidConfiguration(format!(
+                "selection process '{name}' has no selector"
+            )));
         }
-
-        Ok(Self { name, selectors })
+        if errors.is_empty() {
+            Ok(Self { name, selectors })
+        } else {
+            Err(errors)
+        }
     }
 
     /// Evaluates a packet through all selectors in series (AND composition).
@@ -302,6 +271,94 @@ impl SelectionProcess {
     /// Returns the name of the selection process.
     pub fn name(&self) -> &str {
         &self.name
+    }
+}
+
+/// Makes the Selector of a configuration entry.  `process` is the name of its Selection Process,
+/// for the message of an error.
+fn make_selector(
+    process: &str,
+    sel: &IpfixSelectionProcessSelector,
+) -> Result<Box<dyn Selector>, SelectorError> {
+    let sel_name = sel.name.as_deref().unwrap_or("unnamed selector");
+    let missing = |leaf: &str, method: &str| {
+        SelectorError::InvalidConfiguration(format!(
+            "missing {leaf} in {method} (selector '{sel_name}' of selection process '{process}')"
+        ))
+    };
+    if sel.select_all.is_some() {
+        Ok(Box::new(SelectAllSelector))
+    } else if let Some(samp) = &sel.samp_count_based {
+        let interval = samp
+            .packet_interval
+            .ok_or_else(|| missing("packetInterval", "sampCountBased"))?;
+        let space = samp
+            .packet_space
+            .ok_or_else(|| missing("packetSpace", "sampCountBased"))?;
+        Ok(Box::new(SampCountBasedSelector::new(interval, space)))
+    } else if let Some(samp) = &sel.samp_time_based {
+        let interval = samp
+            .time_interval
+            .ok_or_else(|| missing("timeInterval", "sampTimeBased"))?;
+        let space = samp
+            .time_space
+            .ok_or_else(|| missing("timeSpace", "sampTimeBased"))?;
+        Ok(Box::new(SampTimeBasedSelector::new(interval, space)))
+    } else if let Some(samp) = &sel.samp_rand_out_of_n {
+        let size = samp.size.ok_or_else(|| missing("size", "sampRandOutOfN"))?;
+        let population = samp
+            .population
+            .ok_or_else(|| missing("population", "sampRandOutOfN"))?;
+        let selector = SampRandOutOfNSelector::new(size, population).map_err(|e| match e {
+            SelectorError::InvalidConfiguration(msg) => SelectorError::InvalidConfiguration(
+                format!("{msg} (selector '{sel_name}' of selection process '{process}')"),
+            ),
+            other => other,
+        })?;
+        Ok(Box::new(selector))
+    } else if let Some(samp) = &sel.samp_uni_prob {
+        let probability = samp
+            .probability
+            .ok_or_else(|| missing("probability", "sampUniProb"))?;
+        let selector = SampUniProbSelector::new(probability).map_err(|e| match e {
+            SelectorError::InvalidConfiguration(msg) => SelectorError::InvalidConfiguration(
+                format!("{msg} (selector '{sel_name}' of selection process '{process}')"),
+            ),
+            other => other,
+        })?;
+        Ok(Box::new(selector))
+    } else if sel.filter_match.is_some() {
+        Err(SelectorError::UnimplementedSelector(format!(
+            "filterMatch in selector '{sel_name}' of selection process '{process}'"
+        )))
+    } else if sel.filter_hash.is_some() {
+        Err(SelectorError::UnimplementedSelector(format!(
+            "filterHash in selector '{sel_name}' of selection process '{process}'"
+        )))
+    } else {
+        Err(SelectorError::InvalidConfiguration(format!(
+            "selector '{sel_name}' of selection process '{process}' has no recognized \
+             selection method"
+        )))
+    }
+}
+
+/// Makes the Selection Processes of a configuration, in the order of the configuration.
+///
+/// Every Selector that cannot be made is reported, not only the first.
+pub fn build(config: &Ipfix) -> Result<Vec<SelectionProcess>, Vec<SelectorError>> {
+    let mut processes = Vec::new();
+    let mut errors = Vec::new();
+    for process in &config.selection_process {
+        match SelectionProcess::new_collecting(process) {
+            Ok(p) => processes.push(p),
+            Err(mut e) => errors.append(&mut e),
+        }
+    }
+    if errors.is_empty() {
+        Ok(processes)
+    } else {
+        Err(errors)
     }
 }
 
@@ -379,5 +436,89 @@ mod tests {
 
         let mut never = SampUniProbSelector::new(0.0).expect("valid");
         assert!(!never.select(0, 0, b""));
+    }
+    /// A configuration whose Selection Processes are given as a JSON array of
+    /// `{"name": ..., "selector": [...]}`; every one of them goes to the same cache.
+    fn config_with(processes: &str) -> crate::config::Ipfix {
+        load(&format!(
+            r#"{{
+              "observationPoint": [
+                {{"name": "p1", "observationDomainId": 1, "ifName": ["eth0"],
+                  "selectionProcess": ["SP1"]}}
+              ],
+              "selectionProcess": {processes},
+              "cache": [
+                {{"name": "c1", "timeoutCache": {{"maxFlows": 100, "activeTimeout": 1000,
+                  "idleTimeout": 1000}}, "exportingProcess": ["e1"]}}
+              ],
+              "exportingProcess": [
+                {{"name": "e1", "destination": [{{"name": "d1", "udpExporter":
+                  {{"destinationIPAddress": "127.0.0.1", "destinationPort": 2055}}}}]}}
+              ]
+            }}"#
+        ))
+        .expect("the test configuration is valid")
+    }
+
+    #[test]
+    fn build_makes_the_selection_processes_in_the_order_of_the_configuration() {
+        let config = config_with(
+            r#"[{"name": "SP2", "cache": "c1", "selector": [
+                  {"name": "a", "selectAll": [null]},
+                  {"name": "b", "sampCountBased": {"packetInterval": 1, "packetSpace": 1}}]},
+                {"name": "SP1", "cache": "c1", "selector": [
+                  {"name": "c", "sampUniProb": {"probability": 0.5}}]}]"#,
+        );
+        let processes = build(&config).expect("every method is implemented");
+        let names: Vec<&str> = processes.iter().map(|p| p.name()).collect();
+        assert_eq!(names, ["SP2", "SP1"]);
+    }
+
+    #[test]
+    fn build_reports_every_selector_that_cannot_be_made() {
+        let config = config_with(
+            r#"[{"name": "SP1", "cache": "c1", "selector": [
+                  {"name": "ok", "selectAll": [null]},
+                  {"name": "m", "filterMatch": {"ieName": "protocolIdentifier", "value": "6"}},
+                  {"name": "n", "sampRandOutOfN": {"size": 5, "population": 2}}]},
+                {"name": "SP2", "cache": "c1", "selector": [
+                  {"name": "h", "filterHash":
+                    {"selectedRange": [{"name": "r", "min": 0, "max": 9}]}}]}]"#,
+        );
+        let errors = build(&config).unwrap_err();
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert_eq!(
+            errors[0],
+            SelectorError::UnimplementedSelector(
+                "filterMatch in selector 'm' of selection process 'SP1'".to_string()
+            )
+        );
+        let SelectorError::InvalidConfiguration(msg) = &errors[1] else {
+            panic!("{:?}", errors[1]);
+        };
+        assert!(msg.contains("size=5, population=2"), "{msg}");
+        assert!(
+            msg.contains("selector 'n' of selection process 'SP1'"),
+            "{msg}"
+        );
+        assert_eq!(
+            errors[2],
+            SelectorError::UnimplementedSelector(
+                "filterHash in selector 'h' of selection process 'SP2'".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_selection_process_without_a_selector_is_not_select_all() {
+        let process = IpfixSelectionProcess {
+            name: Some("empty".to_string()),
+            ..Default::default()
+        };
+        let err = SelectionProcess::new(&process).unwrap_err();
+        assert_eq!(
+            err,
+            SelectorError::InvalidConfiguration("selection process 'empty' has no selector".into())
+        );
     }
 }
