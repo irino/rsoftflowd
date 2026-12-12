@@ -9,6 +9,7 @@ pub mod capture;
 pub mod cli_errors;
 pub mod collector;
 pub mod common;
+pub mod config;
 pub mod control;
 pub mod daemon_setup;
 pub mod expire;

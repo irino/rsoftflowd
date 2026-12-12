@@ -155,3 +155,4 @@ root でないと SKIPPED になります。
 rsoftflowd は、C 版([softflowd](https://github.com/irino/softflowd))と同じ 2 条項 BSD ライセンス
 (SPDX: `BSD-2-Clause`)で配布します。[LICENSE](LICENSE) を参照してください。各ソースファイルの著作権は、
 ファイル先頭の `SPDX-License-Identifier` と `Copyright` の行に書いてあります。
+`yang/` の IETF の YANG モジュールは各ファイルの表示を保ちます(`LICENSE` に一覧があります)。

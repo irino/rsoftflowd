@@ -1,13 +1,13 @@
 SPDX-License-Identifier: BSD-2-Clause
 
 rsoftflowd is a Rust version of softflowd (https://github.com/irino/softflowd) and
-follows its licensing.  The whole of it is licensed under the following two-clause
-BSD license.  The copyright of each source file is in its header.
+follows its licensing.  All of it is licensed under the following two-clause BSD license.  The files at the
+end keep a notice of someone else, under the same license.  The copyright of each source file is in its header.
 
 Copyright 2002-2006 Damien Miller <djm@mindrot.org>
 Copyright 2001 Kevin Steves
 Copyright 2018 Alastair D'Silva <alastair@d-silva.org>
-Copyright 2019, 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+Copyright 2019-2020, 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 All rights reserved.
 
@@ -30,3 +30,16 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Files with the notice of someone else
+-------------------------------------
+
+yang/ietf-inet-types.yang, yang/ietf-ipfix-psamp.yang, yang/ietf-yang-types.yang
+  Copyright (c) IETF Trust and the persons identified as the authors of the
+  code.  They are under the Simplified BSD License (BSD-2-Clause); the notice
+  is in each file, which is kept as it is.
+
+src/config/generated.rs
+  Made by pyang-rust (https://github.com/irino/pyang-rust) from yang/, and not
+  edited by hand, so it has no SPDX line of its own.  It is derived from
+  ietf-ipfix-psamp.yang: the notice is in its header.
