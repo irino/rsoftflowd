@@ -220,12 +220,21 @@ impl SampUniProbSelector {
     }
 }
 
+impl SampUniProbSelector {
+    /// Decides for the next packet with the given source of random numbers.
+    ///
+    /// [`Selector::select`] uses `rand::thread_rng()`, a cryptographically secure generator that is
+    /// seeded from the system.  A test gives a generator with a seed.  The packet is selected with
+    /// exactly the probability that was configured: 0 selects no packet, and 1 selects every
+    /// packet.
+    pub fn select_with<R: rand::Rng + ?Sized>(&mut self, rng: &mut R) -> bool {
+        rng.gen_bool(self.probability)
+    }
+}
+
 impl Selector for SampUniProbSelector {
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, _packet: &[u8]) -> bool {
-        use rand::Rng;
-        let mut rng = rand::thread_rng();
-        let r: f64 = rng.r#gen();
-        r < self.probability
+        self.select_with(&mut rand::thread_rng())
     }
 }
 
@@ -578,6 +587,74 @@ mod tests {
         let mut never = SampUniProbSelector::new(0.0).expect("valid");
         assert!(!never.select(0, 0, b""));
     }
+
+    #[test]
+    fn uni_prob_zero_selects_nothing_and_one_selects_everything() {
+        let mut rng = seeded(4);
+        let mut never = SampUniProbSelector::new(0.0).unwrap();
+        let mut always = SampUniProbSelector::new(1.0).unwrap();
+        for _ in 0..100_000 {
+            assert!(!never.select_with(&mut rng));
+            assert!(always.select_with(&mut rng));
+        }
+    }
+
+    #[test]
+    fn uni_prob_selects_the_configured_share_of_the_packets() {
+        // The tolerance is 6 standard deviations of the binomial distribution; the seed is fixed,
+        // so the result does not change from run to run.
+        for (probability, packets) in [(0.5, 100_000u32), (0.1, 200_000), (0.01, 500_000)] {
+            let mut selector = SampUniProbSelector::new(probability).unwrap();
+            let mut rng = seeded(5);
+            let selected = (0..packets)
+                .filter(|_| selector.select_with(&mut rng))
+                .count();
+            let expected = f64::from(packets) * probability;
+            let sigma = (f64::from(packets) * probability * (1.0 - probability)).sqrt();
+            assert!(
+                (selected as f64 - expected).abs() < 6.0 * sigma,
+                "p={probability}: selected {selected} of {packets}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn uni_prob_decides_each_packet_independently() {
+        // A packet that follows a selected one is selected with the same probability.
+        let probability = 0.5;
+        let mut selector = SampUniProbSelector::new(probability).unwrap();
+        let mut rng = seeded(6);
+        let packets = 200_000u32;
+        let (mut after_selected, mut both) = (0u32, 0u32);
+        let mut previous = selector.select_with(&mut rng);
+        for _ in 1..packets {
+            let current = selector.select_with(&mut rng);
+            if previous {
+                after_selected += 1;
+                if current {
+                    both += 1;
+                }
+            }
+            previous = current;
+        }
+        let expected = f64::from(after_selected) * probability;
+        let sigma = (f64::from(after_selected) * probability * (1.0 - probability)).sqrt();
+        assert!(
+            (f64::from(both) - expected).abs() < 6.0 * sigma,
+            "{both} of {after_selected} after a selected packet, expected {expected}"
+        );
+    }
+
+    #[test]
+    fn uni_prob_refuses_a_probability_outside_0_to_1() {
+        for probability in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+            assert!(
+                SampUniProbSelector::new(probability).is_err(),
+                "{probability}"
+            );
+        }
+    }
+
     /// A configuration whose Selection Processes are given as a JSON array of
     /// `{"name": ..., "selector": [...]}`; every one of them goes to the same cache.
     fn config_with(processes: &str) -> crate::config::Ipfix {
