@@ -88,20 +88,26 @@ impl Selector for SampCountBasedSelector {
 ///
 /// RFC 5475 §5.1, §7.1: Packets arriving within the time window of length `timeInterval`
 /// (in microseconds) are sampled, followed by a gap of length `timeSpace` (in microseconds).
-/// The window reference is established by the first arriving packet.
+///
+/// The windows are fixed by the time of the first packet that the selector sees: the first
+/// window is `[t0, t0 + timeInterval)`, the first gap is `[t0 + timeInterval, t0 + timeInterval +
+/// timeSpace)`, and the two repeat with the period `timeInterval + timeSpace`.  The reference
+/// `t0` never changes.  A packet whose time is earlier than `t0` (a packet that was reordered, or
+/// a clock that stepped back) is put in the same schedule, which goes on backwards; it does not
+/// move the windows of the packets that come after it.
 #[derive(Debug, Clone)]
 pub struct SampTimeBasedSelector {
-    time_interval_us: u64,
-    time_space_us: u64,
-    reference_time_us: Option<u64>,
+    time_interval_us: i128,
+    time_space_us: i128,
+    reference_time_us: Option<i128>,
 }
 
 impl SampTimeBasedSelector {
     /// Creates a new `SampTimeBasedSelector`.
     pub fn new(time_interval: u32, time_space: u32) -> Self {
         Self {
-            time_interval_us: time_interval as u64,
-            time_space_us: time_space as u64,
+            time_interval_us: i128::from(time_interval),
+            time_space_us: i128::from(time_space),
             reference_time_us: None,
         }
     }
@@ -109,23 +115,17 @@ impl SampTimeBasedSelector {
 
 impl Selector for SampTimeBasedSelector {
     fn select(&mut self, timestamp_secs: u64, timestamp_usecs: u32, _packet: &[u8]) -> bool {
-        let packet_time_us = timestamp_secs
-            .wrapping_mul(1_000_000)
-            .wrapping_add(timestamp_usecs as u64);
-        let period = self.time_interval_us.wrapping_add(self.time_space_us);
+        let packet_time_us = i128::from(timestamp_secs) * 1_000_000 + i128::from(timestamp_usecs);
+        let period = self.time_interval_us + self.time_space_us;
         if period == 0 {
             return true;
         }
 
-        let ref_us = *self.reference_time_us.get_or_insert(packet_time_us);
-        if packet_time_us < ref_us {
-            self.reference_time_us = Some(packet_time_us);
-            return true;
-        }
-
-        let elapsed = packet_time_us - ref_us;
-        let rem = elapsed % period;
-        rem < self.time_interval_us
+        let reference_us = *self.reference_time_us.get_or_insert(packet_time_us);
+        // The time since the reference; it is negative for a packet that is earlier than the
+        // first one, and rem_euclid() keeps its place in the schedule that goes on backwards.
+        let elapsed = packet_time_us - reference_us;
+        elapsed.rem_euclid(period) < self.time_interval_us
     }
 }
 
@@ -414,6 +414,54 @@ mod tests {
         assert!(selector.select(0, 50, b"")); // t=50 (in window)
         assert!(!selector.select(0, 150, b"")); // t=150 (in space)
         assert!(selector.select(0, 200, b"")); // t=200 (new window start)
+    }
+
+    /// The decisions of a selector with the given window and space for the given times
+    /// (seconds, microseconds), as a string of `X` (selected) and `.`.
+    fn time_decisions(interval: u32, space: u32, times: &[(u64, u32)]) -> String {
+        let mut selector = SampTimeBasedSelector::new(interval, space);
+        times
+            .iter()
+            .map(|&(secs, usecs)| {
+                if selector.select(secs, usecs, b"") {
+                    'X'
+                } else {
+                    '.'
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn time_based_window_is_half_open_and_repeats() {
+        // The window is [t0, t0 + 100): t0 + 99 is in it, t0 + 100 is in the gap, and the next
+        // window starts at t0 + 200.
+        let times = [0, 99, 100, 199, 200, 299, 300, 399, 400].map(|t| (5, 1000 + t));
+        assert_eq!(time_decisions(100, 100, &times), "XX..XX..X");
+    }
+
+    #[test]
+    fn time_based_first_packet_fixes_the_windows() {
+        // The windows begin at the first packet, wherever it is in the second.
+        let times = [(10, 999_950), (11, 49), (11, 50), (11, 149), (11, 150)];
+        assert_eq!(time_decisions(100, 100, &times), "XX..X");
+    }
+
+    #[test]
+    fn time_based_an_earlier_packet_does_not_move_the_windows() {
+        let in_order = [1000, 1050, 1099, 1150, 1210, 1260].map(|t| (0, t));
+        assert_eq!(time_decisions(100, 100, &in_order), "XXX.XX");
+        // The same packets with one that is 1us earlier than the first.  It is in the gap that
+        // comes before the first window, and the others are decided as without it.
+        let reordered = [1000, 999, 1050, 1099, 1150, 1210, 1260].map(|t| (0, t));
+        assert_eq!(time_decisions(100, 100, &reordered), "X.XX.XX");
+    }
+
+    #[test]
+    fn time_based_schedule_goes_on_backwards() {
+        // t0 = 1000, window 100, gap 100: [800, 900) is a window, [900, 1000) a gap.
+        let times = [1000, 700, 801, 899, 900, 999].map(|t| (0, t));
+        assert_eq!(time_decisions(100, 100, &times), "X.XX..");
     }
 
     #[test]
