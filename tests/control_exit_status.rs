@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The exit status after a command of the control socket (D45).  As C does: the loop is left
 //! with the return value of the control socket, so `softflowctl shutdown` and `exit` end the
 //! program with 1; a signal (SIGTERM, SIGINT) ends it with 0.

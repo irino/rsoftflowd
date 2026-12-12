@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 #![forbid(unsafe_code)]
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The PSAMP receive mode, `-R port` (D44): `rsoftflowd` reads the PSAMP data records that
 //! softflowd exports (`-v psamp`) from a UDP port, as C does, and handles each packet as if it
 //! had been captured.

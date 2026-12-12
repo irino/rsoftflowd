@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 #![forbid(unsafe_code)]
 extern crate libc;
 extern crate nix;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The boot time (SysUptime) of the exported flows (D46).  As C does: it is the time of the
 //! start, and only `-a` takes the time of the first packet instead; `-I` sets it again when
 //! the flows are expired (the scan of the expiry), not for each packet.  The time of a flow

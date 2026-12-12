@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The flow table: the key of a flow and its hash, the way a flow is looked up, and the tracker
 //! that holds the flows and the expiry tree.
 //!

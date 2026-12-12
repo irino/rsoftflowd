@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The errors of the command line are written as the C version writes them (D26): the message,
 //! then the usage text of C, on standard error, and the exit status 1; `-h` writes the usage and
 //! exits with 0.

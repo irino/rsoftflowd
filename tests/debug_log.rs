@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The debug messages of `-D` that C has: `ADD FLOW`, `Sending flow packet` and, for NetFlow v9
 //! and IPFIX, a line for each flow that is written (`format_flow_brief()`, `sender.c`,
 //! `export_common.c`).  The text is that of C.

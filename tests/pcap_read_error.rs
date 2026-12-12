@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! Errors of the pcap file.
 //!
 //! A read error (D40): C leaves the main loop at once, writes

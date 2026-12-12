@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The templates of NetFlow v9.
 //!
 //! This is a test binary of its own on purpose: the exporter sends the

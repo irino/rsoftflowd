@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! Helpers shared by the integration tests.
 
 use std::net::{IpAddr, Ipv4Addr};

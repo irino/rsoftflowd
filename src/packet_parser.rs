@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 use crate::common::{TimeVal, TrackLevel};
 use byteorder::{BigEndian, ByteOrder};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

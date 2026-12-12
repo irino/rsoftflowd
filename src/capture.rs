@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 use crate::common::{
     ExpiryReason, FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, Flow, FlowKey,
     FlowLookupMode, FlowTracker, TimeVal, TrackLevel,

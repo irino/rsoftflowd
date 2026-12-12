@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The export thread of `-M`: the flows that expire are handed to one thread that sends them.
 //!
 //! Original: `sender.c` (`send_threaded()`, `threaded_send()` and `wait_for_export_threads()`).

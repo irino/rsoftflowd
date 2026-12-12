@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! NetFlow v9 and IPFIX: the templates and the option records.
 //!
 //! Original: `export_template.c`.

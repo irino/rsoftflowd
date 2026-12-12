@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 use crate::exporter::{Destination, ExportSocket, NetflowTarget};
 use crate::opts::RsoftflowdArgs;
 use socket2::{Domain, Protocol, Socket, Type};

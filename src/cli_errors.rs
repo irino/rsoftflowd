@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The errors of the command line of rsoftflowd, in the text of the C version.
 //!
 //! This is a module of the library and not of `opts.rs`: `build.rs` includes `opts.rs` to make the

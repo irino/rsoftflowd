@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 use crate::common::{Flow, FlowTrackParameters, TimeVal};
 use crate::exporter::SendParameter;
 use crate::exporter::export::{ExportCtx, emit_group};

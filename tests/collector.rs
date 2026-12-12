@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! Tests of the decoder and the output of the collector `rsoftflowd_collector`.
 //! The expected outputs are those of `tools/softflowd_collector.py`.
 use chrono::{Local, TimeZone};

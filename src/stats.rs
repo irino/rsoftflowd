@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The statistics of the expired flows, and the text of the statistics, of the timeouts and of the
 //! flows for the control socket and the end of the run.
 //!

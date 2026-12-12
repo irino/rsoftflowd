@@ -31,6 +31,8 @@
 ## Code Style Guidelines
 - Rust Style Guideline https://doc.rust-lang.org/style-guide/
 - Source code comments are in English.
+- Every source file starts with the SPDX line `// SPDX-License-Identifier: BSD-2-Clause` and its
+  `// Copyright` lines (see `LICENSE`). A file ported from a C file carries the copyright lines of that C file.
 - Documentation comments are rustdoc (`//!` for a module, `///` for an item), not Doxygen.
 - Function names and the file structure follow the C and C++ versions where practical.
   Functions keep the snake_case names of the C version.

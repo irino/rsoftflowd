@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! `-M` (the export thread, D57): the datagrams and the statistics are the same as without it.
 //!
 //! The program is run on a file three times: twice without `-M`, and with it.  The process ID

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The setup of a daemon: the signals and the drop of the privileges.
 //!
 //! Original: `daemon_setup.c`.

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The usage text of the C version and the exit with it.
 //!
 //! Original: options.c, `usage()` and `die_usage()`.  The text is `usage.txt`, made by

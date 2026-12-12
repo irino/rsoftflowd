@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! `--max-l4-payload-size`: the largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet.
 //!
 //! This is a test binary of its own on purpose: the size is a process-wide setting, as in C.

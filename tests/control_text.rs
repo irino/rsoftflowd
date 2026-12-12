@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! Texts of the control socket replies that must be the same as in C (D28).
 
 use rsoftflowd::common::FlowTracker;

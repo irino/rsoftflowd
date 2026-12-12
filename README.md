@@ -153,3 +153,9 @@ are SKIPPED otherwise.
 
 See [AGENTS.md](AGENTS.md) for the conventions (comments, commit messages,
 patches).
+
+## License
+
+rsoftflowd is licensed under the two-clause BSD license (SPDX: `BSD-2-Clause`), as the C version
+([softflowd](https://github.com/irino/softflowd)) is. See [LICENSE](LICENSE); the copyright of
+each source file is in its header (`SPDX-License-Identifier` and `Copyright`).

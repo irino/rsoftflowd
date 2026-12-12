@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The numbers of the command line (D34): as in the C version, the whole argument is a decimal
 //! number, with an optional "+" (and "-" for `-L`), and any other argument is an error with the
 //! message of C.  Before D34 the C version read "5x" as 5 and "abc" as 0 (`atoi`).

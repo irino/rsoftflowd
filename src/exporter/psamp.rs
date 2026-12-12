@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2019, 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 use crate::common::{FlowTrackParameters, TimeVal};
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::ipfix_get_max_l4_payload_size;

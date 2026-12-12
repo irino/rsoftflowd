@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! flowDirection of the IPFIX records (D33): 0 is ingress and 1 is egress, as in
 //! RFC 7011 and in C.
 

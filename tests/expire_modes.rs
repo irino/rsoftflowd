@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! The modes of `scan_expiries()` (D24): normal, all and forced, as the
 //! CE_EXPIRE_NORMAL, CE_EXPIRE_ALL and CE_EXPIRE_FORCED of the C version.
 

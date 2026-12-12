@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! ICMP is not a biflow with `-b`: the type and code of a reply (echo reply)
 //! differ from those of the request (echo), so the ICMP templates have no
 //! reverse fields and an ICMP flow is exported as one record for each

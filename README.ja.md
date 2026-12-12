@@ -149,3 +149,9 @@ root でないと SKIPPED になります。
 
 規約(コメント、コミットメッセージ、パッチ)は [AGENTS.md](AGENTS.md) を
 見てください。
+
+## ライセンス
+
+rsoftflowd は、C 版([softflowd](https://github.com/irino/softflowd))と同じ 2 条項 BSD ライセンス
+(SPDX: `BSD-2-Clause`)で配布します。[LICENSE](LICENSE) を参照してください。各ソースファイルの著作権は、
+ファイル先頭の `SPDX-License-Identifier` と `Copyright` の行に書いてあります。

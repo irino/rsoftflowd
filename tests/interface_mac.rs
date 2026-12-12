@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! `get_interface_mac()`: the MAC address of the capture interface, for the direction (`-H`).
 use rsoftflowd::capture::get_interface_mac;
 

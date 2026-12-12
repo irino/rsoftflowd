@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! NetFlow v1 and v5: the fixed export.
 //!
 //! Original: `export_fixed.c`.

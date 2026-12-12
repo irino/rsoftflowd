@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2002 Damien Miller <djm@mindrot.org>
+// Copyright 2001 Kevin Steves
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 #![allow(dead_code)]
 
 use clap::Parser;

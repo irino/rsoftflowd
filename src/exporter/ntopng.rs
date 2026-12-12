@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2018 Alastair D'Silva <alastair@d-silva.org>
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 #![cfg(feature = "ntopng")]
 
 use crate::common::{Flow, TrackLevel};

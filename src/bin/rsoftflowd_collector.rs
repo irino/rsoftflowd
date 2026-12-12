@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! `rsoftflowd_collector`, the flow collector: it prints the NetFlow v1, v5, v9 and IPFIX flows
 //! that arrive on a UDP port, as CSV or with `-t` as the text lines of `collector.pl`.
 //! See `rsoftflowd::collector` for the decoder.

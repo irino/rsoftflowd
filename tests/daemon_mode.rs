@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
 //! A daemon (no -d, -D or -r) after its fork (D47).  A thread does not survive a fork, so the
 //! threads of the control socket and of the packet source have to be started after it.  Before
 //! D47 the control socket of a daemon did not answer, and a daemon that read an interface
