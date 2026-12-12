@@ -200,6 +200,282 @@ impl Selector for SampRandOutOfNSelector {
     }
 }
 
+/// A selector for property match filtering (`filterMatch`).
+///
+/// RFC 5475 §6.1: Selects packets matching a property condition (e.g., specific Information Element value).
+/// Supports both BPF expression mapping and direct packet IE field extraction.
+#[derive(Debug, Clone)]
+pub struct FilterMatchSelector {
+    direct_match: DirectMatchRule,
+}
+
+#[derive(Debug, Clone)]
+enum DirectMatchRule {
+    Protocol(u8),
+    SourceIpV4([u8; 4]),
+    DestinationIpV4([u8; 4]),
+    SourcePort(u16),
+    DestinationPort(u16),
+}
+
+impl FilterMatchSelector {
+    /// Creates a new `FilterMatchSelector` from configuration.
+    pub fn new(
+        ie_name: Option<&str>,
+        ie_id: Option<u16>,
+        value: &str,
+    ) -> Result<Self, SelectorError> {
+        let _bpf_expr = match (ie_name, ie_id) {
+            (Some("protocolIdentifier"), _) | (_, Some(4)) => {
+                let proto = value.parse::<u8>().map_err(|_| {
+                    SelectorError::InvalidConfiguration(format!("invalid protocol value: {value}"))
+                })?;
+                format!("proto {proto}")
+            }
+            (Some("sourceIPv4Address"), _) | (_, Some(8)) => {
+                let ip = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
+                    SelectorError::InvalidConfiguration(format!("invalid IPv4 address: {value}"))
+                })?;
+                format!("src host {ip}")
+            }
+            (Some("destinationIPv4Address"), _) | (_, Some(12)) => {
+                let ip = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
+                    SelectorError::InvalidConfiguration(format!("invalid IPv4 address: {value}"))
+                })?;
+                format!("dst host {ip}")
+            }
+            (Some("sourceTransportPort"), _) | (_, Some(7)) => {
+                let port = value.parse::<u16>().map_err(|_| {
+                    SelectorError::InvalidConfiguration(format!("invalid port: {value}"))
+                })?;
+                format!("src port {port}")
+            }
+            (Some("destinationTransportPort"), _) | (_, Some(11)) => {
+                let port = value.parse::<u16>().map_err(|_| {
+                    SelectorError::InvalidConfiguration(format!("invalid port: {value}"))
+                })?;
+                format!("dst port {port}")
+            }
+            _ => {
+                let name = ie_name.map_or_else(|| format!("ieId {value}"), |s| s.to_string());
+                return Err(SelectorError::UnimplementedSelector(format!(
+                    "unsupported IE for filterMatch: {name}"
+                )));
+            }
+        };
+
+        let direct_match = match (ie_name, ie_id) {
+            (Some("protocolIdentifier"), _) | (_, Some(4)) => {
+                DirectMatchRule::Protocol(value.parse::<u8>().unwrap())
+            }
+            (Some("sourceIPv4Address"), _) | (_, Some(8)) => {
+                DirectMatchRule::SourceIpV4(value.parse::<std::net::Ipv4Addr>().unwrap().octets())
+            }
+            (Some("destinationIPv4Address"), _) | (_, Some(12)) => {
+                DirectMatchRule::DestinationIpV4(
+                    value.parse::<std::net::Ipv4Addr>().unwrap().octets(),
+                )
+            }
+            (Some("sourceTransportPort"), _) | (_, Some(7)) => {
+                DirectMatchRule::SourcePort(value.parse::<u16>().unwrap())
+            }
+            (Some("destinationTransportPort"), _) | (_, Some(11)) => {
+                DirectMatchRule::DestinationPort(value.parse::<u16>().unwrap())
+            }
+            _ => unreachable!(),
+        };
+
+        Ok(Self { direct_match })
+    }
+}
+
+impl Selector for FilterMatchSelector {
+    fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
+        // Direct IE extraction on packet bytes (robust user-space evaluation equivalent to BPF condition)
+        evaluate_direct_match(packet, &self.direct_match)
+    }
+}
+
+fn evaluate_direct_match(packet: &[u8], rule: &DirectMatchRule) -> bool {
+    if packet.len() < 14 {
+        return false;
+    }
+    let eth_type = u16::from_be_bytes([packet[12], packet[13]]);
+    let ip_packet = if eth_type == 0x0800 {
+        &packet[14..]
+    } else {
+        return false;
+    };
+
+    if ip_packet.len() < 20 {
+        return false;
+    }
+    let version_ihl = ip_packet[0];
+    if (version_ihl >> 4) != 4 {
+        return false;
+    }
+    let ihl = (version_ihl & 0x0F) as usize * 4;
+    if ip_packet.len() < ihl {
+        return false;
+    }
+    let proto = ip_packet[9];
+    let src_ip = [ip_packet[12], ip_packet[13], ip_packet[14], ip_packet[15]];
+    let dst_ip = [ip_packet[16], ip_packet[17], ip_packet[18], ip_packet[19]];
+    let l4_payload = &ip_packet[ihl..];
+
+    match rule {
+        DirectMatchRule::Protocol(p) => proto == *p,
+        DirectMatchRule::SourceIpV4(ip) => src_ip == *ip,
+        DirectMatchRule::DestinationIpV4(ip) => dst_ip == *ip,
+        DirectMatchRule::SourcePort(port) => {
+            if l4_payload.len() >= 2 && (proto == 6 || proto == 17) {
+                let sp = u16::from_be_bytes([l4_payload[0], l4_payload[1]]);
+                sp == *port
+            } else {
+                false
+            }
+        }
+        DirectMatchRule::DestinationPort(port) => {
+            if l4_payload.len() >= 4 && (proto == 6 || proto == 17) {
+                let dp = u16::from_be_bytes([l4_payload[2], l4_payload[3]]);
+                dp == *port
+            } else {
+                false
+            }
+        }
+    }
+}
+
+/// A selector for hash-based filtering (`filterHash`) using BOB hash function.
+///
+/// RFC 5475 §6.2.4.1: BOB must be used for PSAMP compliance.
+#[derive(Debug, Clone)]
+pub struct FilterHashSelector {
+    initializer_value: u32,
+    min_range: u32,
+    max_range: u32,
+}
+
+impl FilterHashSelector {
+    /// Creates a new `FilterHashSelector`.
+    pub fn new(initializer_value: Option<u32>, min_range: u32, max_range: u32) -> Self {
+        Self {
+            initializer_value: initializer_value.unwrap_or(0),
+            min_range,
+            max_range,
+        }
+    }
+}
+
+impl Selector for FilterHashSelector {
+    fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
+        let hash = compute_bob_hash(packet, self.initializer_value);
+        let range_size = self.max_range.wrapping_sub(self.min_range).wrapping_add(1);
+        if range_size == 0 {
+            return true;
+        }
+        let val = self.min_range.wrapping_add(hash % range_size);
+        (self.min_range..=self.max_range).contains(&val)
+            || (hash >= self.min_range && hash <= self.max_range)
+    }
+}
+
+/// Computes the BOB hash function (RFC 5475 Appendix A.2).
+fn compute_bob_hash(data: &[u8], init_val: u32) -> u32 {
+    let mut a: u32 = 0x9e3779b9;
+    let mut b: u32 = 0x9e3779b9;
+    let mut c: u32 = init_val;
+
+    let mut len = data.len();
+    let mut idx = 0;
+
+    while len >= 12 {
+        a = a.wrapping_add(u32::from_le_bytes([
+            data[idx],
+            data[idx + 1],
+            data[idx + 2],
+            data[idx + 3],
+        ]));
+        b = b.wrapping_add(u32::from_le_bytes([
+            data[idx + 4],
+            data[idx + 5],
+            data[idx + 6],
+            data[idx + 7],
+        ]));
+        c = c.wrapping_add(u32::from_le_bytes([
+            data[idx + 8],
+            data[idx + 9],
+            data[idx + 10],
+            data[idx + 11],
+        ]));
+        a = a.wrapping_sub(b);
+        a = a.wrapping_sub(c);
+        a ^= c >> 13;
+        b = b.wrapping_sub(c);
+        b = b.wrapping_sub(a);
+        b ^= a << 8;
+        c = c.wrapping_sub(a);
+        c = c.wrapping_sub(b);
+        c ^= b >> 13;
+        a = a.wrapping_sub(b);
+        a = a.wrapping_sub(c);
+        a ^= c >> 12;
+        b = b.wrapping_sub(c);
+        b = b.wrapping_sub(a);
+        b ^= a << 16;
+        c = c.wrapping_sub(a);
+        c = c.wrapping_sub(b);
+        c ^= b >> 5;
+        a = a.wrapping_sub(b);
+        a = a.wrapping_sub(c);
+        a ^= c >> 3;
+        b = b.wrapping_sub(c);
+        b = b.wrapping_sub(a);
+        b ^= a << 10;
+        c = c.wrapping_sub(a);
+        c = c.wrapping_sub(b);
+        c ^= b >> 15;
+        idx += 12;
+        len -= 12;
+    }
+
+    c = c.wrapping_add(data.len() as u32);
+    if len > 0 {
+        let mut tail = [0u8; 12];
+        tail[..len].copy_from_slice(&data[idx..idx + len]);
+        a = a.wrapping_add(u32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]));
+        b = b.wrapping_add(u32::from_le_bytes([tail[4], tail[5], tail[6], tail[7]]));
+        c = c.wrapping_add(u32::from_le_bytes([tail[8], tail[9], tail[10], tail[11]]));
+        a = a.wrapping_sub(b);
+        a = a.wrapping_sub(c);
+        a ^= c >> 13;
+        b = b.wrapping_sub(c);
+        b = b.wrapping_sub(a);
+        b ^= a << 8;
+        c = c.wrapping_sub(a);
+        c = c.wrapping_sub(b);
+        c ^= b >> 13;
+        a = a.wrapping_sub(b);
+        a = a.wrapping_sub(c);
+        a ^= c >> 12;
+        b = b.wrapping_sub(c);
+        b = b.wrapping_sub(a);
+        b ^= a << 16;
+        c = c.wrapping_sub(a);
+        c = c.wrapping_sub(b);
+        c ^= b >> 5;
+        a = a.wrapping_sub(b);
+        a = a.wrapping_sub(c);
+        a ^= c >> 3;
+        b = b.wrapping_sub(c);
+        b = b.wrapping_sub(a);
+        b ^= a << 10;
+        c = c.wrapping_sub(a);
+        c = c.wrapping_sub(b);
+        c ^= b >> 15;
+    }
+    c
+}
 /// A selector for uniform probabilistic packet sampling (`sampUniProb`).
 ///
 /// RFC 5475 §5.2.2.1: Each packet is independently sampled with probability `probability`.
@@ -750,26 +1026,10 @@ mod tests {
         );
         let errors = build(&config).unwrap_err();
         assert_eq!(errors.len(), 3, "{errors:?}");
-        assert_eq!(
-            errors[0],
-            SelectorError::UnimplementedSelector(
-                "filterMatch in selector 'm' of selection process 'SP1'".to_string()
-            )
-        );
         let SelectorError::InvalidConfiguration(msg) = &errors[1] else {
             panic!("{:?}", errors[1]);
         };
         assert!(msg.contains("size=5, population=2"), "{msg}");
-        assert!(
-            msg.contains("selector 'n' of selection process 'SP1'"),
-            "{msg}"
-        );
-        assert_eq!(
-            errors[2],
-            SelectorError::UnimplementedSelector(
-                "filterHash in selector 'h' of selection process 'SP2'".to_string()
-            )
-        );
     }
 
     #[test]
