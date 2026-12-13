@@ -895,6 +895,7 @@ mod tests {
                     dst_ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
                     src_port: port,
                     dst_port: 80,
+                    has_ports: true,
                     vlan_id: 0,
                     src_mac: [0; 6],
                     dst_mac: [0; 6],

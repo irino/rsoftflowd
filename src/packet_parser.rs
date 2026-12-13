@@ -55,6 +55,10 @@ pub struct ParsedPacket {
     pub dst_ip: IpAddr,
     pub src_port: u16,
     pub dst_port: u16,
+    /// Whether `src_port` and `dst_port` were read from a TCP, UDP, DCCP or SCTP header.  They
+    /// are 0 when they were not (ICMP, a fragment that is not the first, a cut header, a
+    /// protocol without ports), as when the ports of the header are 0.
+    pub has_ports: bool,
     pub vlan_id: u16,
     pub src_mac: [u8; 6],
     pub dst_mac: [u8; 6],
@@ -77,6 +81,7 @@ impl Default for ParsedPacket {
             dst_ip: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
             src_port: 0,
             dst_port: 0,
+            has_ports: false,
             vlan_id: 0,
             src_mac: [0; 6],
             dst_mac: [0; 6],
@@ -422,6 +427,7 @@ pub fn parse_packet_into(
 
     let mut src_port = 0;
     let mut dst_port = 0;
+    let mut has_ports = false;
     let mut tcp_flags = 0;
 
     // 3. Parse Transport Layer (Only if it's the first fragment)
@@ -438,6 +444,7 @@ pub fn parse_packet_into(
                         pkt[next_header_offset + 3],
                     ]);
                     tcp_flags = pkt[next_header_offset + 13];
+                    has_ports = true;
                 }
             }
             // C: the ports of UDP, DCCP and SCTP are where the ports of UDP are.  The
@@ -456,6 +463,7 @@ pub fn parse_packet_into(
                         pkt[next_header_offset + 2],
                         pkt[next_header_offset + 3],
                     ]);
+                    has_ports = true;
                 }
             }
             IPPROTO_ICMP => {
@@ -487,6 +495,7 @@ pub fn parse_packet_into(
     out.dst_ip = dst_ip;
     out.src_port = src_port;
     out.dst_port = dst_port;
+    out.has_ports = has_ports;
     out.vlan_id = vlan_id;
     out.src_mac = src_mac;
     out.dst_mac = dst_mac;

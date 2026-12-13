@@ -37,6 +37,16 @@ pub trait Selector: Send + Sync {
     /// Determines whether a packet should be selected.
     /// Takes packet timestamp (seconds, microseconds) and raw packet bytes.
     fn select(&mut self, timestamp_secs: u64, timestamp_usecs: u32, packet: &[u8]) -> bool;
+
+    /// Tells the selector the data link type (DLT_* value) of the packets that it will get.
+    ///
+    /// The caller calls this when the source of the packets is opened, before the first
+    /// packet.  A selector that does not look at the data link header keeps the default, which
+    /// accepts every type; one that does returns an error for a type that it cannot read, so
+    /// that the packets are not dropped silently.
+    fn set_datalink(&mut self, _datalink: i32) -> Result<(), SelectorError> {
+        Ok(())
+    }
 }
 
 /// A selector that selects all packets (`selectAll`).
@@ -202,37 +212,161 @@ impl Selector for SampRandOutOfNSelector {
 
 /// A selector for property match filtering (`filterMatch`).
 ///
-/// RFC 5475 §6.1: Selects packets matching a property condition (e.g., specific Information Element value).
-/// Supports both BPF expression mapping and direct packet IE field extraction.
+/// RFC 5475 §6.1: a packet is selected if a field of the packet equals a value.  The field is an
+/// Information Element of the IANA IPFIX registry (RFC 7012 obsoleted RFC 5102; the registry is
+/// the normative text).  The condition is kept in a [`MatchRule`], and both evaluations are made
+/// from it: the BPF program, which `select` runs, and the direct extraction
+/// ([`FilterMatchSelector::matches_direct`]), which reads the fields with `packet_parser` and
+/// does not need libpcap to run.  The tests compare the two.
+///
+/// Limits of the BPF program, which are not limits of the direct extraction:
+/// * at most [`MAX_VLAN_TAGS`] VLAN tags are skipped;
+/// * MPLS labels are not skipped;
+/// * the transport ports of an IPv6 packet are only found when the transport header follows the
+///   IPv6 header directly (RFC 5475 §6.1 leaves the stacked IPv6 headers out of property match).
+///
+/// A transport header that is cut before its 14th octet (TCP) has no ports for the direct
+/// extraction, which asks for what `packet_parser` asks for; BPF finds the ports once the first
+/// four octets are there.
 #[derive(Clone)]
 pub struct FilterMatchSelector {
     rule: MatchRule,
-    bpf: std::sync::Arc<std::sync::Mutex<pcap::BpfProgram>>,
+    datalink: i32,
+    bpf: std::sync::Arc<std::sync::Mutex<Vec<pcap::BpfProgram>>>,
 }
 
 impl std::fmt::Debug for FilterMatchSelector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FilterMatchSelector")
             .field("rule", &self.rule)
+            .field("datalink", &self.datalink)
             .finish()
     }
 }
 
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+/// The condition of a `filterMatch`: one variant for each Information Element that is supported.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum MatchRule {
+    /// protocolIdentifier (4): the Protocol field of IPv4, and for IPv6 the Next Header field of
+    /// the last extension header.
     Protocol(u8),
+    /// sourceIPv4Address (8) or sourceIPv6Address (27), in the IP header.
     SourceIp(std::net::IpAddr),
+    /// destinationIPv4Address (12) or destinationIPv6Address (28), in the IP header.
     DestinationIp(std::net::IpAddr),
+    /// sourceTransportPort (7): TCP, UDP, SCTP and DCCP only.
     SourcePort(u16),
+    /// destinationTransportPort (11): TCP, UDP, SCTP and DCCP only.
     DestinationPort(u16),
 }
 
+/// The protocol number of DCCP.
+const IPPROTO_DCCP: u8 = 33;
+
+/// The number of VLAN tags (802.1Q, 802.1ad) that the BPF program skips.  Two is a double
+/// tagged (Q-in-Q) frame.  The tags of 802.1Q, 802.1ad and (libpcap 1.9 or later) 0x9100 are
+/// all `vlan` for libpcap.
+const MAX_VLAN_TAGS: usize = 2;
+
+/// The IPv6 extension headers that `packet_parser` goes through.  A Next Header field of one of
+/// them is not the protocolIdentifier of a packet, as the last header is not one of them.
+const IPV6_SKIPPED_HEADERS: [u8; 4] = [0, 43, 44, 60];
+
+impl MatchRule {
+    /// The BPF expression of the condition, for a packet without VLAN tags.
+    ///
+    /// The address families are named (`ip`, `ip6`) because the Information Elements are: the
+    /// address of an ARP packet is not a sourceIPv4Address.  The ports are only those of the
+    /// transport protocols that the Information Elements name.
+    fn bpf_expression(&self) -> String {
+        match self {
+            // `ip6 protochain` follows the extension headers, as the definition of the
+            // Information Element does.  `ip6 proto` would see the first Next Header only.
+            MatchRule::Protocol(p) if IPV6_SKIPPED_HEADERS.contains(p) => format!("ip proto {p}"),
+            MatchRule::Protocol(p) => format!("(ip proto {p}) or (ip6 protochain {p})"),
+            MatchRule::SourceIp(ip) => format!("{} src host {ip}", Self::family(ip)),
+            MatchRule::DestinationIp(ip) => format!("{} dst host {ip}", Self::family(ip)),
+            MatchRule::SourcePort(n) => Self::port_expression("src", 0, *n),
+            MatchRule::DestinationPort(n) => Self::port_expression("dst", 2, *n),
+        }
+    }
+
+    /// The expression for a port.  libpcap has `port` for TCP, UDP and SCTP, and nothing for
+    /// DCCP, whose ports are read at their offset: after the IPv4 header of a packet that is not
+    /// a later fragment, or at octet 40 of an IPv6 packet.  `offset` is that of the port in the
+    /// transport header.
+    fn port_expression(direction: &str, offset: usize, port: u16) -> String {
+        format!(
+            "({direction} port {port}) \
+             or (ip proto {dccp} and ip[6:2] & 0x1fff = 0 and ip[(ip[0] & 0xf) * 4 + {offset}:2] = {port}) \
+             or (ip6 proto {dccp} and ip6[{v6}:2] = {port})",
+            dccp = IPPROTO_DCCP,
+            v6 = 40 + offset,
+        )
+    }
+
+    fn family(ip: &std::net::IpAddr) -> &'static str {
+        if ip.is_ipv4() { "ip" } else { "ip6" }
+    }
+
+    /// The BPF expressions for a data link type, one for each number of VLAN tags that is
+    /// accepted: a packet is selected when one of them accepts it.
+    ///
+    /// libpcap remembers the `vlan` keywords that it has read and changes the offsets of
+    /// everything after them, in the whole filter.  The alternatives therefore cannot be joined
+    /// with `or` in one expression (`(E) or (vlan and (E)) or (vlan and vlan and (E))` does not
+    /// accept a packet with one tag): each is compiled alone.  The `vlan` keyword is only for
+    /// Ethernet.
+    fn bpf_program_expressions(&self, datalink: i32) -> Vec<String> {
+        let base = self.bpf_expression();
+        let tag_counts = if datalink == crate::packet_parser::DLT_EN10MB {
+            MAX_VLAN_TAGS
+        } else {
+            0
+        };
+        (0..=tag_counts)
+            .map(|tags| format!("{}({base})", "vlan and ".repeat(tags)))
+            .collect()
+    }
+
+    /// Whether a parsed packet satisfies the condition.
+    fn matches(&self, packet: &crate::packet_parser::ParsedPacket) -> bool {
+        match self {
+            MatchRule::Protocol(p) => packet.protocol == *p,
+            MatchRule::SourceIp(ip) => packet.src_ip == *ip,
+            MatchRule::DestinationIp(ip) => packet.dst_ip == *ip,
+            // `has_ports` is false when there is no transport header with ports, so that the
+            // port 0 of ICMP or of a fragment is not a match for the port 0.
+            MatchRule::SourcePort(n) => packet.has_ports && packet.src_port == *n,
+            MatchRule::DestinationPort(n) => packet.has_ports && packet.dst_port == *n,
+        }
+    }
+}
+
+/// Compiles the BPF programs of a condition for a data link type.  See
+/// [`MatchRule::bpf_program_expressions`].
+fn compile_bpf(rule: &MatchRule, datalink: i32) -> Result<Vec<pcap::BpfProgram>, SelectorError> {
+    rule.bpf_program_expressions(datalink)
+        .iter()
+        .map(|expr| {
+            let cap = pcap::Capture::dead(pcap::Linktype(datalink)).map_err(|e| {
+                SelectorError::InvalidConfiguration(format!("failed to create dead capture: {e}"))
+            })?;
+            cap.compile(expr, true).map_err(|e| {
+                SelectorError::InvalidConfiguration(format!(
+                    "invalid BPF expression '{expr}' for the data link type {datalink}: {e}"
+                ))
+            })
+        })
+        .collect()
+}
+
 impl FilterMatchSelector {
-    /// Creates a new `FilterMatchSelector` from configuration.
-    /// Maps Information Element (IE) name or ID to a BPF expression and compiles it.
-    /// Supports both tagged (802.1Q/802.1ad VLAN) and untagged packets by constructing
-    /// an expression of the form: `({base_expr}) or (vlan and ({base_expr}))`.
+    /// Creates a new `FilterMatchSelector` from configuration, for Ethernet until
+    /// [`Selector::set_datalink`] says otherwise.
+    ///
+    /// The Information Element is given by its name or its ID; when both are given they must be
+    /// the same Information Element.
     pub fn new(
         ie_name: Option<&str>,
         ie_id: Option<u16>,
@@ -267,60 +401,48 @@ impl FilterMatchSelector {
             )));
         }
 
-        let (rule, bpf_expr) = match (ie_name, ie_id) {
+        let rule = match (ie_name, ie_id) {
             (Some("protocolIdentifier"), _) | (_, Some(4)) => {
                 let p = value.parse::<u8>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid protocol value: {value}"))
                 })?;
-                (MatchRule::Protocol(p), format!("proto {p}"))
+                MatchRule::Protocol(p)
             }
             (Some("sourceIPv4Address"), _) | (_, Some(8)) => {
                 let ip = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid IPv4 address: {value}"))
                 })?;
-                (
-                    MatchRule::SourceIp(std::net::IpAddr::V4(ip)),
-                    format!("ip src host {ip}"),
-                )
+                MatchRule::SourceIp(std::net::IpAddr::V4(ip))
             }
             (Some("destinationIPv4Address"), _) | (_, Some(12)) => {
                 let ip = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid IPv4 address: {value}"))
                 })?;
-                (
-                    MatchRule::DestinationIp(std::net::IpAddr::V4(ip)),
-                    format!("ip dst host {ip}"),
-                )
+                MatchRule::DestinationIp(std::net::IpAddr::V4(ip))
             }
             (Some("sourceIPv6Address"), _) | (_, Some(27)) => {
                 let ip = value.parse::<std::net::Ipv6Addr>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid IPv6 address: {value}"))
                 })?;
-                (
-                    MatchRule::SourceIp(std::net::IpAddr::V6(ip)),
-                    format!("ip6 src host {ip}"),
-                )
+                MatchRule::SourceIp(std::net::IpAddr::V6(ip))
             }
             (Some("destinationIPv6Address"), _) | (_, Some(28)) => {
                 let ip = value.parse::<std::net::Ipv6Addr>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid IPv6 address: {value}"))
                 })?;
-                (
-                    MatchRule::DestinationIp(std::net::IpAddr::V6(ip)),
-                    format!("ip6 dst host {ip}"),
-                )
+                MatchRule::DestinationIp(std::net::IpAddr::V6(ip))
             }
             (Some("sourceTransportPort"), _) | (_, Some(7)) => {
                 let port = value.parse::<u16>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid port: {value}"))
                 })?;
-                (MatchRule::SourcePort(port), format!("src port {port}"))
+                MatchRule::SourcePort(port)
             }
             (Some("destinationTransportPort"), _) | (_, Some(11)) => {
                 let port = value.parse::<u16>().map_err(|_| {
                     SelectorError::InvalidConfiguration(format!("invalid port: {value}"))
                 })?;
-                (MatchRule::DestinationPort(port), format!("dst port {port}"))
+                MatchRule::DestinationPort(port)
             }
             _ => {
                 let name = match (ie_name, ie_id) {
@@ -334,20 +456,37 @@ impl FilterMatchSelector {
             }
         };
 
-        let full_bpf_expr = format!("({bpf_expr}) or (vlan and ({bpf_expr}))");
-        let cap = pcap::Capture::dead(pcap::Linktype::ETHERNET).map_err(|e| {
-            SelectorError::InvalidConfiguration(format!("failed to create dead capture: {e}"))
-        })?;
-        let bpf = cap.compile(&full_bpf_expr, true).map_err(|e| {
-            SelectorError::InvalidConfiguration(format!(
-                "invalid BPF expression '{full_bpf_expr}': {e}"
-            ))
-        })?;
-
+        let datalink = crate::packet_parser::DLT_EN10MB;
+        let bpf = compile_bpf(&rule, datalink)?;
         Ok(Self {
             rule,
+            datalink,
             bpf: std::sync::Arc::new(std::sync::Mutex::new(bpf)),
         })
+    }
+
+    /// Evaluates the condition by reading the fields with `packet_parser`, without BPF.
+    ///
+    /// `select` does not use this; it is for the tests, which compare it with the BPF program,
+    /// and for a build without libpcap (the packets of such a source are not read by libpcap
+    /// either).
+    pub fn matches_direct(&self, packet: &[u8]) -> bool {
+        let len = packet.len() as u32;
+        let ts = crate::common::TimeVal {
+            tv_sec: 0,
+            tv_usec: 0,
+        };
+        crate::packet_parser::parse_packet(
+            self.datalink,
+            packet,
+            len,
+            len,
+            crate::common::TrackLevel::Full,
+            10,
+            false,
+            ts,
+        )
+        .is_ok_and(|parsed| self.rule.matches(&parsed))
     }
 }
 
@@ -355,7 +494,26 @@ impl Selector for FilterMatchSelector {
     /// Evaluates whether the packet matches the filter using the compiled BPF program.
     /// BPF handles layer 2 (including VLAN) and layer 3/4 inspection efficiently in production.
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
-        self.bpf.lock().unwrap().filter(packet)
+        self.bpf
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|program| program.filter(packet))
+    }
+
+    /// Compiles the programs again for the data link type.  A type that `packet_parser` does not
+    /// read, or that libpcap cannot compile the expression for (it cannot for `DLT_PPP`), is an
+    /// error.
+    fn set_datalink(&mut self, datalink: i32) -> Result<(), SelectorError> {
+        if !crate::packet_parser::datalink_supported(datalink) {
+            return Err(SelectorError::InvalidConfiguration(format!(
+                "filterMatch does not support the data link type {datalink}"
+            )));
+        }
+        let bpf = compile_bpf(&self.rule, datalink)?;
+        self.bpf = std::sync::Arc::new(std::sync::Mutex::new(bpf));
+        self.datalink = datalink;
+        Ok(())
     }
 }
 
@@ -872,6 +1030,15 @@ impl SelectionProcess {
             }
         }
         true
+    }
+
+    /// Tells every Selector the data link type of the packets.  See [`Selector::set_datalink`].
+    /// The first error is returned; the Selectors before it have the new type.
+    pub fn set_datalink(&mut self, datalink: i32) -> Result<(), SelectorError> {
+        for entry in &mut self.selectors {
+            entry.selector.set_datalink(datalink)?;
+        }
+        Ok(())
     }
 
     /// The counters of the Selectors, in the order in which they are called.
@@ -1451,6 +1618,338 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- filterMatch: the BPF program, the direct extraction and the Information Elements ----
+
+    fn eth_frame(ethertype: u16, body: &[u8]) -> Vec<u8> {
+        let mut p = vec![0u8; 12];
+        p.extend_from_slice(&ethertype.to_be_bytes());
+        p.extend_from_slice(body);
+        p
+    }
+
+    /// An IPv4 packet 10.0.0.1 -> 10.0.0.2 with the flags and fragment offset field `frag`.
+    fn ipv4_packet(protocol: u8, frag: u16, l4: &[u8]) -> Vec<u8> {
+        let mut ip = vec![
+            0x45,
+            0,
+            0,
+            (20 + l4.len()) as u8,
+            0,
+            1,
+            (frag >> 8) as u8,
+            frag as u8,
+            64,
+            protocol,
+            0,
+            0,
+            10,
+            0,
+            0,
+            1,
+            10,
+            0,
+            0,
+            2,
+        ];
+        ip.extend_from_slice(l4);
+        ip
+    }
+
+    /// An IPv6 packet ::1 -> ::2.
+    fn ipv6_packet(next_header: u8, body: &[u8]) -> Vec<u8> {
+        let mut ip = vec![0x60, 0, 0, 0, 0, body.len() as u8, next_header, 64];
+        let mut src = [0u8; 16];
+        src[15] = 1;
+        let mut dst = [0u8; 16];
+        dst[15] = 2;
+        ip.extend_from_slice(&src);
+        ip.extend_from_slice(&dst);
+        ip.extend_from_slice(body);
+        ip
+    }
+
+    /// `len` octets of a transport header with the ports 1234 -> 80.
+    fn ports_1234_80(len: usize) -> Vec<u8> {
+        let mut h = vec![0u8; len];
+        h[0..2].copy_from_slice(&1234u16.to_be_bytes());
+        h[2..4].copy_from_slice(&80u16.to_be_bytes());
+        h
+    }
+
+    /// What a packet of the corpus has, as the definitions of the Information Elements say.
+    struct Truth {
+        name: &'static str,
+        packet: Vec<u8>,
+        /// 4 or 6; 0 for a packet that is not IP.
+        ip_version: u8,
+        /// The protocolIdentifier.
+        protocol: u8,
+        /// The ports of a TCP, UDP, SCTP or DCCP header that is there.
+        ports: Option<(u16, u16)>,
+        /// Whether the BPF program finds those ports (see the limits of `FilterMatchSelector`).
+        bpf_finds_ports: bool,
+    }
+
+    fn corpus() -> Vec<Truth> {
+        let tagged = |tag_type: u16, vid: u16, inner: &[u8]| {
+            let mut body = vid.to_be_bytes().to_vec();
+            body.extend_from_slice(&0x0800u16.to_be_bytes());
+            body.extend_from_slice(inner);
+            eth_frame(tag_type, &body)
+        };
+        let tcp4 = ipv4_packet(6, 0, &ports_1234_80(20));
+        let mut hop_by_hop = vec![6u8, 0, 1, 4, 0, 0, 0, 0];
+        hop_by_hop.extend_from_slice(&ports_1234_80(20));
+        let mut arp = vec![0u8; 14];
+        arp.extend_from_slice(&[10, 0, 0, 1]);
+        arp.extend_from_slice(&[0; 6]);
+        arp.extend_from_slice(&[10, 0, 0, 2]);
+        let q_in_q = {
+            // 802.1ad outer tag, 802.1Q inner tag
+            let mut inner = 200u16.to_be_bytes().to_vec();
+            inner.extend_from_slice(&0x0800u16.to_be_bytes());
+            inner.extend_from_slice(&tcp4);
+            let mut outer = 100u16.to_be_bytes().to_vec();
+            outer.extend_from_slice(&0x8100u16.to_be_bytes());
+            outer.extend_from_slice(&inner);
+            eth_frame(0x88a8, &outer)
+        };
+        let t = |name, packet, ip_version, protocol, ports: Option<(u16, u16)>| Truth {
+            name,
+            packet,
+            ip_version,
+            protocol,
+            ports,
+            bpf_finds_ports: ports.is_some(),
+        };
+        vec![
+            t("tcp4", eth_frame(0x0800, &tcp4), 4, 6, Some((1234, 80))),
+            t(
+                "udp4",
+                eth_frame(0x0800, &ipv4_packet(17, 0, &ports_1234_80(8))),
+                4,
+                17,
+                Some((1234, 80)),
+            ),
+            t(
+                "sctp4",
+                eth_frame(0x0800, &ipv4_packet(132, 0, &ports_1234_80(12))),
+                4,
+                132,
+                Some((1234, 80)),
+            ),
+            t(
+                "dccp4",
+                eth_frame(0x0800, &ipv4_packet(33, 0, &ports_1234_80(16))),
+                4,
+                33,
+                Some((1234, 80)),
+            ),
+            // The type and the code of ICMP are not ports: 0x0800 is not a destination port.
+            t(
+                "icmp4",
+                eth_frame(0x0800, &ipv4_packet(1, 0, &[8, 0, 0, 0, 0, 0, 0, 0])),
+                4,
+                1,
+                None,
+            ),
+            t(
+                "vlan tcp4",
+                tagged(0x8100, 100, &tcp4),
+                4,
+                6,
+                Some((1234, 80)),
+            ),
+            t("q-in-q tcp4", q_in_q, 4, 6, Some((1234, 80))),
+            t(
+                "tcp6",
+                eth_frame(0x86dd, &ipv6_packet(6, &ports_1234_80(20))),
+                6,
+                6,
+                Some((1234, 80)),
+            ),
+            // The protocolIdentifier is the Next Header of the last header, not of the first.
+            Truth {
+                bpf_finds_ports: false,
+                ..t(
+                    "tcp6 hop-by-hop",
+                    eth_frame(0x86dd, &ipv6_packet(0, &hop_by_hop)),
+                    6,
+                    6,
+                    Some((1234, 80)),
+                )
+            },
+            t(
+                "udp4 first fragment",
+                eth_frame(0x0800, &ipv4_packet(17, 0x2000, &ports_1234_80(8))),
+                4,
+                17,
+                Some((1234, 80)),
+            ),
+            // No transport header: what is at its place is data of the fragmented packet.
+            t(
+                "udp4 later fragment",
+                eth_frame(0x0800, &ipv4_packet(17, 0x0001, &ports_1234_80(8))),
+                4,
+                17,
+                None,
+            ),
+            t("arp", eth_frame(0x0806, &arp[14..]), 0, 0, None),
+        ]
+    }
+
+    #[test]
+    fn filter_match_bpf_and_direct_extraction_follow_the_information_elements() {
+        let rules: [(&str, &str); 13] = [
+            ("protocolIdentifier", "6"),
+            ("protocolIdentifier", "33"),
+            ("protocolIdentifier", "0"),
+            ("sourceIPv4Address", "10.0.0.1"),
+            ("destinationIPv4Address", "10.0.0.2"),
+            ("sourceIPv6Address", "::1"),
+            ("destinationIPv6Address", "::2"),
+            ("sourceTransportPort", "1234"),
+            ("destinationTransportPort", "80"),
+            ("destinationTransportPort", "2048"),
+            ("sourceTransportPort", "0"),
+            ("destinationTransportPort", "0"),
+            ("sourceIPv4Address", "10.0.0.2"),
+        ];
+        for (ie, value) in rules {
+            let mut selector = FilterMatchSelector::new(Some(ie), None, None, value).unwrap();
+            for t in corpus() {
+                let ports = t.ports;
+                let truth = match ie {
+                    "protocolIdentifier" => t.ip_version != 0 && t.protocol.to_string() == value,
+                    "sourceIPv4Address" => t.ip_version == 4 && value == "10.0.0.1",
+                    "destinationIPv4Address" => t.ip_version == 4 && value == "10.0.0.2",
+                    "sourceIPv6Address" => t.ip_version == 6 && value == "::1",
+                    "destinationIPv6Address" => t.ip_version == 6 && value == "::2",
+                    "sourceTransportPort" => ports.is_some_and(|p| p.0.to_string() == value),
+                    "destinationTransportPort" => ports.is_some_and(|p| p.1.to_string() == value),
+                    _ => unreachable!(),
+                };
+                let bpf_truth = if ie.ends_with("TransportPort") {
+                    truth && t.bpf_finds_ports
+                } else {
+                    truth
+                };
+                assert_eq!(
+                    selector.select(0, 0, &t.packet),
+                    bpf_truth,
+                    "BPF: {ie}={value} on {}",
+                    t.name
+                );
+                assert_eq!(
+                    selector.matches_direct(&t.packet),
+                    truth,
+                    "direct: {ie}={value} on {}",
+                    t.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn filter_match_does_not_take_the_next_header_of_an_ipv6_extension_header() {
+        // Protocol 0 (HOPOPT) is the Next Header of the IPv6 header of the packet below, but the
+        // protocolIdentifier is that of the last header, which is TCP.
+        let mut hop_by_hop = vec![6u8, 0, 1, 4, 0, 0, 0, 0];
+        hop_by_hop.extend_from_slice(&ports_1234_80(20));
+        let packet = eth_frame(0x86dd, &ipv6_packet(0, &hop_by_hop));
+        for (value, selected) in [("0", false), ("6", true)] {
+            let mut selector =
+                FilterMatchSelector::new(Some("protocolIdentifier"), None, None, value).unwrap();
+            assert_eq!(selector.select(0, 0, &packet), selected, "BPF {value}");
+            assert_eq!(selector.matches_direct(&packet), selected, "direct {value}");
+        }
+    }
+
+    #[test]
+    fn filter_match_reads_the_packets_of_every_data_link_type_that_it_accepts() {
+        use crate::packet_parser::{DLT_LINUX_SLL, DLT_LOOP, DLT_NULL, DLT_RAW};
+        let ip = ipv4_packet(6, 0, &ports_1234_80(20));
+        let with_header = |header: &[u8]| {
+            let mut p = header.to_vec();
+            p.extend_from_slice(&ip);
+            p
+        };
+        let mut sll = vec![0u8; 14];
+        sll.extend_from_slice(&0x0800u16.to_be_bytes());
+        let packets = [
+            (DLT_RAW, ip.clone()),
+            (DLT_LINUX_SLL, with_header(&sll)),
+            (DLT_NULL, with_header(&2u32.to_ne_bytes())),
+            (DLT_LOOP, with_header(&2u32.to_be_bytes())),
+        ];
+        for (datalink, packet) in packets {
+            for (value, selected) in [("1234", true), ("1235", false)] {
+                let mut selector =
+                    FilterMatchSelector::new(Some("sourceTransportPort"), None, None, value)
+                        .unwrap();
+                selector.set_datalink(datalink).unwrap();
+                assert_eq!(
+                    selector.select(0, 0, &packet),
+                    selected,
+                    "BPF, link type {datalink}, port {value}"
+                );
+                assert_eq!(
+                    selector.matches_direct(&packet),
+                    selected,
+                    "direct, link type {datalink}, port {value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn filter_match_compiles_for_every_data_link_type_that_it_accepts() {
+        use crate::packet_parser::DLT_PPP;
+        for datalink in 0..=200 {
+            let mut selector =
+                FilterMatchSelector::new(Some("sourceIPv4Address"), None, None, "10.0.0.1")
+                    .unwrap();
+            // libpcap 1.10 has no filter for DLT_PPP ("link-layer type filtering not
+            // implemented"), so the BPF program of the selector cannot be made for it.
+            let accepted =
+                crate::packet_parser::datalink_supported(datalink) && datalink != DLT_PPP;
+            assert_eq!(
+                selector.set_datalink(datalink).is_ok(),
+                accepted,
+                "link type {datalink}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_protocol_is_refused_where_libpcap_cannot_follow_the_ipv6_headers() {
+        // `ip6 protochain` is not available for the variable length header of DLT_PFLOG.  The
+        // selector says so; it does not look at the first Next Header only.
+        let mut selector =
+            FilterMatchSelector::new(Some("protocolIdentifier"), None, None, "6").unwrap();
+        let err = selector
+            .set_datalink(crate::packet_parser::DLT_PFLOG)
+            .unwrap_err();
+        assert!(err.to_string().contains("protochain"), "{err}");
+    }
+
+    #[test]
+    fn a_data_link_type_that_filter_match_cannot_read_is_an_error() {
+        let config = config_with(
+            r#"[{"name": "SP1", "cache": "c1", "selector": [
+                  {"name": "all", "selectAll": [null]},
+                  {"name": "m", "filterMatch": {"ieName": "protocolIdentifier", "value": "6"}}]}]"#,
+        );
+        let mut processes = build(&config).unwrap();
+        let err = processes[0].set_datalink(147).unwrap_err();
+        assert!(err.to_string().contains("147"), "{err}");
+        assert!(
+            processes[0]
+                .set_datalink(crate::packet_parser::DLT_EN10MB)
+                .is_ok()
+        );
     }
 
     /// The counters of a Selection Process as `(name, observed, dropped)`.
