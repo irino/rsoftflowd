@@ -183,3 +183,20 @@ fn the_selectors_that_are_implemented_are_accepted() {
         stderr(&out)
     );
 }
+
+#[test]
+fn invalid_selector_configurations_are_refused() {
+    let bad_selectors = [
+        r#"{"name": "M", "filterMatch": {"ieName": "protocolIdentifier", "ieEnterpriseNumber": 1, "value": "6"}}"#,
+        r#"{"name": "H", "filterHash": {"hashFunction": "ietf-ipfix-psamp:CRC", "selectedRange": [{"name": "r", "min": 0, "max": 9}]}}"#,
+        r#"{"name": "H", "filterHash": {"digestOutput": true, "selectedRange": [{"name": "r", "min": 0, "max": 9}]}}"#,
+        r#"{"name": "H", "filterHash": {"selectedRange": [{"name": "r", "min": 10, "max": 5}]}}"#,
+    ];
+    for sel in bad_selectors {
+        let file = ConfigFile::new("bad_sel", &good_with_selector(sel));
+        let out = run(&["--config", &file.path()]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = stderr(&out);
+        assert!(text.contains("cannot use the configuration file"), "{text}");
+    }
+}

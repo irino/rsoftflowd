@@ -204,12 +204,22 @@ impl Selector for SampRandOutOfNSelector {
 ///
 /// RFC 5475 §6.1: Selects packets matching a property condition (e.g., specific Information Element value).
 /// Supports both BPF expression mapping and direct packet IE field extraction.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FilterMatchSelector {
     rule: MatchRule,
+    bpf: std::sync::Arc<std::sync::Mutex<pcap::BpfProgram>>,
+}
+
+impl std::fmt::Debug for FilterMatchSelector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilterMatchSelector")
+            .field("rule", &self.rule)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 enum MatchRule {
     Protocol(u8),
     SourceIp(std::net::IpAddr),
@@ -220,6 +230,9 @@ enum MatchRule {
 
 impl FilterMatchSelector {
     /// Creates a new `FilterMatchSelector` from configuration.
+    /// Maps Information Element (IE) name or ID to a BPF expression and compiles it.
+    /// Supports both tagged (802.1Q/802.1ad VLAN) and untagged packets by constructing
+    /// an expression of the form: `({base_expr}) or (vlan and ({base_expr}))`.
     pub fn new(
         ie_name: Option<&str>,
         ie_id: Option<u16>,
@@ -231,6 +244,26 @@ impl FilterMatchSelector {
         {
             return Err(SelectorError::InvalidConfiguration(format!(
                 "non-zero ieEnterpriseNumber {ent} is not supported"
+            )));
+        }
+
+        let expected_id = match ie_name {
+            Some("protocolIdentifier") => Some(4),
+            Some("sourceIPv4Address") => Some(8),
+            Some("destinationIPv4Address") => Some(12),
+            Some("sourceIPv6Address") => Some(27),
+            Some("destinationIPv6Address") => Some(28),
+            Some("sourceTransportPort") => Some(7),
+            Some("destinationTransportPort") => Some(11),
+            _ => None,
+        };
+        if let Some(exp) = expected_id
+            && let Some(id) = ie_id
+            && id != exp
+        {
+            return Err(SelectorError::InvalidConfiguration(format!(
+                "contradiction between ieName '{}' and ieId {id}",
+                ie_name.unwrap()
             )));
         }
 
@@ -247,7 +280,7 @@ impl FilterMatchSelector {
                 })?;
                 (
                     MatchRule::SourceIp(std::net::IpAddr::V4(ip)),
-                    format!("src host {ip}"),
+                    format!("ip src host {ip}"),
                 )
             }
             (Some("destinationIPv4Address"), _) | (_, Some(12)) => {
@@ -256,7 +289,7 @@ impl FilterMatchSelector {
                 })?;
                 (
                     MatchRule::DestinationIp(std::net::IpAddr::V4(ip)),
-                    format!("dst host {ip}"),
+                    format!("ip dst host {ip}"),
                 )
             }
             (Some("sourceIPv6Address"), _) | (_, Some(27)) => {
@@ -265,7 +298,7 @@ impl FilterMatchSelector {
                 })?;
                 (
                     MatchRule::SourceIp(std::net::IpAddr::V6(ip)),
-                    format!("src host {ip}"),
+                    format!("ip6 src host {ip}"),
                 )
             }
             (Some("destinationIPv6Address"), _) | (_, Some(28)) => {
@@ -274,7 +307,7 @@ impl FilterMatchSelector {
                 })?;
                 (
                     MatchRule::DestinationIp(std::net::IpAddr::V6(ip)),
-                    format!("dst host {ip}"),
+                    format!("ip6 dst host {ip}"),
                 )
             }
             (Some("sourceTransportPort"), _) | (_, Some(7)) => {
@@ -290,52 +323,39 @@ impl FilterMatchSelector {
                 (MatchRule::DestinationPort(port), format!("dst port {port}"))
             }
             _ => {
-                let name = ie_name.map_or_else(|| format!("ieId {value}"), |s| s.to_string());
+                let name = match (ie_name, ie_id) {
+                    (Some(n), _) => n.to_string(),
+                    (None, Some(id)) => format!("ieId {id}"),
+                    (None, None) => format!("value {value}"),
+                };
                 return Err(SelectorError::InvalidConfiguration(format!(
                     "unsupported IE for filterMatch: {name}"
                 )));
             }
         };
 
-        if let Ok(cap) = pcap::Capture::dead(pcap::Linktype::ETHERNET)
-            && let Err(e) = cap.compile(&bpf_expr, true)
-        {
-            return Err(SelectorError::InvalidConfiguration(format!(
-                "invalid BPF expression '{bpf_expr}': {e}"
-            )));
-        }
+        let full_bpf_expr = format!("({bpf_expr}) or (vlan and ({bpf_expr}))");
+        let cap = pcap::Capture::dead(pcap::Linktype::ETHERNET).map_err(|e| {
+            SelectorError::InvalidConfiguration(format!("failed to create dead capture: {e}"))
+        })?;
+        let bpf = cap.compile(&full_bpf_expr, true).map_err(|e| {
+            SelectorError::InvalidConfiguration(format!(
+                "invalid BPF expression '{full_bpf_expr}': {e}"
+            ))
+        })?;
 
-        Ok(Self { rule })
+        Ok(Self {
+            rule,
+            bpf: std::sync::Arc::new(std::sync::Mutex::new(bpf)),
+        })
     }
 }
 
 impl Selector for FilterMatchSelector {
-    fn select(&mut self, timestamp_secs: u64, timestamp_usecs: u32, packet: &[u8]) -> bool {
-        let ts = crate::common::TimeVal {
-            tv_sec: timestamp_secs as i64,
-            tv_usec: timestamp_usecs as i32,
-        };
-        let parsed = match crate::packet_parser::parse_packet(
-            crate::packet_parser::DLT_EN10MB,
-            packet,
-            packet.len() as u32,
-            packet.len() as u32,
-            crate::common::TrackLevel::Full,
-            10,
-            false,
-            ts,
-        ) {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
-
-        match &self.rule {
-            MatchRule::Protocol(p) => parsed.protocol == *p,
-            MatchRule::SourceIp(ip) => parsed.src_ip == *ip,
-            MatchRule::DestinationIp(ip) => parsed.dst_ip == *ip,
-            MatchRule::SourcePort(port) => parsed.src_port == *port,
-            MatchRule::DestinationPort(port) => parsed.dst_port == *port,
-        }
+    /// Evaluates whether the packet matches the filter using the compiled BPF program.
+    /// BPF handles layer 2 (including VLAN) and layer 3/4 inspection efficiently in production.
+    fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
+        self.bpf.lock().unwrap().filter(packet)
     }
 }
 
@@ -360,6 +380,13 @@ impl FilterHashSelector {
         digest_output: Option<bool>,
         ranges: &[crate::config::generated::IpfixSelectionProcessSelectorFilterHashSelectedRange],
     ) -> Result<Self, SelectorError> {
+        if let Some(iv) = initializer_value
+            && iv > u64::from(u32::MAX)
+        {
+            return Err(SelectorError::InvalidConfiguration(format!(
+                "initializerValue {iv} exceeds u32::MAX"
+            )));
+        }
         if let Some(h) = hash_function
             && h != "ietf-ipfix-psamp:BOB"
             && h != "BOB"
@@ -378,6 +405,11 @@ impl FilterHashSelector {
         for r in ranges {
             let min = r.min.unwrap_or(0);
             let max = r.max.unwrap_or(u64::MAX);
+            if min > max {
+                return Err(SelectorError::InvalidConfiguration(format!(
+                    "invalid selectedRange: min ({min}) > max ({max})"
+                )));
+            }
             selected_range.push((min, max));
         }
         if selected_range.is_empty() {
@@ -394,56 +426,128 @@ impl FilterHashSelector {
 }
 
 impl Selector for FilterHashSelector {
+    /// Selects packets based on the BOB hash function applied to packet fields
+    /// according to RFC 5475 §6.2.4.1 (supporting both IPv4 and IPv6, VLAN tags, and zero-allocation stack buffer).
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
-        // Extract input according to RFC 5475 §6.2.4.1
-        let mut input = Vec::new();
+        // Ensure packet is long enough for Ethernet header (14 bytes)
         if packet.len() < 14 {
             return false;
         }
-        let eth_type = u16::from_be_bytes([packet[12], packet[13]]);
-        let ip_packet = if eth_type == 0x0800 {
-            &packet[14..]
+        let mut offset = 14;
+        let mut eth_type = u16::from_be_bytes([packet[12], packet[13]]);
+        // Skip 802.1Q (0x8100) or 802.1ad (0x88a8) VLAN tags to locate the inner EtherType/IP header
+        while eth_type == 0x8100 || eth_type == 0x88a8 {
+            if packet.len() < offset + 4 {
+                return false;
+            }
+            eth_type = u16::from_be_bytes([packet[offset + 2], packet[offset + 3]]);
+            offset += 4;
+        }
+
+        // Stack buffer for hash input to avoid heap allocation per packet
+        let mut input = [0u8; 128];
+        let (input_len, ok) = if eth_type == 0x0800 {
+            // IPv4 hash input (RFC 5475 §6.2.4.1):
+            // - IP identification (2 bytes)
+            // - Flags and fragment offset (2 bytes)
+            // - Source IP address (4 bytes)
+            // - Destination IP address (4 bytes)
+            // - Configurable IP payload bytes starting at ipPayloadOffset
+            if packet.len() < offset + 20 {
+                return false;
+            }
+            let ip_packet = &packet[offset..];
+            let version_ihl = ip_packet[0];
+            if (version_ihl >> 4) != 4 {
+                return false;
+            }
+            let ihl = ((version_ihl & 0x0F) * 4) as usize;
+            if ihl < 20 || ip_packet.len() < ihl {
+                return false;
+            }
+            let ip_id = &ip_packet[4..6];
+            let flags_frag = &ip_packet[6..8];
+            let src_ip = &ip_packet[12..16];
+            let dst_ip = &ip_packet[16..20];
+            let payload_full = &ip_packet[ihl..];
+            if self.ip_payload_offset >= payload_full.len() {
+                return false;
+            }
+            let payload_start = &payload_full[self.ip_payload_offset..];
+            if payload_start.len() < self.ip_payload_size {
+                return false;
+            }
+            let payload = &payload_start[..self.ip_payload_size];
+
+            let needed = 2 + 2 + 4 + 4 + payload.len();
+            if needed > input.len() {
+                return false;
+            }
+            input[0..2].copy_from_slice(ip_id);
+            input[2..4].copy_from_slice(flags_frag);
+            input[4..8].copy_from_slice(src_ip);
+            input[8..12].copy_from_slice(dst_ip);
+            input[12..12 + payload.len()].copy_from_slice(payload);
+            (12 + payload.len(), true)
+        } else if eth_type == 0x86dd {
+            // IPv6 hash input (RFC 5475 §6.2.4.1):
+            // - Payload length (2 bytes)
+            // - Bytes 10, 11, 14, 15, 16 of IPv6 source address (5 bytes)
+            // - Bytes 10, 11, 14, 15, 16 of IPv6 destination address (5 bytes)
+            // - Configurable IP payload bytes starting at ipPayloadOffset
+            if packet.len() < offset + 40 {
+                return false;
+            }
+            let ip_packet = &packet[offset..];
+            let payload_len = &ip_packet[4..6];
+            let src_addr = &ip_packet[8..24];
+            let dst_addr = &ip_packet[24..40];
+
+            let src_bytes = [
+                src_addr[9],
+                src_addr[10],
+                src_addr[13],
+                src_addr[14],
+                src_addr[15],
+            ];
+            let dst_bytes = [
+                dst_addr[9],
+                dst_addr[10],
+                dst_addr[13],
+                dst_addr[14],
+                dst_addr[15],
+            ];
+
+            let payload_full = &ip_packet[40..];
+            if self.ip_payload_offset >= payload_full.len() {
+                return false;
+            }
+            let payload_start = &payload_full[self.ip_payload_offset..];
+            if payload_start.len() < self.ip_payload_size {
+                return false;
+            }
+            let payload = &payload_start[..self.ip_payload_size];
+
+            let needed = 2 + 5 + 5 + payload.len();
+            if needed > input.len() {
+                return false;
+            }
+            input[0..2].copy_from_slice(payload_len);
+            input[2..7].copy_from_slice(&src_bytes);
+            input[7..12].copy_from_slice(&dst_bytes);
+            input[12..12 + payload.len()].copy_from_slice(payload);
+            (12 + payload.len(), true)
         } else {
-            return false;
+            (0, false)
         };
 
-        if ip_packet.len() < 20 {
-            return false;
-        }
-        let version_ihl = ip_packet[0];
-        if (version_ihl >> 4) != 4 {
-            return false;
-        }
-        let ihl = (version_ihl & 0x0F) as usize * 4;
-        if ip_packet.len() < ihl {
+        if !ok {
             return false;
         }
 
-        // IPv4: IP identification (2 bytes), flags and fragment offset (2 bytes), src ip (4), dst ip (4), payload
-        let ip_id = &ip_packet[4..6];
-        let flags_frag = &ip_packet[6..8];
-        let src_ip = &ip_packet[12..16];
-        let dst_ip = &ip_packet[16..20];
+        let hash = compute_bob_hash(&input[..input_len], self.initializer_value) as u64;
 
-        let payload_full = &ip_packet[ihl..];
-        if self.ip_payload_offset >= payload_full.len() {
-            return false;
-        }
-        let payload_start = &payload_full[self.ip_payload_offset..];
-        if payload_start.len() < self.ip_payload_size {
-            return false; // RFC: payload shorter than ipPayloadSize -> cannot apply hash
-        }
-        let payload = &payload_start[..self.ip_payload_size];
-
-        input.extend_from_slice(ip_id);
-        input.extend_from_slice(flags_frag);
-        input.extend_from_slice(src_ip);
-        input.extend_from_slice(dst_ip);
-        input.extend_from_slice(payload);
-
-        let hash = compute_bob_hash(&input, self.initializer_value) as u64;
-
-        // RFC 5475 §7.2: select if hash value is within any range
+        // Check if hash falls within any of the configured selected ranges (RFC 5475 §7.2)
         for &(min, max) in &self.selected_range {
             if hash >= min && hash <= max {
                 return true;
@@ -1237,24 +1341,116 @@ mod tests {
     }
 
     #[test]
-    fn test_filter_match_bpf_differential() {
-        let pkt = vec![
-            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0x08, 0x00,
-            0x45, 0x00, 0x00, 0x28, 0x00, 0x01, 0x00, 0x00, 0x40, 0x06, 0x39, 0x1d, 192, 168, 1,
-            10, 192, 168, 1, 20, 0x00, 0x50, 0x04, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x50, 0x02, 0x20, 0x00, 0xd2, 0x77, 0x00, 0x00,
+    fn test_filter_match_corpus_differential() {
+        let make_ipv4 = |proto: u8, src_ip: &[u8; 4], dst_ip: &[u8; 4], l4: &[u8]| {
+            let mut pkt = vec![0; 14];
+            pkt[12..14].copy_from_slice(&[0x08, 0x00]);
+            let mut ip = vec![
+                0x45,
+                0x00,
+                0x00,
+                (20 + l4.len()) as u8,
+                0x00,
+                0x01,
+                0x00,
+                0x00,
+                64,
+                proto,
+                0,
+                0,
+            ];
+            ip.extend_from_slice(src_ip);
+            ip.extend_from_slice(dst_ip);
+            pkt.extend_from_slice(&ip);
+            pkt.extend_from_slice(l4);
+            pkt
+        };
+
+        let l4_tcp = vec![
+            0x04, 0xd2, 0x00, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0x02, 0x20, 0x00, 0, 0, 0, 0,
+        ];
+        let l4_udp = vec![0x04, 0xd2, 0x00, 0x50, 0x00, 0x08, 0, 0];
+        let l4_sctp = vec![0x04, 0xd2, 0x00, 0x50, 0, 0, 0, 0];
+        let l4_icmp = vec![0x08, 0x00, 0, 0, 0, 0, 0, 0];
+
+        let ip1 = [10, 0, 0, 1];
+        let ip2 = [10, 0, 0, 2];
+
+        let tcp4 = make_ipv4(6, &ip1, &ip2, &l4_tcp);
+        let udp4 = make_ipv4(17, &ip1, &ip2, &l4_udp);
+        let sctp4 = make_ipv4(132, &ip1, &ip2, &l4_sctp);
+        let icmp4 = make_ipv4(1, &ip1, &ip2, &l4_icmp);
+
+        let mut vlan_tcp4 = vec![0; 14];
+        vlan_tcp4[12..14].copy_from_slice(&[0x81, 0x00]);
+        vlan_tcp4.extend_from_slice(&[0x00, 0x64]);
+        vlan_tcp4.extend_from_slice(&[0x08, 0x00]);
+        vlan_tcp4.extend_from_slice(&tcp4[14..]);
+
+        let mut tcp6 = vec![0; 14];
+        tcp6[12..14].copy_from_slice(&[0x86, 0xDD]);
+        let mut ip6_hdr = vec![0x60, 0x00, 0x00, 0x00, 0x00, 20, 6, 64];
+        ip6_hdr.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        ip6_hdr.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+        tcp6.extend_from_slice(&ip6_hdr);
+        tcp6.extend_from_slice(&l4_tcp);
+
+        let mut frag4 = make_ipv4(17, &ip1, &ip2, &l4_udp);
+        frag4[6..8].copy_from_slice(&[0x20, 0x01]);
+        frag4.truncate(34);
+
+        let mut arp = vec![0; 14];
+        arp[12..14].copy_from_slice(&[0x08, 0x06]);
+        arp.extend_from_slice(&[0; 14]);
+        arp.extend_from_slice(&ip1);
+        arp.extend_from_slice(&[0; 6]);
+        arp.extend_from_slice(&ip2);
+
+        let packets = [
+            ("tcp4", &tcp4),
+            ("udp4", &udp4),
+            ("sctp4", &sctp4),
+            ("icmp4", &icmp4),
+            ("vlan tcp4", &vlan_tcp4),
+            ("tcp6", &tcp6),
+            ("frag4", &frag4),
+            ("arp", &arp),
         ];
 
-        let mut selector =
-            FilterMatchSelector::new(Some("protocolIdentifier"), None, None, "6").unwrap();
-        let direct_res = selector.select(0, 0, &pkt);
+        let rules = [
+            (
+                "protocolIdentifier",
+                "6",
+                [true, false, false, false, true, true, false, false],
+            ),
+            (
+                "sourceIPv4Address",
+                "10.0.0.1",
+                [true, true, true, true, true, false, true, false],
+            ),
+            (
+                "sourceTransportPort",
+                "1234",
+                [true, true, true, false, true, true, false, false],
+            ),
+            (
+                "sourceTransportPort",
+                "0",
+                [false, false, false, false, false, false, false, false],
+            ),
+        ];
 
-        let cap = pcap::Capture::dead(pcap::Linktype::ETHERNET).unwrap();
-        let bpf = cap.compile("proto 6", true).unwrap();
-        let bpf_res = bpf.filter(&pkt);
-
-        assert_eq!(direct_res, bpf_res);
-        assert!(bpf_res);
+        for (ie, val, expected) in rules {
+            let mut selector = FilterMatchSelector::new(Some(ie), None, None, val).unwrap();
+            for (i, (_, pkt)) in packets.iter().enumerate() {
+                let res = selector.select(0, 0, pkt);
+                assert_eq!(
+                    res, expected[i],
+                    "rule {ie}={val} on packet {}: got {res}, expected {}",
+                    packets[i].0, expected[i]
+                );
+            }
+        }
     }
 
     /// The counters of a Selection Process as `(name, observed, dropped)`.
