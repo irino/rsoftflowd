@@ -236,6 +236,10 @@ fn filter_match_takes_the_name_or_the_id_of_the_information_element() {
         r#""ieId": 54, "value": "4660""#,
         r#""ieName": "ipVersion", "value": "6""#,
         r#""ieName": "nextHeaderIPv6", "value": "UDP""#,
+        r#""ieName": "icmpTypeIPv4", "value": "8""#,
+        r#""ieId": 177, "value": "0""#,
+        r#""ieName": "icmpTypeIPv6", "value": "128""#,
+        r#""ieName": "icmpCodeIPv6", "value": "255""#,
     ] {
         assert_eq!(refusal_of_filter_match(parameters), None, "{parameters}");
     }
@@ -306,6 +310,14 @@ fn filter_match_refuses_a_value_that_does_not_fit_the_information_element() {
         (
             r#""ieName": "flowLabelIPv6", "value": "1048576""#,
             "invalid flow label: 1048576 (0 to 1048575)",
+        ),
+        (
+            r#""ieName": "icmpTypeIPv4", "value": "256""#,
+            "invalid ICMP type: 256 (0 to 255)",
+        ),
+        (
+            r#""ieName": "icmpCodeIPv6", "value": "echo""#,
+            "invalid ICMP code: echo",
         ),
         (
             r#""ieName": "ipVersion", "value": "5""#,

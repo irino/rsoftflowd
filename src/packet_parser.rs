@@ -59,6 +59,10 @@ pub struct ParsedPacket {
     /// are 0 when they were not (ICMP, a fragment that is not the first, a cut header, a
     /// protocol without ports), as when the ports of the header are 0.
     pub has_ports: bool,
+    /// Whether the type and the code of an ICMP or ICMPv6 header were read: they are
+    /// `dst_port >> 8` and `dst_port & 0xff`, and `dst_port` is 0 when they were not (a
+    /// fragment that is not the first, a cut header), as when both are 0.
+    pub has_icmp: bool,
     pub vlan_id: u16,
     pub src_mac: [u8; 6],
     pub dst_mac: [u8; 6],
@@ -88,6 +92,7 @@ impl Default for ParsedPacket {
             src_port: 0,
             dst_port: 0,
             has_ports: false,
+            has_icmp: false,
             vlan_id: 0,
             src_mac: [0; 6],
             dst_mac: [0; 6],
@@ -446,6 +451,7 @@ pub fn parse_packet_into(
     let mut src_port = 0;
     let mut dst_port = 0;
     let mut has_ports = false;
+    let mut has_icmp = false;
     let mut tcp_flags = 0;
 
     // 3. Parse Transport Layer (Only if it's the first fragment)
@@ -492,6 +498,7 @@ pub fn parse_packet_into(
                     src_port = 0;
                     // Encode ICMP type * 256 + code like Cisco
                     dst_port = (icmp_type << 8) | icmp_code;
+                    has_icmp = true;
                 }
             }
             IPPROTO_ICMPV6 => {
@@ -501,6 +508,7 @@ pub fn parse_packet_into(
                     let icmp_code = pkt[next_header_offset + 1] as u16;
                     src_port = 0;
                     dst_port = (icmp_type << 8) | icmp_code;
+                    has_icmp = true;
                 }
             }
             _ => {}
@@ -514,6 +522,7 @@ pub fn parse_packet_into(
     out.src_port = src_port;
     out.dst_port = dst_port;
     out.has_ports = has_ports;
+    out.has_icmp = has_icmp;
     out.vlan_id = vlan_id;
     out.src_mac = src_mac;
     out.dst_mac = dst_mac;

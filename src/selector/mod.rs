@@ -272,6 +272,9 @@ enum MatchRule {
     /// nextHeaderIPv6 (193): the Next Header field of the IPv6 header, which is the first one
     /// (protocolIdentifier is that of the last header).
     NextHeader(u8),
+    /// icmpTypeIPv4 (176), icmpCodeIPv4 (177), icmpTypeIPv6 (178) and icmpCodeIPv6 (179): the
+    /// first (type) or the second (code) octet of the ICMP or ICMPv6 header.
+    Icmp { v6: bool, code: bool, value: u8 },
 }
 
 /// The protocol number of DCCP.
@@ -321,6 +324,13 @@ impl MatchRule {
             // `ip6 proto 17` is not the first Next Header only: libpcap goes through a Fragment
             // header for the numbers of TCP, UDP and the like.  The octet is compared.
             MatchRule::NextHeader(n) => format!("ip6 and ip6[6] = {n}"),
+            MatchRule::Icmp { v6, code, value } => {
+                format!(
+                    "{}[{}] = {value}",
+                    if *v6 { "icmp6" } else { "icmp" },
+                    u8::from(*code)
+                )
+            }
         }
     }
 
@@ -395,13 +405,27 @@ impl MatchRule {
                 (packet.af == 2 && *version == 4) || (packet.af == 10 && *version == 6)
             }
             MatchRule::NextHeader(n) => packet.af == 10 && packet.ip6_next_header == *n,
+            // `has_icmp` is false when there is no ICMP header, so that the type 0 and the
+            // code 0 (the echo reply) are not those of a fragment.
+            MatchRule::Icmp { v6, code, value } => {
+                let (af, protocol) = if *v6 { (10, 58) } else { (2, 1) };
+                let octet = if *code {
+                    packet.dst_port & 0xff
+                } else {
+                    packet.dst_port >> 8
+                };
+                packet.has_icmp
+                    && packet.af == af
+                    && packet.protocol == protocol
+                    && octet == u16::from(*value)
+            }
         }
     }
 }
 
 /// The Information Elements of `filterMatch`, with their identifiers in the IANA registry of
 /// IPFIX Information Elements.
-const FILTER_MATCH_IES: [(&str, u16); 15] = [
+const FILTER_MATCH_IES: [(&str, u16); 19] = [
     ("protocolIdentifier", 4),
     ("ipClassOfService", 5),
     ("sourceTransportPort", 7),
@@ -414,6 +438,10 @@ const FILTER_MATCH_IES: [(&str, u16); 15] = [
     ("fragmentIdentification", 54),
     ("postIpClassOfService", 55),
     ("ipVersion", 60),
+    ("icmpTypeIPv4", 176),
+    ("icmpCodeIPv4", 177),
+    ("icmpTypeIPv6", 178),
+    ("icmpCodeIPv6", 179),
     ("nextHeaderIPv6", 193),
     ("ipDiffServCodePoint", 195),
     ("ipPrecedence", 196),
@@ -528,7 +556,8 @@ impl FilterMatchSelector {
             )));
         }
 
-        let rule = match resolve_filter_match_ie(ie_name, ie_id)? {
+        let ie_id = resolve_filter_match_ie(ie_name, ie_id)?;
+        let rule = match ie_id {
             4 => MatchRule::Protocol(parse_protocol(value)?),
             8 => MatchRule::SourceIp(parse_ip::<std::net::Ipv4Addr>(value, "IPv4")?),
             12 => MatchRule::DestinationIp(parse_ip::<std::net::Ipv4Addr>(value, "IPv4")?),
@@ -559,6 +588,16 @@ impl FilterMatchSelector {
                 }
             },
             193 => MatchRule::NextHeader(parse_protocol(value)?),
+            176 | 178 => MatchRule::Icmp {
+                v6: ie_id == 178,
+                code: false,
+                value: parse_bounded(value, 255, "ICMP type")? as u8,
+            },
+            177 | 179 => MatchRule::Icmp {
+                v6: ie_id == 179,
+                code: true,
+                value: parse_bounded(value, 255, "ICMP code")? as u8,
+            },
             id => unreachable!("resolve_filter_match_ie returned the unsupported ieId {id}"),
         };
 
@@ -2056,7 +2095,7 @@ mod tests {
         );
     }
 
-    const FILTER_MATCH_VALUES: [(&str, u16, &str); 15] = [
+    const FILTER_MATCH_VALUES: [(&str, u16, &str); 19] = [
         ("protocolIdentifier", 4, "6"),
         ("ipClassOfService", 5, "184"),
         ("sourceTransportPort", 7, "80"),
@@ -2069,6 +2108,10 @@ mod tests {
         ("fragmentIdentification", 54, "4660"),
         ("postIpClassOfService", 55, "184"),
         ("ipVersion", 60, "4"),
+        ("icmpTypeIPv4", 176, "8"),
+        ("icmpCodeIPv4", 177, "0"),
+        ("icmpTypeIPv6", 178, "128"),
+        ("icmpCodeIPv6", 179, "0"),
         ("nextHeaderIPv6", 193, "6"),
         ("ipDiffServCodePoint", 195, "46"),
         ("ipPrecedence", 196, "5"),
@@ -2466,6 +2509,143 @@ mod tests {
                 FilterMatchSelector::new(Some(ie), None, None, value).is_ok(),
                 "{ie}={value}"
             );
+        }
+    }
+
+    fn icmp_corpus() -> Vec<(&'static str, Vec<u8>)> {
+        let icmp = |icmp_type: u8, code: u8| vec![icmp_type, code, 0, 0, 0, 0, 0, 0];
+        // an ICMPv6 echo request behind a Hop-by-Hop options header
+        let mut hop_by_hop = vec![58u8, 0, 1, 4, 0, 0, 0, 0];
+        hop_by_hop.extend_from_slice(&icmp(128, 0));
+        // UDP and TCP headers whose first octets are those of an ICMP echo request
+        let mut udp_like_icmp = ports_1234_80(8);
+        udp_like_icmp[0..2].copy_from_slice(&0x0800u16.to_be_bytes());
+        udp_like_icmp[2..4].copy_from_slice(&0u16.to_be_bytes());
+        let mut tcp_like_icmp6 = ports_1234_80(20);
+        tcp_like_icmp6[0..2].copy_from_slice(&0x8000u16.to_be_bytes());
+        tcp_like_icmp6[2..4].copy_from_slice(&0u16.to_be_bytes());
+        vec![
+            (
+                "icmp4 echo request",
+                eth_frame(0x0800, &ipv4_packet(1, 0, &icmp(8, 0))),
+            ),
+            (
+                "icmp4 echo reply",
+                eth_frame(0x0800, &ipv4_packet(1, 0, &icmp(0, 0))),
+            ),
+            (
+                "icmp4 port unreachable",
+                eth_frame(0x0800, &ipv4_packet(1, 0, &icmp(3, 3))),
+            ),
+            // What is at the place of the header is data of the fragmented packet.
+            (
+                "icmp4 first fragment",
+                eth_frame(0x0800, &ipv4_packet(1, 0x2000, &icmp(8, 0))),
+            ),
+            (
+                "icmp4 later fragment",
+                eth_frame(0x0800, &ipv4_packet(1, 0x0001, &icmp(8, 0))),
+            ),
+            (
+                "udp4 like icmp4",
+                eth_frame(0x0800, &ipv4_packet(17, 0, &udp_like_icmp)),
+            ),
+            (
+                "icmp6 echo request",
+                eth_frame(0x86dd, &ipv6_packet(58, &icmp(128, 0))),
+            ),
+            (
+                "icmp6 neighbor solicitation",
+                eth_frame(0x86dd, &ipv6_packet(58, &icmp(135, 0))),
+            ),
+            (
+                "icmp6 port unreachable",
+                eth_frame(0x86dd, &ipv6_packet(58, &icmp(1, 4))),
+            ),
+            (
+                "icmp6 hop-by-hop then echo request",
+                eth_frame(0x86dd, &ipv6_packet(0, &hop_by_hop)),
+            ),
+            (
+                "tcp6 like icmp6",
+                eth_frame(0x86dd, &ipv6_packet(6, &tcp_like_icmp6)),
+            ),
+            (
+                "tcp4",
+                eth_frame(0x0800, &ipv4_packet(6, 0, &ports_1234_80(20))),
+            ),
+        ]
+    }
+
+    /// Checks which packets of `icmp_corpus` `ie=value` selects, as `assert_ip_header_selection`
+    /// does for the packets of `ip_header_corpus`.
+    fn assert_icmp_selection(ie: &str, value: &str, both: &[&str], direct_only: &[&str]) {
+        let mut selector = FilterMatchSelector::new(Some(ie), None, None, value)
+            .unwrap_or_else(|e| panic!("{ie}={value}: {e}"));
+        for (name, packet) in icmp_corpus() {
+            assert_eq!(
+                selector.select(0, 0, &packet),
+                both.contains(&name),
+                "BPF: {ie}={value} on {name}"
+            );
+            assert_eq!(
+                selector.matches_direct(&packet),
+                both.contains(&name) || direct_only.contains(&name),
+                "direct: {ie}={value} on {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_icmp_type_and_code_selects_the_icmp_of_the_family_only() {
+        assert_icmp_selection(
+            "icmpTypeIPv4",
+            "8",
+            &["icmp4 echo request", "icmp4 first fragment"],
+            &[],
+        );
+        // The type 0 is that of the echo reply, which is not a fragment without a header.
+        assert_icmp_selection("icmpTypeIPv4", "0", &["icmp4 echo reply"], &[]);
+        assert_icmp_selection("icmpTypeIPv4", "3", &["icmp4 port unreachable"], &[]);
+        assert_icmp_selection(
+            "icmpCodeIPv4",
+            "0",
+            &[
+                "icmp4 echo request",
+                "icmp4 echo reply",
+                "icmp4 first fragment",
+            ],
+            &[],
+        );
+        assert_icmp_selection("icmpCodeIPv4", "3", &["icmp4 port unreachable"], &[]);
+        assert_icmp_selection(
+            "icmpTypeIPv6",
+            "128",
+            &["icmp6 echo request"],
+            &["icmp6 hop-by-hop then echo request"],
+        );
+        assert_icmp_selection("icmpTypeIPv6", "135", &["icmp6 neighbor solicitation"], &[]);
+        assert_icmp_selection("icmpCodeIPv6", "4", &["icmp6 port unreachable"], &[]);
+        assert_icmp_selection(
+            "icmpCodeIPv6",
+            "0",
+            &["icmp6 echo request", "icmp6 neighbor solicitation"],
+            &["icmp6 hop-by-hop then echo request"],
+        );
+    }
+
+    #[test]
+    fn filter_match_refuses_an_icmp_type_or_code_that_is_not_an_octet() {
+        for (ie, value, text) in [
+            ("icmpTypeIPv4", "256", "invalid ICMP type: 256 (0 to 255)"),
+            ("icmpTypeIPv6", "-1", "invalid ICMP type: -1"),
+            ("icmpCodeIPv4", "256", "invalid ICMP code: 256 (0 to 255)"),
+            ("icmpCodeIPv6", "echo", "invalid ICMP code: echo"),
+        ] {
+            let err = FilterMatchSelector::new(Some(ie), None, None, value)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(text), "{ie}={value}: {err}");
         }
     }
 

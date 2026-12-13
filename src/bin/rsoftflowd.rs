@@ -896,6 +896,7 @@ mod tests {
                     src_port: port,
                     dst_port: 80,
                     has_ports: true,
+                    has_icmp: false,
                     vlan_id: 0,
                     src_mac: [0; 6],
                     dst_mac: [0; 6],
