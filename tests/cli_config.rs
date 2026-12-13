@@ -5,6 +5,9 @@
 //! settings in the file are not used yet.
 
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static CONFIG_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const GOOD: &str = r#"{
   "observationPoint": [
@@ -44,8 +47,9 @@ struct ConfigFile(std::path::PathBuf);
 
 impl ConfigFile {
     fn new(name: &str, text: &str) -> Self {
+        let count = CONFIG_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "rsoftflowd-cli-config-{}-{name}.json",
+            "rsoftflowd-cli-config-{}-{count}-{name}.json",
             std::process::id()
         ));
         std::fs::write(&path, text).unwrap();
@@ -198,5 +202,105 @@ fn invalid_selector_configurations_are_refused() {
         assert_eq!(out.status.code(), Some(1));
         let text = stderr(&out);
         assert!(text.contains("cannot use the configuration file"), "{text}");
+    }
+}
+
+/// The text that `--config` writes for a `filterMatch` with these parameters, or `None` when the
+/// file is accepted.
+fn refusal_of_filter_match(parameters: &str) -> Option<String> {
+    let selector = format!(r#"{{"name": "M", "filterMatch": {{{parameters}}}}}"#);
+    let file = ConfigFile::new("filter_match", &good_with_selector(&selector));
+    let out = run(&["--config", &file.path(), "-m", "0"]);
+    let text = stderr(&out);
+    if text.starts_with("Invalid maximum flows\n") {
+        None
+    } else {
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        Some(text)
+    }
+}
+
+#[test]
+fn filter_match_takes_the_name_or_the_id_of_the_information_element() {
+    for parameters in [
+        r#""ieName": "protocolIdentifier", "value": "6""#,
+        r#""ieId": 4, "value": "6""#,
+        r#""ieName": "protocolIdentifier", "value": "TCP""#,
+        r#""ieName": "protocolIdentifier", "value": "ipv6-icmp""#,
+        r#""ieName": "protocolIdentifier", "value": "+6""#,
+    ] {
+        assert_eq!(refusal_of_filter_match(parameters), None, "{parameters}");
+    }
+}
+
+/// The YANG model has `ieName` and `ieId` as a choice, which the reading of the file checks
+/// before the Selector is made.  The Selector itself accepts both when they agree and refuses
+/// them when they differ (the tests of `FilterMatchSelector::new`).
+#[test]
+fn filter_match_refuses_the_name_and_the_id_together() {
+    for parameters in [
+        r#""ieName": "protocolIdentifier", "ieId": 4, "value": "6""#,
+        r#""ieName": "protocolIdentifier", "ieId": 8, "value": "6""#,
+        r#""ieName": "foo", "ieId": 4, "value": "6""#,
+    ] {
+        let text = refusal_of_filter_match(parameters).expect("the file is refused");
+        assert!(
+            text.contains("only one case of the choice nameOrId may be present"),
+            "{parameters}: {text}"
+        );
+    }
+}
+
+#[test]
+fn filter_match_refuses_an_information_element_that_it_does_not_support() {
+    for (parameters, reason) in [
+        (
+            r#""ieName": "octetDeltaCount", "value": "6""#,
+            "unsupported IE for filterMatch: octetDeltaCount",
+        ),
+        (
+            r#""ieName": "foo", "value": "6""#,
+            "unsupported IE for filterMatch: foo",
+        ),
+        (
+            r#""ieId": 99, "value": "6""#,
+            "unsupported IE for filterMatch: ieId 99",
+        ),
+    ] {
+        let text = refusal_of_filter_match(parameters).expect("the file is refused");
+        assert!(text.contains(reason), "{parameters}: {text}");
+    }
+}
+
+#[test]
+fn filter_match_refuses_a_value_that_does_not_fit_the_information_element() {
+    for (parameters, reason) in [
+        (
+            r#""ieName": "protocolIdentifier", "value": "256""#,
+            "invalid protocol value: 256",
+        ),
+        (
+            r#""ieName": "protocolIdentifier", "value": "ICMPv6""#,
+            "invalid protocol value: ICMPv6",
+        ),
+        (
+            r#""ieName": "protocolIdentifier", "value": " 6""#,
+            "invalid protocol value:  6",
+        ),
+        (
+            r#""ieName": "sourceTransportPort", "value": "70000""#,
+            "invalid port: 70000",
+        ),
+        (
+            r#""ieName": "sourceIPv4Address", "value": "::1""#,
+            "invalid IPv4 address: ::1",
+        ),
+        (
+            r#""ieName": "destinationIPv6Address", "value": "10.0.0.1""#,
+            "invalid IPv6 address: 10.0.0.1",
+        ),
+    ] {
+        let text = refusal_of_filter_match(parameters).expect("the file is refused");
+        assert!(text.contains(reason), "{parameters}: {text}");
     }
 }

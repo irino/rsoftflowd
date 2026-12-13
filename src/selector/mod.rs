@@ -8,11 +8,11 @@
 use crate::config::Ipfix;
 use crate::config::generated::{IpfixSelectionProcess, IpfixSelectionProcessSelector};
 
+mod protocol_names;
+
 /// Errors that can occur when building or running a selection process or selector.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectorError {
-    /// A selector type is not yet implemented.
-    UnimplementedSelector(String),
     /// Configuration is invalid or incomplete for the selector.
     InvalidConfiguration(String),
 }
@@ -20,9 +20,6 @@ pub enum SelectorError {
 impl std::fmt::Display for SelectorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SelectorError::UnimplementedSelector(name) => {
-                write!(f, "unimplemented selector: {name}")
-            }
             SelectorError::InvalidConfiguration(msg) => {
                 write!(f, "invalid selector configuration: {msg}")
             }
@@ -343,6 +340,78 @@ impl MatchRule {
     }
 }
 
+/// The Information Elements of `filterMatch`, with their identifiers in the IANA registry of
+/// IPFIX Information Elements.
+const FILTER_MATCH_IES: [(&str, u16); 7] = [
+    ("protocolIdentifier", 4),
+    ("sourceTransportPort", 7),
+    ("sourceIPv4Address", 8),
+    ("destinationTransportPort", 11),
+    ("destinationIPv4Address", 12),
+    ("sourceIPv6Address", 27),
+    ("destinationIPv6Address", 28),
+];
+
+/// The identifier of the Information Element that `ieName` and `ieId` of a `filterMatch` name.
+///
+/// The YANG model has them as a choice, so a file normally has one of them; when both are given
+/// they must name the same Information Element.  A name or an identifier that is not in
+/// [`FILTER_MATCH_IES`] is refused, also when the other one is.
+fn resolve_filter_match_ie(name: Option<&str>, id: Option<u16>) -> Result<u16, SelectorError> {
+    let unsupported = |what: String| {
+        SelectorError::InvalidConfiguration(format!("unsupported IE for filterMatch: {what}"))
+    };
+    let from_name = match name {
+        Some(n) => match FILTER_MATCH_IES.iter().find(|(known, _)| *known == n) {
+            Some((_, found)) => Some(*found),
+            None => return Err(unsupported(n.to_string())),
+        },
+        None => None,
+    };
+    match (from_name, id) {
+        (Some(from_name), Some(id)) if from_name != id => {
+            Err(SelectorError::InvalidConfiguration(format!(
+                "contradiction between ieName '{}' and ieId {id}",
+                name.unwrap_or_default()
+            )))
+        }
+        (Some(from_name), _) => Ok(from_name),
+        (None, Some(id)) if FILTER_MATCH_IES.iter().any(|(_, known)| *known == id) => Ok(id),
+        (None, Some(id)) => Err(unsupported(format!("ieId {id}"))),
+        (None, None) => Err(SelectorError::InvalidConfiguration(
+            "filterMatch has neither ieName nor ieId".to_string(),
+        )),
+    }
+}
+
+fn parse_ip<T: std::str::FromStr + Into<std::net::IpAddr>>(
+    value: &str,
+    family: &str,
+) -> Result<std::net::IpAddr, SelectorError> {
+    value.parse::<T>().map(Into::into).map_err(|_| {
+        SelectorError::InvalidConfiguration(format!("invalid {family} address: {value}"))
+    })
+}
+
+/// The value of a `protocolIdentifier`: the number (an `unsigned8`, which may have a `+`), or a
+/// keyword of the IANA registry of protocol numbers.  The value is not trimmed: a string of the
+/// JSON or XML file is what it is.
+fn parse_protocol(value: &str) -> Result<u8, SelectorError> {
+    value
+        .parse::<u8>()
+        .ok()
+        .or_else(|| protocol_names::protocol_number(value))
+        .ok_or_else(|| {
+            SelectorError::InvalidConfiguration(format!("invalid protocol value: {value}"))
+        })
+}
+
+fn parse_port(value: &str) -> Result<u16, SelectorError> {
+    value
+        .parse::<u16>()
+        .map_err(|_| SelectorError::InvalidConfiguration(format!("invalid port: {value}")))
+}
+
 /// Compiles the BPF programs of a condition for a data link type.  See
 /// [`MatchRule::bpf_program_expressions`].
 fn compile_bpf(rule: &MatchRule, datalink: i32) -> Result<Vec<pcap::BpfProgram>, SelectorError> {
@@ -381,79 +450,15 @@ impl FilterMatchSelector {
             )));
         }
 
-        let expected_id = match ie_name {
-            Some("protocolIdentifier") => Some(4),
-            Some("sourceIPv4Address") => Some(8),
-            Some("destinationIPv4Address") => Some(12),
-            Some("sourceIPv6Address") => Some(27),
-            Some("destinationIPv6Address") => Some(28),
-            Some("sourceTransportPort") => Some(7),
-            Some("destinationTransportPort") => Some(11),
-            _ => None,
-        };
-        if let Some(exp) = expected_id
-            && let Some(id) = ie_id
-            && id != exp
-        {
-            return Err(SelectorError::InvalidConfiguration(format!(
-                "contradiction between ieName '{}' and ieId {id}",
-                ie_name.unwrap()
-            )));
-        }
-
-        let rule = match (ie_name, ie_id) {
-            (Some("protocolIdentifier"), _) | (_, Some(4)) => {
-                let p = value.parse::<u8>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid protocol value: {value}"))
-                })?;
-                MatchRule::Protocol(p)
-            }
-            (Some("sourceIPv4Address"), _) | (_, Some(8)) => {
-                let ip = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid IPv4 address: {value}"))
-                })?;
-                MatchRule::SourceIp(std::net::IpAddr::V4(ip))
-            }
-            (Some("destinationIPv4Address"), _) | (_, Some(12)) => {
-                let ip = value.parse::<std::net::Ipv4Addr>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid IPv4 address: {value}"))
-                })?;
-                MatchRule::DestinationIp(std::net::IpAddr::V4(ip))
-            }
-            (Some("sourceIPv6Address"), _) | (_, Some(27)) => {
-                let ip = value.parse::<std::net::Ipv6Addr>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid IPv6 address: {value}"))
-                })?;
-                MatchRule::SourceIp(std::net::IpAddr::V6(ip))
-            }
-            (Some("destinationIPv6Address"), _) | (_, Some(28)) => {
-                let ip = value.parse::<std::net::Ipv6Addr>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid IPv6 address: {value}"))
-                })?;
-                MatchRule::DestinationIp(std::net::IpAddr::V6(ip))
-            }
-            (Some("sourceTransportPort"), _) | (_, Some(7)) => {
-                let port = value.parse::<u16>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid port: {value}"))
-                })?;
-                MatchRule::SourcePort(port)
-            }
-            (Some("destinationTransportPort"), _) | (_, Some(11)) => {
-                let port = value.parse::<u16>().map_err(|_| {
-                    SelectorError::InvalidConfiguration(format!("invalid port: {value}"))
-                })?;
-                MatchRule::DestinationPort(port)
-            }
-            _ => {
-                let name = match (ie_name, ie_id) {
-                    (Some(n), _) => n.to_string(),
-                    (None, Some(id)) => format!("ieId {id}"),
-                    (None, None) => format!("value {value}"),
-                };
-                return Err(SelectorError::InvalidConfiguration(format!(
-                    "unsupported IE for filterMatch: {name}"
-                )));
-            }
+        let rule = match resolve_filter_match_ie(ie_name, ie_id)? {
+            4 => MatchRule::Protocol(parse_protocol(value)?),
+            8 => MatchRule::SourceIp(parse_ip::<std::net::Ipv4Addr>(value, "IPv4")?),
+            12 => MatchRule::DestinationIp(parse_ip::<std::net::Ipv4Addr>(value, "IPv4")?),
+            27 => MatchRule::SourceIp(parse_ip::<std::net::Ipv6Addr>(value, "IPv6")?),
+            28 => MatchRule::DestinationIp(parse_ip::<std::net::Ipv6Addr>(value, "IPv6")?),
+            7 => MatchRule::SourcePort(parse_port(value)?),
+            11 => MatchRule::DestinationPort(parse_port(value)?),
+            id => unreachable!("resolve_filter_match_ie returned the unsupported ieId {id}"),
         };
 
         let datalink = crate::packet_parser::DLT_EN10MB;
@@ -1091,23 +1096,25 @@ fn make_selector(
         let population = samp
             .population
             .ok_or_else(|| missing("population", "sampRandOutOfN"))?;
-        let selector = SampRandOutOfNSelector::new(size, population).map_err(|e| match e {
-            SelectorError::InvalidConfiguration(msg) => SelectorError::InvalidConfiguration(
-                format!("{msg} (selector '{sel_name}' of selection process '{process}')"),
-            ),
-            other => other,
-        })?;
+        let selector = SampRandOutOfNSelector::new(size, population).map_err(
+            |SelectorError::InvalidConfiguration(msg)| {
+                SelectorError::InvalidConfiguration(format!(
+                    "{msg} (selector '{sel_name}' of selection process '{process}')"
+                ))
+            },
+        )?;
         Ok(Box::new(selector))
     } else if let Some(samp) = &sel.samp_uni_prob {
         let probability = samp
             .probability
             .ok_or_else(|| missing("probability", "sampUniProb"))?;
-        let selector = SampUniProbSelector::new(probability).map_err(|e| match e {
-            SelectorError::InvalidConfiguration(msg) => SelectorError::InvalidConfiguration(
-                format!("{msg} (selector '{sel_name}' of selection process '{process}')"),
-            ),
-            other => other,
-        })?;
+        let selector = SampUniProbSelector::new(probability).map_err(
+            |SelectorError::InvalidConfiguration(msg)| {
+                SelectorError::InvalidConfiguration(format!(
+                    "{msg} (selector '{sel_name}' of selection process '{process}')"
+                ))
+            },
+        )?;
         Ok(Box::new(selector))
     } else if let Some(match_config) = &sel.filter_match {
         let selector = FilterMatchSelector::new(
@@ -1116,11 +1123,10 @@ fn make_selector(
             match_config.ie_enterprise_number,
             match_config.value.as_deref().unwrap_or(""),
         )
-        .map_err(|e| match e {
-            SelectorError::InvalidConfiguration(msg) => SelectorError::InvalidConfiguration(
-                format!("{msg} (selector '{sel_name}' of selection process '{process}')"),
-            ),
-            other => other,
+        .map_err(|SelectorError::InvalidConfiguration(msg)| {
+            SelectorError::InvalidConfiguration(format!(
+                "{msg} (selector '{sel_name}' of selection process '{process}')"
+            ))
         })?;
         Ok(Box::new(selector))
     } else if let Some(hash_config) = &sel.filter_hash {
@@ -1132,11 +1138,10 @@ fn make_selector(
             hash_config.digest_output,
             &hash_config.selected_range,
         )
-        .map_err(|e| match e {
-            SelectorError::InvalidConfiguration(msg) => SelectorError::InvalidConfiguration(
-                format!("{msg} (selector '{sel_name}' of selection process '{process}')"),
-            ),
-            other => other,
+        .map_err(|SelectorError::InvalidConfiguration(msg)| {
+            SelectorError::InvalidConfiguration(format!(
+                "{msg} (selector '{sel_name}' of selection process '{process}')"
+            ))
         })?;
         Ok(Box::new(selector))
     } else {
@@ -1478,9 +1483,7 @@ mod tests {
         );
         let errors = build(&config).unwrap_err();
         assert_eq!(errors.len(), 3, "{errors:?}");
-        let SelectorError::InvalidConfiguration(msg) = &errors[1] else {
-            panic!("{:?}", errors[1]);
-        };
+        let SelectorError::InvalidConfiguration(msg) = &errors[1];
         assert!(msg.contains("size=5, population=2"), "{msg}");
     }
 
@@ -1950,6 +1953,121 @@ mod tests {
                 .set_datalink(crate::packet_parser::DLT_EN10MB)
                 .is_ok()
         );
+    }
+
+    const FILTER_MATCH_VALUES: [(&str, u16, &str); 7] = [
+        ("protocolIdentifier", 4, "6"),
+        ("sourceTransportPort", 7, "80"),
+        ("sourceIPv4Address", 8, "10.0.0.1"),
+        ("destinationTransportPort", 11, "80"),
+        ("destinationIPv4Address", 12, "10.0.0.2"),
+        ("sourceIPv6Address", 27, "::1"),
+        ("destinationIPv6Address", 28, "::2"),
+    ];
+
+    #[test]
+    fn filter_match_takes_the_information_element_by_name_by_id_or_by_both() {
+        for (name, id, value) in FILTER_MATCH_VALUES {
+            for (n, i) in [(Some(name), None), (None, Some(id)), (Some(name), Some(id))] {
+                assert!(
+                    FilterMatchSelector::new(n, i, None, value).is_ok(),
+                    "name {n:?}, id {i:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn filter_match_refuses_a_name_and_an_id_that_differ() {
+        for (name, _, value) in FILTER_MATCH_VALUES {
+            for (_, other_id, _) in FILTER_MATCH_VALUES {
+                if FILTER_MATCH_VALUES
+                    .iter()
+                    .any(|(n, i, _)| *n == name && *i == other_id)
+                {
+                    continue;
+                }
+                let err = FilterMatchSelector::new(Some(name), Some(other_id), None, value)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    err.contains(&format!(
+                        "contradiction between ieName '{name}' and ieId {other_id}"
+                    )),
+                    "{err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn filter_match_refuses_an_information_element_that_it_does_not_support() {
+        // A name that is not known is refused also when the identifier is that of a supported
+        // Information Element, and so is the name of an Information Element of the registry.
+        let cases = [
+            (Some("foo"), None, "unsupported IE for filterMatch: foo"),
+            (Some("foo"), Some(4), "unsupported IE for filterMatch: foo"),
+            (
+                Some("octetDeltaCount"),
+                Some(1),
+                "unsupported IE for filterMatch: octetDeltaCount",
+            ),
+            (None, Some(99), "unsupported IE for filterMatch: ieId 99"),
+            (None, Some(1), "unsupported IE for filterMatch: ieId 1"),
+            (None, None, "neither ieName nor ieId"),
+        ];
+        for (name, id, text) in cases {
+            let err = FilterMatchSelector::new(name, id, None, "6")
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(text), "{name:?} {id:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn filter_match_takes_the_protocol_as_a_number_or_as_a_keyword_of_the_registry() {
+        for (value, number) in [
+            ("6", 6),
+            ("+6", 6),
+            ("06", 6),
+            ("255", 255),
+            ("TCP", 6),
+            ("tcp", 6),
+            ("Udp", 17),
+            ("IPv6-ICMP", 58),
+            ("sctp", 132),
+        ] {
+            let selector = FilterMatchSelector::new(Some("protocolIdentifier"), None, None, value)
+                .unwrap_or_else(|e| panic!("{value}: {e}"));
+            assert_eq!(selector.rule, MatchRule::Protocol(number), "{value}");
+        }
+    }
+
+    #[test]
+    fn filter_match_refuses_a_protocol_that_is_neither_a_number_nor_a_keyword() {
+        // The text is not trimmed, and a number is an unsigned8.
+        for value in [
+            "", " 6", "6 ", " TCP", "TCP ", "256", "-1", "0x06", "6.0", "ICMPv6", "foo",
+        ] {
+            let err = FilterMatchSelector::new(Some("protocolIdentifier"), None, None, value)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(&format!("invalid protocol value: {value}")),
+                "{value:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_keyword_of_a_protocol_selects_what_the_number_selects() {
+        let packet = eth_frame(0x0800, &ipv4_packet(17, 0, &ports_1234_80(8)));
+        for (value, selected) in [("udp", true), ("17", true), ("TCP", false)] {
+            let mut selector =
+                FilterMatchSelector::new(Some("protocolIdentifier"), None, None, value).unwrap();
+            assert_eq!(selector.select(0, 0, &packet), selected, "BPF {value}");
+            assert_eq!(selector.matches_direct(&packet), selected, "direct {value}");
+        }
     }
 
     /// The counters of a Selection Process as `(name, observed, dropped)`.
