@@ -220,7 +220,10 @@ impl Selector for SampRandOutOfNSelector {
 /// * at most [`MAX_VLAN_TAGS`] VLAN tags are skipped;
 /// * MPLS labels are not skipped;
 /// * the transport ports of an IPv6 packet are only found when the transport header follows the
-///   IPv6 header directly (RFC 5475 §6.1 leaves the stacked IPv6 headers out of property match).
+///   IPv6 header directly (RFC 5475 §6.1 leaves the stacked IPv6 headers out of property match);
+/// * the Identification of an IPv6 Fragment header is only read where the Fragment header is
+///   the first extension header (the fragmentIdentification of the other packets with a
+///   Fragment header is not found, and not 0 either).
 ///
 /// A transport header that is cut before its 14th octet (TCP) has no ports for the direct
 /// extraction, which asks for what `packet_parser` asks for; BPF finds the ports once the first
@@ -255,6 +258,20 @@ enum MatchRule {
     SourcePort(u16),
     /// destinationTransportPort (11): TCP, UDP, SCTP and DCCP only.
     DestinationPort(u16),
+    /// ipClassOfService (5, 55), ipDiffServCodePoint (195) and ipPrecedence (196): the TOS octet
+    /// of IPv4 or the Traffic Class of IPv6, without its lowest `shift` bits.  The shift is 0
+    /// for the whole octet, 2 for the DSCP and 5 for the precedence.
+    ClassOfService { shift: u8, value: u8 },
+    /// flowLabelIPv6 (31): the 20 bits of the Flow Label of the IPv6 header.
+    FlowLabel(u32),
+    /// fragmentIdentification (54): the Identification of the IPv4 header, or of the IPv6
+    /// Fragment header (0 for an IPv6 packet that has none).
+    FragmentId(u32),
+    /// ipVersion (60): 4 or 6.
+    IpVersion(u8),
+    /// nextHeaderIPv6 (193): the Next Header field of the IPv6 header, which is the first one
+    /// (protocolIdentifier is that of the last header).
+    NextHeader(u8),
 }
 
 /// The protocol number of DCCP.
@@ -285,7 +302,42 @@ impl MatchRule {
             MatchRule::DestinationIp(ip) => format!("{} dst host {ip}", Self::family(ip)),
             MatchRule::SourcePort(n) => Self::port_expression("src", 0, *n),
             MatchRule::DestinationPort(n) => Self::port_expression("dst", 2, *n),
+            // The bits are compared in place: the octet is `ip[1]` for IPv4, and the 8 bits
+            // after the version in the first 16 bits of the IPv6 header.
+            MatchRule::ClassOfService { shift, value } => {
+                let mask = (0xffu16 << shift) & 0xff;
+                let bits = u16::from(*value) << shift;
+                format!(
+                    "(ip and ip[1] & {mask:#x} = {bits:#x}) \
+                     or (ip6 and ip6[0:2] & {:#x} = {:#x})",
+                    mask << 4,
+                    bits << 4
+                )
+            }
+            MatchRule::FlowLabel(label) => format!("ip6 and ip6[0:4] & 0xfffff = {label}"),
+            MatchRule::FragmentId(id) => Self::fragment_id_expression(*id),
+            MatchRule::IpVersion(4) => "ip".to_string(),
+            MatchRule::IpVersion(_) => "ip6".to_string(),
+            // `ip6 proto 17` is not the first Next Header only: libpcap goes through a Fragment
+            // header for the numbers of TCP, UDP and the like.  The octet is compared.
+            MatchRule::NextHeader(n) => format!("ip6 and ip6[6] = {n}"),
         }
+    }
+
+    /// The expression for a fragmentIdentification.  The IPv4 Identification has 16 bits.  The
+    /// Identification of the IPv6 Fragment header is only read where the Fragment header is
+    /// the first extension header (BPF does not go through the others to find it), and the
+    /// value 0 is also that of the packets without a Fragment header.
+    fn fragment_id_expression(id: u32) -> String {
+        let mut alternatives = Vec::new();
+        if id <= 0xffff {
+            alternatives.push(format!("(ip and ip[4:2] = {id})"));
+        }
+        alternatives.push(format!("(ip6 and ip6[6] = 44 and ip6[44:4] = {id})"));
+        if id == 0 {
+            alternatives.push("(ip6 and not ip6 protochain 44)".to_string());
+        }
+        alternatives.join(" or ")
     }
 
     /// The expression for a port.  libpcap has `port` for TCP, UDP and SCTP, and nothing for
@@ -336,20 +388,35 @@ impl MatchRule {
             // port 0 of ICMP or of a fragment is not a match for the port 0.
             MatchRule::SourcePort(n) => packet.has_ports && packet.src_port == *n,
             MatchRule::DestinationPort(n) => packet.has_ports && packet.dst_port == *n,
+            MatchRule::ClassOfService { shift, value } => packet.tos >> shift == *value,
+            MatchRule::FlowLabel(label) => packet.af == 10 && packet.ip6_flowlabel == *label,
+            MatchRule::FragmentId(id) => packet.frag_id == *id,
+            MatchRule::IpVersion(version) => {
+                (packet.af == 2 && *version == 4) || (packet.af == 10 && *version == 6)
+            }
+            MatchRule::NextHeader(n) => packet.af == 10 && packet.ip6_next_header == *n,
         }
     }
 }
 
 /// The Information Elements of `filterMatch`, with their identifiers in the IANA registry of
 /// IPFIX Information Elements.
-const FILTER_MATCH_IES: [(&str, u16); 7] = [
+const FILTER_MATCH_IES: [(&str, u16); 15] = [
     ("protocolIdentifier", 4),
+    ("ipClassOfService", 5),
     ("sourceTransportPort", 7),
     ("sourceIPv4Address", 8),
     ("destinationTransportPort", 11),
     ("destinationIPv4Address", 12),
     ("sourceIPv6Address", 27),
     ("destinationIPv6Address", 28),
+    ("flowLabelIPv6", 31),
+    ("fragmentIdentification", 54),
+    ("postIpClassOfService", 55),
+    ("ipVersion", 60),
+    ("nextHeaderIPv6", 193),
+    ("ipDiffServCodePoint", 195),
+    ("ipPrecedence", 196),
 ];
 
 /// The identifier of the Information Element that `ieName` and `ieId` of a `filterMatch` name.
@@ -406,6 +473,17 @@ fn parse_protocol(value: &str) -> Result<u8, SelectorError> {
         })
 }
 
+/// An unsigned number of at most `max`, in decimal (a `+` is allowed, as for a protocol).
+fn parse_bounded(value: &str, max: u32, what: &str) -> Result<u32, SelectorError> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|number| *number <= max)
+        .ok_or_else(|| {
+            SelectorError::InvalidConfiguration(format!("invalid {what}: {value} (0 to {max})"))
+        })
+}
+
 fn parse_port(value: &str) -> Result<u16, SelectorError> {
     value
         .parse::<u16>()
@@ -458,6 +536,29 @@ impl FilterMatchSelector {
             28 => MatchRule::DestinationIp(parse_ip::<std::net::Ipv6Addr>(value, "IPv6")?),
             7 => MatchRule::SourcePort(parse_port(value)?),
             11 => MatchRule::DestinationPort(parse_port(value)?),
+            5 | 55 => MatchRule::ClassOfService {
+                shift: 0,
+                value: parse_bounded(value, 255, "class of service")? as u8,
+            },
+            195 => MatchRule::ClassOfService {
+                shift: 2,
+                value: parse_bounded(value, 63, "DSCP")? as u8,
+            },
+            196 => MatchRule::ClassOfService {
+                shift: 5,
+                value: parse_bounded(value, 7, "IP precedence")? as u8,
+            },
+            31 => MatchRule::FlowLabel(parse_bounded(value, 0xfffff, "flow label")?),
+            54 => MatchRule::FragmentId(parse_bounded(value, u32::MAX, "fragment identification")?),
+            60 => match parse_bounded(value, 255, "IP version")? {
+                version @ (4 | 6) => MatchRule::IpVersion(version as u8),
+                _ => {
+                    return Err(SelectorError::InvalidConfiguration(format!(
+                        "invalid IP version: {value} (4 or 6)"
+                    )));
+                }
+            },
+            193 => MatchRule::NextHeader(parse_protocol(value)?),
             id => unreachable!("resolve_filter_match_ie returned the unsupported ieId {id}"),
         };
 
@@ -1955,14 +2056,22 @@ mod tests {
         );
     }
 
-    const FILTER_MATCH_VALUES: [(&str, u16, &str); 7] = [
+    const FILTER_MATCH_VALUES: [(&str, u16, &str); 15] = [
         ("protocolIdentifier", 4, "6"),
+        ("ipClassOfService", 5, "184"),
         ("sourceTransportPort", 7, "80"),
         ("sourceIPv4Address", 8, "10.0.0.1"),
         ("destinationTransportPort", 11, "80"),
         ("destinationIPv4Address", 12, "10.0.0.2"),
         ("sourceIPv6Address", 27, "::1"),
         ("destinationIPv6Address", 28, "::2"),
+        ("flowLabelIPv6", 31, "703710"),
+        ("fragmentIdentification", 54, "4660"),
+        ("postIpClassOfService", 55, "184"),
+        ("ipVersion", 60, "4"),
+        ("nextHeaderIPv6", 193, "6"),
+        ("ipDiffServCodePoint", 195, "46"),
+        ("ipPrecedence", 196, "5"),
     ];
 
     #[test]
@@ -2067,6 +2176,296 @@ mod tests {
                 FilterMatchSelector::new(Some("protocolIdentifier"), None, None, value).unwrap();
             assert_eq!(selector.select(0, 0, &packet), selected, "BPF {value}");
             assert_eq!(selector.matches_direct(&packet), selected, "direct {value}");
+        }
+    }
+
+    /// An IPv4 packet 10.0.0.1 -> 10.0.0.2 with the TOS octet, the Identification and the flags
+    /// and fragment offset field that are given.
+    fn ipv4_packet_with(tos: u8, id: u16, protocol: u8, l4: &[u8]) -> Vec<u8> {
+        let mut ip = ipv4_packet(protocol, 0, l4);
+        ip[1] = tos;
+        ip[4..6].copy_from_slice(&id.to_be_bytes());
+        ip
+    }
+
+    /// An IPv6 packet ::1 -> ::2 with the Traffic Class and the Flow Label that are given.
+    fn ipv6_packet_with(
+        traffic_class: u8,
+        flow_label: u32,
+        next_header: u8,
+        body: &[u8],
+    ) -> Vec<u8> {
+        let mut ip = ipv6_packet(next_header, body);
+        let first = (6u32 << 28) | (u32::from(traffic_class) << 20) | flow_label;
+        ip[0..4].copy_from_slice(&first.to_be_bytes());
+        ip
+    }
+
+    /// A Fragment header (the Next Header is UDP, the offset is 0) followed by a UDP header.
+    fn fragment_header_and_udp(id: u32) -> Vec<u8> {
+        let mut body = vec![17u8, 0, 0, 0];
+        body.extend_from_slice(&id.to_be_bytes());
+        body.extend_from_slice(&ports_1234_80(8));
+        body
+    }
+
+    fn ip_header_corpus() -> Vec<(&'static str, Vec<u8>)> {
+        let tcp = ports_1234_80(20);
+        let udp = ports_1234_80(8);
+        let v4_dscp46 = ipv4_packet_with(0xb8, 0x1234, 6, &tcp);
+        let mut vlan = 100u16.to_be_bytes().to_vec();
+        vlan.extend_from_slice(&0x0800u16.to_be_bytes());
+        vlan.extend_from_slice(&v4_dscp46);
+        // Hop-by-Hop options, then the Fragment header
+        let mut hop_then_fragment = vec![44u8, 0, 1, 4, 0, 0, 0, 0];
+        hop_then_fragment.extend_from_slice(&fragment_header_and_udp(0x0102_0304));
+        vec![
+            ("v4 dscp46 id 0x1234", eth_frame(0x0800, &v4_dscp46)),
+            (
+                "v4 plain",
+                eth_frame(0x0800, &ipv4_packet_with(0, 0, 6, &tcp)),
+            ),
+            (
+                "v6 tc 0xb8 flow 0xabcde",
+                eth_frame(0x86dd, &ipv6_packet_with(0xb8, 0xabcde, 6, &tcp)),
+            ),
+            (
+                "v6 fragment id 0xdeadbeef",
+                eth_frame(
+                    0x86dd,
+                    &ipv6_packet_with(0, 0, 44, &fragment_header_and_udp(0xdead_beef)),
+                ),
+            ),
+            (
+                "v6 hop-by-hop then fragment id 0x01020304",
+                eth_frame(0x86dd, &ipv6_packet_with(0, 0, 0, &hop_then_fragment)),
+            ),
+            (
+                "v6 plain",
+                eth_frame(0x86dd, &ipv6_packet_with(0, 0, 17, &udp)),
+            ),
+            ("arp", eth_frame(0x0806, &[0u8; 28])),
+            ("vlan v4 dscp46 id 0x1234", eth_frame(0x8100, &vlan)),
+        ]
+    }
+
+    /// Checks which packets of `ip_header_corpus` `ie=value` selects: `both` are those that the
+    /// BPF program and the direct extraction select, `direct_only` those that only the direct
+    /// extraction does (see the limits in the documentation of `FilterMatchSelector`).
+    fn assert_ip_header_selection(ie: &str, value: &str, both: &[&str], direct_only: &[&str]) {
+        let mut selector = FilterMatchSelector::new(Some(ie), None, None, value)
+            .unwrap_or_else(|e| panic!("{ie}={value}: {e}"));
+        for (name, packet) in ip_header_corpus() {
+            assert_eq!(
+                selector.select(0, 0, &packet),
+                both.contains(&name),
+                "BPF: {ie}={value} on {name}"
+            );
+            assert_eq!(
+                selector.matches_direct(&packet),
+                both.contains(&name) || direct_only.contains(&name),
+                "direct: {ie}={value} on {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_class_of_service_takes_the_octet_or_the_bits_of_it() {
+        // 0xb8 = 184: DSCP 46 (Expedited Forwarding), precedence 5, no ECN.
+        let dscp46 = [
+            "v4 dscp46 id 0x1234",
+            "v6 tc 0xb8 flow 0xabcde",
+            "vlan v4 dscp46 id 0x1234",
+        ];
+        assert_ip_header_selection(
+            "ipClassOfService",
+            "184",
+            &[
+                "v4 dscp46 id 0x1234",
+                "v6 tc 0xb8 flow 0xabcde",
+                "vlan v4 dscp46 id 0x1234",
+            ],
+            &[],
+        );
+        assert_ip_header_selection("postIpClassOfService", "184", &dscp46, &[]);
+        assert_ip_header_selection("ipDiffServCodePoint", "46", &dscp46, &[]);
+        assert_ip_header_selection("ipPrecedence", "5", &dscp46, &[]);
+        // Traffic Class 0 is the IPv6 packets without a class, not the IPv4 ones with TOS 0
+        // and not the ARP packet.
+        assert_ip_header_selection(
+            "ipClassOfService",
+            "0",
+            &[
+                "v4 plain",
+                "v6 fragment id 0xdeadbeef",
+                "v6 hop-by-hop then fragment id 0x01020304",
+                "v6 plain",
+            ],
+            &[],
+        );
+        // the ECN bits do not count for the DSCP
+        assert_ip_header_selection(
+            "ipDiffServCodePoint",
+            "0",
+            &[
+                "v4 plain",
+                "v6 fragment id 0xdeadbeef",
+                "v6 hop-by-hop then fragment id 0x01020304",
+                "v6 plain",
+            ],
+            &[],
+        );
+        assert_ip_header_selection(
+            "ipPrecedence",
+            "0",
+            &[
+                "v4 plain",
+                "v6 fragment id 0xdeadbeef",
+                "v6 hop-by-hop then fragment id 0x01020304",
+                "v6 plain",
+            ],
+            &[],
+        );
+    }
+
+    #[test]
+    fn filter_match_on_the_ecn_bits_does_not_change_the_dscp() {
+        // TOS 0xb9 is DSCP 46 with ECN 01.
+        let packet = eth_frame(0x0800, &ipv4_packet_with(0xb9, 0, 6, &ports_1234_80(20)));
+        for (ie, value, selected) in [
+            ("ipDiffServCodePoint", "46", true),
+            ("ipPrecedence", "5", true),
+            ("ipClassOfService", "185", true),
+            ("ipClassOfService", "184", false),
+        ] {
+            let mut selector = FilterMatchSelector::new(Some(ie), None, None, value).unwrap();
+            assert_eq!(selector.select(0, 0, &packet), selected, "BPF {ie}={value}");
+            assert_eq!(
+                selector.matches_direct(&packet),
+                selected,
+                "direct {ie}={value}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_flow_label_selects_ipv6_packets_only() {
+        assert_ip_header_selection("flowLabelIPv6", "703710", &["v6 tc 0xb8 flow 0xabcde"], &[]);
+        // the label 0 is not that of IPv4 packets
+        assert_ip_header_selection(
+            "flowLabelIPv6",
+            "0",
+            &[
+                "v6 fragment id 0xdeadbeef",
+                "v6 hop-by-hop then fragment id 0x01020304",
+                "v6 plain",
+            ],
+            &[],
+        );
+    }
+
+    #[test]
+    fn filter_match_on_the_fragment_identification_follows_the_definition_of_the_registry() {
+        assert_ip_header_selection(
+            "fragmentIdentification",
+            "4660",
+            &["v4 dscp46 id 0x1234", "vlan v4 dscp46 id 0x1234"],
+            &[],
+        );
+        assert_ip_header_selection(
+            "fragmentIdentification",
+            "3735928559",
+            &["v6 fragment id 0xdeadbeef"],
+            &[],
+        );
+        // The value is 0 for an IPv6 packet without a Fragment header.  The Identification
+        // of the Fragment header that is not the first extension header is only read by the
+        // direct extraction.
+        assert_ip_header_selection(
+            "fragmentIdentification",
+            "0",
+            &["v4 plain", "v6 tc 0xb8 flow 0xabcde", "v6 plain"],
+            &[],
+        );
+        assert_ip_header_selection(
+            "fragmentIdentification",
+            "16909060",
+            &[],
+            &["v6 hop-by-hop then fragment id 0x01020304"],
+        );
+    }
+
+    #[test]
+    fn filter_match_on_the_ip_version_and_the_next_header_of_ipv6() {
+        let v4 = [
+            "v4 dscp46 id 0x1234",
+            "v4 plain",
+            "vlan v4 dscp46 id 0x1234",
+        ];
+        let v6 = [
+            "v6 tc 0xb8 flow 0xabcde",
+            "v6 fragment id 0xdeadbeef",
+            "v6 hop-by-hop then fragment id 0x01020304",
+            "v6 plain",
+        ];
+        assert_ip_header_selection("ipVersion", "4", &v4, &[]);
+        assert_ip_header_selection("ipVersion", "6", &v6, &[]);
+        // the first Next Header, not that of the last header (protocolIdentifier)
+        assert_ip_header_selection("nextHeaderIPv6", "44", &["v6 fragment id 0xdeadbeef"], &[]);
+        assert_ip_header_selection(
+            "nextHeaderIPv6",
+            "0",
+            &["v6 hop-by-hop then fragment id 0x01020304"],
+            &[],
+        );
+        assert_ip_header_selection("nextHeaderIPv6", "TCP", &["v6 tc 0xb8 flow 0xabcde"], &[]);
+        assert_ip_header_selection("nextHeaderIPv6", "udp", &["v6 plain"], &[]);
+    }
+
+    #[test]
+    fn filter_match_refuses_a_value_that_is_out_of_the_range_of_the_ip_header_field() {
+        for (ie, value, text) in [
+            (
+                "ipClassOfService",
+                "256",
+                "invalid class of service: 256 (0 to 255)",
+            ),
+            ("postIpClassOfService", "-1", "invalid class of service: -1"),
+            ("ipDiffServCodePoint", "64", "invalid DSCP: 64 (0 to 63)"),
+            ("ipPrecedence", "8", "invalid IP precedence: 8 (0 to 7)"),
+            (
+                "flowLabelIPv6",
+                "1048576",
+                "invalid flow label: 1048576 (0 to 1048575)",
+            ),
+            (
+                "fragmentIdentification",
+                "4294967296",
+                "invalid fragment identification",
+            ),
+            ("ipVersion", "5", "invalid IP version: 5 (4 or 6)"),
+            ("ipVersion", "1000", "invalid IP version: 1000"),
+            ("ipVersion", "v6", "invalid IP version: v6"),
+            ("nextHeaderIPv6", "ICMPv6", "invalid protocol value: ICMPv6"),
+        ] {
+            let err = FilterMatchSelector::new(Some(ie), None, None, value)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(text), "{ie}={value}: {err}");
+        }
+        // the largest values
+        for (ie, value) in [
+            ("ipClassOfService", "255"),
+            ("ipDiffServCodePoint", "63"),
+            ("ipPrecedence", "7"),
+            ("flowLabelIPv6", "1048575"),
+            ("fragmentIdentification", "4294967295"),
+            ("ipClassOfService", "+0"),
+        ] {
+            assert!(
+                FilterMatchSelector::new(Some(ie), None, None, value).is_ok(),
+                "{ie}={value}"
+            );
         }
     }
 

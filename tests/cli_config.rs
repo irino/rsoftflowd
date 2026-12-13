@@ -228,6 +228,14 @@ fn filter_match_takes_the_name_or_the_id_of_the_information_element() {
         r#""ieName": "protocolIdentifier", "value": "TCP""#,
         r#""ieName": "protocolIdentifier", "value": "ipv6-icmp""#,
         r#""ieName": "protocolIdentifier", "value": "+6""#,
+        r#""ieName": "ipClassOfService", "value": "184""#,
+        r#""ieId": 55, "value": "184""#,
+        r#""ieName": "ipDiffServCodePoint", "value": "46""#,
+        r#""ieName": "ipPrecedence", "value": "5""#,
+        r#""ieName": "flowLabelIPv6", "value": "703710""#,
+        r#""ieId": 54, "value": "4660""#,
+        r#""ieName": "ipVersion", "value": "6""#,
+        r#""ieName": "nextHeaderIPv6", "value": "UDP""#,
     ] {
         assert_eq!(refusal_of_filter_match(parameters), None, "{parameters}");
     }
@@ -286,6 +294,26 @@ fn filter_match_refuses_a_value_that_does_not_fit_the_information_element() {
         (
             r#""ieName": "protocolIdentifier", "value": " 6""#,
             "invalid protocol value:  6",
+        ),
+        (
+            r#""ieName": "ipDiffServCodePoint", "value": "64""#,
+            "invalid DSCP: 64 (0 to 63)",
+        ),
+        (
+            r#""ieName": "ipPrecedence", "value": "8""#,
+            "invalid IP precedence: 8 (0 to 7)",
+        ),
+        (
+            r#""ieName": "flowLabelIPv6", "value": "1048576""#,
+            "invalid flow label: 1048576 (0 to 1048575)",
+        ),
+        (
+            r#""ieName": "ipVersion", "value": "5""#,
+            "invalid IP version: 5 (4 or 6)",
+        ),
+        (
+            r#""ieName": "nextHeaderIPv6", "value": "ICMPv6""#,
+            "invalid protocol value: ICMPv6",
         ),
         (
             r#""ieName": "sourceTransportPort", "value": "70000""#,

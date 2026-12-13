@@ -68,6 +68,12 @@ pub struct ParsedPacket {
     pub is_frag: bool,
     pub is_first: bool,
     pub ip6_flowlabel: u32,
+    /// The Identification field of the IPv4 header, or of the IPv6 Fragment header; 0 for an
+    /// IPv6 packet without a Fragment header (the fragmentIdentification of IPFIX).
+    pub frag_id: u32,
+    /// The Next Header field of the IPv6 header (the first one, which `protocol` is not when
+    /// there are extension headers); 0 for IPv4.
+    pub ip6_next_header: u8,
     pub length: u32,
     pub timestamp: TimeVal,
 }
@@ -91,6 +97,8 @@ impl Default for ParsedPacket {
             is_frag: false,
             is_first: false,
             ip6_flowlabel: 0,
+            frag_id: 0,
+            ip6_next_header: 0,
             length: 0,
             timestamp: TimeVal {
                 tv_sec: 0,
@@ -319,6 +327,8 @@ pub fn parse_packet_into(
     let mut is_frag = false;
     let mut is_first = true;
     let mut ip6_flowlabel = 0;
+    let mut frag_id = 0;
+    let mut ip6_next_header = 0;
     let mut next_header_offset;
 
     // 2. Parse IP Layer
@@ -337,6 +347,7 @@ pub fn parse_packet_into(
         }
         tos = pkt[offset + 1];
         protocol = pkt[offset + 9];
+        frag_id = u32::from(u16::from_be_bytes([pkt[offset + 4], pkt[offset + 5]]));
 
         let ip_src_bytes = &pkt[offset + 12..offset + 16];
         let ip_dst_bytes = &pkt[offset + 16..offset + 20];
@@ -388,6 +399,7 @@ pub fn parse_packet_into(
         dst_ip = IpAddr::V6(Ipv6Addr::from(ip_dst_bytes));
 
         let mut nxt = pkt[offset + 6];
+        ip6_next_header = nxt;
         next_header_offset = offset + 40;
 
         // Traverse extension headers
@@ -408,6 +420,12 @@ pub fn parse_packet_into(
                     break;
                 }
                 is_frag = true;
+                frag_id = u32::from_be_bytes([
+                    pkt[next_header_offset + 4],
+                    pkt[next_header_offset + 5],
+                    pkt[next_header_offset + 6],
+                    pkt[next_header_offset + 7],
+                ]);
                 let frag_offlg =
                     u16::from_be_bytes([pkt[next_header_offset + 2], pkt[next_header_offset + 3]]);
                 let frag_offset = frag_offlg & 0xFFF8;
@@ -504,6 +522,8 @@ pub fn parse_packet_into(
     out.is_frag = is_frag;
     out.is_first = is_first;
     out.ip6_flowlabel = ip6_flowlabel;
+    out.frag_id = frag_id;
+    out.ip6_next_header = ip6_next_header;
     out.length = orig_len.saturating_sub(offset) as u32;
     out.timestamp = timestamp;
     Ok(())

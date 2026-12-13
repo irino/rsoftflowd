@@ -905,6 +905,8 @@ mod tests {
                     is_frag: false,
                     is_first: true,
                     ip6_flowlabel: 0,
+                    frag_id: 0,
+                    ip6_next_header: 0,
                     length: 40,
                     timestamp: TimeVal {
                         tv_sec: 1600000000,
