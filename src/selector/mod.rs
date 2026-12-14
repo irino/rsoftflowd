@@ -216,6 +216,9 @@ impl Selector for SampRandOutOfNSelector {
 /// ([`FilterMatchSelector::matches_direct`]), which reads the fields with `packet_parser` and
 /// does not need libpcap to run.  The tests compare the two.
 ///
+/// The rules on MAC addresses and on the VLAN identifier are for Ethernet: `set_datalink` refuses
+/// another data link type for them.
+///
 /// Limits of the BPF program, which are not limits of the direct extraction:
 /// * at most [`MAX_VLAN_TAGS`] VLAN tags are skipped;
 /// * MPLS labels are not skipped;
@@ -275,6 +278,13 @@ enum MatchRule {
     /// icmpTypeIPv4 (176), icmpCodeIPv4 (177), icmpTypeIPv6 (178) and icmpCodeIPv6 (179): the
     /// first (type) or the second (code) octet of the ICMP or ICMPv6 header.
     Icmp { v6: bool, code: bool, value: u8 },
+    /// sourceMacAddress (56), postSourceMacAddress (81), destinationMacAddress (80) and
+    /// postDestinationMacAddress (57): the address of the Ethernet header.
+    Mac { destination: bool, address: [u8; 6] },
+    /// vlanId (58), postVlanId (59), dot1qVlanId (243) and postDot1qVlanId (254): the VLAN
+    /// identifier of the outermost tag (RFC 7133 §5.1: "in the case of a multi-tagged frame,
+    /// it represents the outer tag's VLAN identifier").  An untagged frame has none.
+    VlanId(u16),
 }
 
 /// The protocol number of DCCP.
@@ -331,6 +341,16 @@ impl MatchRule {
                     u8::from(*code)
                 )
             }
+            MatchRule::Mac {
+                destination,
+                address,
+            } => format!(
+                "ether {} host {}",
+                if *destination { "dst" } else { "src" },
+                address.map(|octet| format!("{octet:02x}")).join(":")
+            ),
+            // The first `vlan` of an expression is the outermost tag.
+            MatchRule::VlanId(id) => format!("vlan {id}"),
         }
     }
 
@@ -378,6 +398,11 @@ impl MatchRule {
     /// Ethernet.
     fn bpf_program_expressions(&self, datalink: i32) -> Vec<String> {
         let base = self.bpf_expression();
+        // The addresses of the Ethernet header are before the tags, and `vlan` is the tag
+        // itself: there is one program for every number of tags.
+        if matches!(self, MatchRule::Mac { .. } | MatchRule::VlanId(_)) {
+            return vec![base];
+        }
         let tag_counts = if datalink == crate::packet_parser::DLT_EN10MB {
             MAX_VLAN_TAGS
         } else {
@@ -419,13 +444,25 @@ impl MatchRule {
                     && packet.protocol == protocol
                     && octet == u16::from(*value)
             }
+            MatchRule::Mac {
+                destination,
+                address,
+            } => {
+                *address
+                    == if *destination {
+                        packet.dst_mac
+                    } else {
+                        packet.src_mac
+                    }
+            }
+            MatchRule::VlanId(id) => packet.outer_vlan_id == Some(*id),
         }
     }
 }
 
 /// The Information Elements of `filterMatch`, with their identifiers in the IANA registry of
 /// IPFIX Information Elements.
-const FILTER_MATCH_IES: [(&str, u16); 19] = [
+const FILTER_MATCH_IES: [(&str, u16); 27] = [
     ("protocolIdentifier", 4),
     ("ipClassOfService", 5),
     ("sourceTransportPort", 7),
@@ -437,7 +474,13 @@ const FILTER_MATCH_IES: [(&str, u16); 19] = [
     ("flowLabelIPv6", 31),
     ("fragmentIdentification", 54),
     ("postIpClassOfService", 55),
+    ("sourceMacAddress", 56),
+    ("postDestinationMacAddress", 57),
+    ("vlanId", 58),
+    ("postVlanId", 59),
     ("ipVersion", 60),
+    ("destinationMacAddress", 80),
+    ("postSourceMacAddress", 81),
     ("icmpTypeIPv4", 176),
     ("icmpCodeIPv4", 177),
     ("icmpTypeIPv6", 178),
@@ -445,6 +488,8 @@ const FILTER_MATCH_IES: [(&str, u16); 19] = [
     ("nextHeaderIPv6", 193),
     ("ipDiffServCodePoint", 195),
     ("ipPrecedence", 196),
+    ("dot1qVlanId", 243),
+    ("postDot1qVlanId", 254),
 ];
 
 /// The identifier of the Information Element that `ieName` and `ieId` of a `filterMatch` name.
@@ -510,6 +555,25 @@ fn parse_bounded(value: &str, max: u32, what: &str) -> Result<u32, SelectorError
         .ok_or_else(|| {
             SelectorError::InvalidConfiguration(format!("invalid {what}: {value} (0 to {max})"))
         })
+}
+
+/// A MAC address of six pairs of hexadecimal digits, separated by `:` or by `-` (one of them
+/// for all, as `aa:bb:cc:dd:ee:ff` or `AA-BB-CC-DD-EE-FF`).
+fn parse_mac(value: &str) -> Result<[u8; 6], SelectorError> {
+    let invalid = || SelectorError::InvalidConfiguration(format!("invalid MAC address: {value}"));
+    let separator = if value.contains(':') { ':' } else { '-' };
+    let pairs: Vec<&str> = value.split(separator).collect();
+    if pairs.len() != 6 {
+        return Err(invalid());
+    }
+    let mut address = [0u8; 6];
+    for (octet, pair) in address.iter_mut().zip(pairs) {
+        if pair.len() != 2 || !pair.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(invalid());
+        }
+        *octet = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
+    }
+    Ok(address)
 }
 
 fn parse_port(value: &str) -> Result<u16, SelectorError> {
@@ -588,6 +652,15 @@ impl FilterMatchSelector {
                 }
             },
             193 => MatchRule::NextHeader(parse_protocol(value)?),
+            56 | 81 => MatchRule::Mac {
+                destination: false,
+                address: parse_mac(value)?,
+            },
+            57 | 80 => MatchRule::Mac {
+                destination: true,
+                address: parse_mac(value)?,
+            },
+            58 | 59 | 243 | 254 => MatchRule::VlanId(parse_bounded(value, 4095, "VLAN ID")? as u16),
             176 | 178 => MatchRule::Icmp {
                 v6: ie_id == 178,
                 code: false,
@@ -2095,7 +2168,7 @@ mod tests {
         );
     }
 
-    const FILTER_MATCH_VALUES: [(&str, u16, &str); 19] = [
+    const FILTER_MATCH_VALUES: [(&str, u16, &str); 27] = [
         ("protocolIdentifier", 4, "6"),
         ("ipClassOfService", 5, "184"),
         ("sourceTransportPort", 7, "80"),
@@ -2107,7 +2180,13 @@ mod tests {
         ("flowLabelIPv6", 31, "703710"),
         ("fragmentIdentification", 54, "4660"),
         ("postIpClassOfService", 55, "184"),
+        ("sourceMacAddress", 56, "00:11:22:33:44:55"),
+        ("postDestinationMacAddress", 57, "66:77:88:99:aa:bb"),
+        ("vlanId", 58, "100"),
+        ("postVlanId", 59, "100"),
         ("ipVersion", 60, "4"),
+        ("destinationMacAddress", 80, "66:77:88:99:aa:bb"),
+        ("postSourceMacAddress", 81, "00:11:22:33:44:55"),
         ("icmpTypeIPv4", 176, "8"),
         ("icmpCodeIPv4", 177, "0"),
         ("icmpTypeIPv6", 178, "128"),
@@ -2115,6 +2194,8 @@ mod tests {
         ("nextHeaderIPv6", 193, "6"),
         ("ipDiffServCodePoint", 195, "46"),
         ("ipPrecedence", 196, "5"),
+        ("dot1qVlanId", 243, "100"),
+        ("postDot1qVlanId", 254, "100"),
     ];
 
     #[test]
@@ -2646,6 +2727,188 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(err.contains(text), "{ie}={value}: {err}");
+        }
+    }
+
+    const SOURCE_MAC: [u8; 6] = [0x00, 0x11, 0x22, 0x33, 0x44, 0x5a];
+    const DESTINATION_MAC: [u8; 6] = [0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb];
+
+    /// An Ethernet frame of the TCP packet of `ipv4_packet`, with the addresses and the tags
+    /// (`(tag protocol identifier, VLAN identifier)`, the outermost first) that are given.
+    fn ethernet_frame_with(dst: [u8; 6], src: [u8; 6], tags: &[(u16, u16)]) -> Vec<u8> {
+        let mut frame = dst.to_vec();
+        frame.extend_from_slice(&src);
+        for (tpid, vid) in tags {
+            frame.extend_from_slice(&tpid.to_be_bytes());
+            frame.extend_from_slice(&vid.to_be_bytes());
+        }
+        frame.extend_from_slice(&0x0800u16.to_be_bytes());
+        frame.extend_from_slice(&ipv4_packet(6, 0, &ports_1234_80(20)));
+        frame
+    }
+
+    fn ethernet_corpus() -> Vec<(&'static str, Vec<u8>)> {
+        let frame = |tags: &[(u16, u16)]| ethernet_frame_with(DESTINATION_MAC, SOURCE_MAC, tags);
+        vec![
+            ("untagged", frame(&[])),
+            ("tag 100", frame(&[(0x8100, 100)])),
+            ("802.1ad tag 100", frame(&[(0x88a8, 100)])),
+            ("q-in-q 100 and 200", frame(&[(0x88a8, 100), (0x8100, 200)])),
+            (
+                "three tags 100, 200 and 300",
+                frame(&[(0x88a8, 100), (0x8100, 200), (0x8100, 300)]),
+            ),
+            ("tag 0", frame(&[(0x8100, 0)])),
+            ("tag 4095", frame(&[(0x8100, 4095)])),
+            (
+                "other addresses",
+                ethernet_frame_with([2; 6], [4; 6], &[(0x8100, 100)]),
+            ),
+        ]
+    }
+
+    /// Checks which frames of `ethernet_corpus` `ie=value` selects, with the BPF program and with
+    /// the direct extraction.
+    fn assert_ethernet_selection(ie: &str, value: &str, selected: &[&str]) {
+        let mut selector = FilterMatchSelector::new(Some(ie), None, None, value)
+            .unwrap_or_else(|e| panic!("{ie}={value}: {e}"));
+        for (name, packet) in ethernet_corpus() {
+            assert_eq!(
+                selector.select(0, 0, &packet),
+                selected.contains(&name),
+                "BPF: {ie}={value} on {name}"
+            );
+            assert_eq!(
+                selector.matches_direct(&packet),
+                selected.contains(&name),
+                "direct: {ie}={value} on {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_mac_addresses_reads_the_ethernet_header_before_the_tags() {
+        let from_source = [
+            "untagged",
+            "tag 100",
+            "802.1ad tag 100",
+            "q-in-q 100 and 200",
+            "three tags 100, 200 and 300",
+            "tag 0",
+            "tag 4095",
+        ];
+        // The case of the digits and the separator do not matter.
+        for value in [
+            "00:11:22:33:44:5a",
+            "00:11:22:33:44:5A",
+            "00-11-22-33-44-5a",
+        ] {
+            assert_ethernet_selection("sourceMacAddress", value, &from_source);
+            assert_ethernet_selection("postSourceMacAddress", value, &from_source);
+        }
+        for value in ["66:77:88:99:aa:bb", "66-77-88-99-AA-BB"] {
+            assert_ethernet_selection("destinationMacAddress", value, &from_source);
+            assert_ethernet_selection("postDestinationMacAddress", value, &from_source);
+        }
+        // the address of a frame is not that of the other direction
+        assert_ethernet_selection("sourceMacAddress", "66:77:88:99:aa:bb", &[]);
+        assert_ethernet_selection("destinationMacAddress", "00:11:22:33:44:5a", &[]);
+        assert_ethernet_selection(
+            "sourceMacAddress",
+            "04:04:04:04:04:04",
+            &["other addresses"],
+        );
+    }
+
+    #[test]
+    fn filter_match_on_the_vlan_id_takes_the_outermost_tag() {
+        let with_outer_100 = [
+            "tag 100",
+            "802.1ad tag 100",
+            "q-in-q 100 and 200",
+            "three tags 100, 200 and 300",
+            "other addresses",
+        ];
+        for ie in ["vlanId", "postVlanId", "dot1qVlanId", "postDot1qVlanId"] {
+            assert_ethernet_selection(ie, "100", &with_outer_100);
+            // not the inner tags (RFC 7133 section 5.1: the outer tag's VLAN identifier)
+            assert_ethernet_selection(ie, "200", &[]);
+            assert_ethernet_selection(ie, "300", &[]);
+            // a tag with the identifier 0 is not an untagged frame
+            assert_ethernet_selection(ie, "0", &["tag 0"]);
+            assert_ethernet_selection(ie, "4095", &["tag 4095"]);
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_mac_address_or_the_vlan_id_is_for_ethernet_only() {
+        for (ie, value) in [
+            ("sourceMacAddress", "00:11:22:33:44:55"),
+            ("postDestinationMacAddress", "00:11:22:33:44:55"),
+            ("vlanId", "100"),
+            ("dot1qVlanId", "100"),
+        ] {
+            let mut selector = FilterMatchSelector::new(Some(ie), None, None, value).unwrap();
+            let err = selector
+                .set_datalink(crate::packet_parser::DLT_RAW)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("for the data link type 12"), "{ie}: {err}");
+            assert!(
+                selector
+                    .set_datalink(crate::packet_parser::DLT_EN10MB)
+                    .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_refuses_a_mac_address_or_a_vlan_id_that_is_not_one() {
+        for (ie, value, text) in [
+            ("sourceMacAddress", "", "invalid MAC address: "),
+            (
+                "sourceMacAddress",
+                "00:11:22:33:44",
+                "invalid MAC address: 00:11:22:33:44",
+            ),
+            (
+                "sourceMacAddress",
+                "00:11:22:33:44:55:66",
+                "invalid MAC address",
+            ),
+            (
+                "sourceMacAddress",
+                "0:11:22:33:44:55",
+                "invalid MAC address: 0:11:22:33:44:55",
+            ),
+            (
+                "destinationMacAddress",
+                "00:11:22:33:44:gg",
+                "invalid MAC address",
+            ),
+            (
+                "destinationMacAddress",
+                "+0:11:22:33:44:55",
+                "invalid MAC address",
+            ),
+            (
+                "postSourceMacAddress",
+                "00:11-22:33:44:55",
+                "invalid MAC address",
+            ),
+            (
+                "postSourceMacAddress",
+                "0011.2233.4455",
+                "invalid MAC address",
+            ),
+            ("vlanId", "4096", "invalid VLAN ID: 4096 (0 to 4095)"),
+            ("dot1qVlanId", "-1", "invalid VLAN ID: -1"),
+            ("postVlanId", "vlan100", "invalid VLAN ID: vlan100"),
+        ] {
+            let err = FilterMatchSelector::new(Some(ie), None, None, value)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(text), "{ie}={value:?}: {err}");
         }
     }
 

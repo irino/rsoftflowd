@@ -63,6 +63,9 @@ pub struct ParsedPacket {
     /// `dst_port >> 8` and `dst_port & 0xff`, and `dst_port` is 0 when they were not (a
     /// fragment that is not the first, a cut header), as when both are 0.
     pub has_icmp: bool,
+    /// The VLAN id of the outermost tag of the frame, `None` for an untagged frame.  `vlan_id` is
+    /// that of the innermost one (0 for an untagged frame, as for a tag with the id 0).
+    pub outer_vlan_id: Option<u16>,
     pub vlan_id: u16,
     pub src_mac: [u8; 6],
     pub dst_mac: [u8; 6],
@@ -93,6 +96,7 @@ impl Default for ParsedPacket {
             dst_port: 0,
             has_ports: false,
             has_icmp: false,
+            outer_vlan_id: None,
             vlan_id: 0,
             src_mac: [0; 6],
             dst_mac: [0; 6],
@@ -164,6 +168,7 @@ pub fn parse_packet_into(
     let orig_len = orig_len as usize;
     let mut offset: usize;
     let mut vlan_id = 0;
+    let mut outer_vlan_id = None;
     out.mpls_labels.clear();
     let mut src_mac = [0; 6];
     let mut dst_mac = [0; 6];
@@ -187,6 +192,7 @@ pub fn parse_packet_into(
                 }
                 let tci = u16::from_be_bytes([pkt[offset], pkt[offset + 1]]);
                 vlan_id = tci & 0x0FFF;
+                outer_vlan_id.get_or_insert(vlan_id);
                 ethertype = u16::from_be_bytes([pkt[offset + 2], pkt[offset + 3]]);
                 offset += 4;
             }
@@ -523,6 +529,7 @@ pub fn parse_packet_into(
     out.dst_port = dst_port;
     out.has_ports = has_ports;
     out.has_icmp = has_icmp;
+    out.outer_vlan_id = outer_vlan_id;
     out.vlan_id = vlan_id;
     out.src_mac = src_mac;
     out.dst_mac = dst_mac;

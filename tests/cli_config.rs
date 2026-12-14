@@ -240,6 +240,10 @@ fn filter_match_takes_the_name_or_the_id_of_the_information_element() {
         r#""ieId": 177, "value": "0""#,
         r#""ieName": "icmpTypeIPv6", "value": "128""#,
         r#""ieName": "icmpCodeIPv6", "value": "255""#,
+        r#""ieName": "sourceMacAddress", "value": "00:11:22:33:44:55""#,
+        r#""ieId": 80, "value": "66-77-88-99-AA-BB""#,
+        r#""ieName": "vlanId", "value": "100""#,
+        r#""ieId": 243, "value": "4095""#,
     ] {
         assert_eq!(refusal_of_filter_match(parameters), None, "{parameters}");
     }
@@ -310,6 +314,18 @@ fn filter_match_refuses_a_value_that_does_not_fit_the_information_element() {
         (
             r#""ieName": "flowLabelIPv6", "value": "1048576""#,
             "invalid flow label: 1048576 (0 to 1048575)",
+        ),
+        (
+            r#""ieName": "sourceMacAddress", "value": "00:11:22:33:44""#,
+            "invalid MAC address: 00:11:22:33:44",
+        ),
+        (
+            r#""ieName": "postSourceMacAddress", "value": "0011.2233.4455""#,
+            "invalid MAC address: 0011.2233.4455",
+        ),
+        (
+            r#""ieName": "dot1qVlanId", "value": "4096""#,
+            "invalid VLAN ID: 4096 (0 to 4095)",
         ),
         (
             r#""ieName": "icmpTypeIPv4", "value": "256""#,
