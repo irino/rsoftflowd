@@ -302,8 +302,10 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                     off = emit_group(&tmpl.bi_fields, &mut flow_bytes, off, &bictx);
                 }
                 for k in 0..sp.param.max_num_label as usize {
+                    // The first 3 octets of the label stack entry on the wire (Label, Exp and
+                    // S, without the TTL), as the C version copies them.
                     let lbl_bytes = flow.key.mpls_labels[k].to_be_bytes();
-                    flow_bytes[off..off + 3].copy_from_slice(&lbl_bytes[1..4]);
+                    flow_bytes[off..off + 3].copy_from_slice(&lbl_bytes[0..3]);
                     off += 3;
                 }
                 flow_written += 1;
