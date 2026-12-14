@@ -288,6 +288,9 @@ enum MatchRule {
     /// identifier of the outermost tag (RFC 7133 §5.1: "in the case of a multi-tagged frame,
     /// it represents the outer tag's VLAN identifier").  An untagged frame has none.
     VlanId(u16),
+    /// mplsTopLabelStackSection (70) and mplsLabelStackSection2 through 10 (71-79): the label,
+    /// Experimental bits, and Bottom of Stack bit of an MPLS label stack section (24 bits).
+    MplsLabel { index: usize, value: u32 },
 }
 
 /// The protocol number of DCCP.
@@ -346,6 +349,13 @@ impl MatchRule {
             }
             MatchRule::IcmpTypeCode { v6, value } => {
                 format!("{}[0:2] = {value}", if *v6 { "icmp6" } else { "icmp" })
+            }
+            MatchRule::MplsLabel { index, value } => {
+                format!(
+                    "ether[{}:4] & 0xffffff00 = {:#x}",
+                    14 + index * 4,
+                    value << 8
+                )
             }
             MatchRule::Mac {
                 destination,
@@ -457,6 +467,10 @@ impl MatchRule {
                     && packet.protocol == protocol
                     && packet.dst_port == *value
             }
+            MatchRule::MplsLabel { index, value } => packet
+                .mpls_labels
+                .get(*index)
+                .is_some_and(|shim| (*shim >> 8) == *value),
             MatchRule::Mac {
                 destination,
                 address,
@@ -475,7 +489,7 @@ impl MatchRule {
 
 /// The Information Elements of `filterMatch`, with their identifiers in the IANA registry of
 /// IPFIX Information Elements.
-const FILTER_MATCH_IES: [(&str, u16); 29] = [
+const FILTER_MATCH_IES: [(&str, u16); 39] = [
     ("protocolIdentifier", 4),
     ("ipClassOfService", 5),
     ("sourceTransportPort", 7),
@@ -493,6 +507,16 @@ const FILTER_MATCH_IES: [(&str, u16); 29] = [
     ("vlanId", 58),
     ("postVlanId", 59),
     ("ipVersion", 60),
+    ("mplsTopLabelStackSection", 70),
+    ("mplsLabelStackSection2", 71),
+    ("mplsLabelStackSection3", 72),
+    ("mplsLabelStackSection4", 73),
+    ("mplsLabelStackSection5", 74),
+    ("mplsLabelStackSection6", 75),
+    ("mplsLabelStackSection7", 76),
+    ("mplsLabelStackSection8", 77),
+    ("mplsLabelStackSection9", 78),
+    ("mplsLabelStackSection10", 79),
     ("destinationMacAddress", 80),
     ("postSourceMacAddress", 81),
     ("icmpTypeCodeIPv6", 139),
@@ -597,6 +621,28 @@ fn parse_port(value: &str) -> Result<u16, SelectorError> {
         .map_err(|_| SelectorError::InvalidConfiguration(format!("invalid port: {value}")))
 }
 
+fn parse_mpls_label(value: &str) -> Result<u32, SelectorError> {
+    let invalid = || {
+        SelectorError::InvalidConfiguration(format!("invalid MPLS label: {value} (0 to 0xffffff)"))
+    };
+    let trimmed = value.trim();
+    let v = if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u32::from_str_radix(hex, 16).map_err(|_| invalid())?
+    } else {
+        trimmed
+            .parse::<u32>()
+            .or_else(|_| u32::from_str_radix(trimmed, 16))
+            .map_err(|_| invalid())?
+    };
+    if v > 0xffffff {
+        return Err(invalid());
+    }
+    Ok(v)
+}
+
 /// Compiles the BPF programs of a condition for a data link type.  See
 /// [`MatchRule::bpf_program_expressions`].
 fn compile_bpf(rule: &MatchRule, datalink: i32) -> Result<Vec<pcap::BpfProgram>, SelectorError> {
@@ -676,6 +722,10 @@ impl FilterMatchSelector {
                 address: parse_mac(value)?,
             },
             58 | 59 | 243 | 254 => MatchRule::VlanId(parse_bounded(value, 4095, "VLAN ID")? as u16),
+            70..=79 => MatchRule::MplsLabel {
+                index: (ie_id - 70) as usize,
+                value: parse_mpls_label(value)?,
+            },
             32 | 139 => MatchRule::IcmpTypeCode {
                 v6: ie_id == 139,
                 value: parse_bounded(value, 65535, "ICMP type and code")? as u16,
@@ -2187,7 +2237,7 @@ mod tests {
         );
     }
 
-    const FILTER_MATCH_VALUES: [(&str, u16, &str); 29] = [
+    const FILTER_MATCH_VALUES: [(&str, u16, &str); 39] = [
         ("protocolIdentifier", 4, "6"),
         ("ipClassOfService", 5, "184"),
         ("sourceTransportPort", 7, "80"),
@@ -2205,6 +2255,16 @@ mod tests {
         ("vlanId", 58, "100"),
         ("postVlanId", 59, "100"),
         ("ipVersion", 60, "4"),
+        ("mplsTopLabelStackSection", 70, "0x12345"),
+        ("mplsLabelStackSection2", 71, "0x12345"),
+        ("mplsLabelStackSection3", 72, "0x12345"),
+        ("mplsLabelStackSection4", 73, "0x12345"),
+        ("mplsLabelStackSection5", 74, "0x12345"),
+        ("mplsLabelStackSection6", 75, "0x12345"),
+        ("mplsLabelStackSection7", 76, "0x12345"),
+        ("mplsLabelStackSection8", 77, "0x12345"),
+        ("mplsLabelStackSection9", 78, "0x12345"),
+        ("mplsLabelStackSection10", 79, "0x12345"),
         ("destinationMacAddress", 80, "66:77:88:99:aa:bb"),
         ("postSourceMacAddress", 81, "00:11:22:33:44:55"),
         ("icmpTypeCodeIPv6", 139, "32768"),
@@ -2298,8 +2358,20 @@ mod tests {
     }
 
     #[test]
+    fn filter_match_refuses_invalid_mpls_labels() {
+        for value in ["0x1000000", "16777216", "foo", "-1", "0x1234567"] {
+            let err = FilterMatchSelector::new(Some("mplsTopLabelStackSection"), None, None, value)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(&format!("invalid MPLS label: {value}")),
+                "{value:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
     fn filter_match_refuses_a_protocol_that_is_neither_a_number_nor_a_keyword() {
-        // The text is not trimmed, and a number is an unsigned8.
         for value in [
             "", " 6", "6 ", " TCP", "TCP ", "256", "-1", "0x06", "6.0", "ICMPv6", "foo",
         ] {
