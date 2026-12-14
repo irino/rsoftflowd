@@ -846,6 +846,13 @@ impl FilterHashSelector {
             ));
         }
 
+        let ip_payload_size = ip_payload_size.unwrap_or(8) as usize;
+        if ip_payload_size > 116 {
+            return Err(SelectorError::InvalidConfiguration(format!(
+                "ipPayloadSize {ip_payload_size} exceeds maximum 116"
+            )));
+        }
+
         let mut selected_range = Vec::new();
         for r in ranges {
             let min = r.min.unwrap_or(0);
@@ -864,7 +871,7 @@ impl FilterHashSelector {
         Ok(Self {
             initializer_value: initializer_value.unwrap_or(0) as u32,
             ip_payload_offset: ip_payload_offset.unwrap_or(0) as usize,
-            ip_payload_size: ip_payload_size.unwrap_or(8) as usize,
+            ip_payload_size,
             selected_range,
         })
     }
@@ -1790,6 +1797,15 @@ mod tests {
             let hash2 = compute_bob_hash(&data[..len], 0);
             assert_eq!(hash, hash2);
         }
+    }
+
+    #[test]
+    fn filter_hash_refuses_too_large_payload_size() {
+        let ranges = [];
+        assert!(
+            FilterHashSelector::new(Some("BOB"), None, None, Some(117), None, &ranges).is_err()
+        );
+        assert!(FilterHashSelector::new(Some("BOB"), None, None, Some(116), None, &ranges).is_ok());
     }
 
     #[test]
