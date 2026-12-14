@@ -237,6 +237,8 @@ fn filter_match_takes_the_name_or_the_id_of_the_information_element() {
         r#""ieName": "ipVersion", "value": "6""#,
         r#""ieName": "nextHeaderIPv6", "value": "UDP""#,
         r#""ieName": "icmpTypeIPv4", "value": "8""#,
+        r#""ieName": "icmpTypeCodeIPv4", "value": "2048""#,
+        r#""ieId": 139, "value": "32768""#,
         r#""ieId": 177, "value": "0""#,
         r#""ieName": "icmpTypeIPv6", "value": "128""#,
         r#""ieName": "icmpCodeIPv6", "value": "255""#,
@@ -326,6 +328,10 @@ fn filter_match_refuses_a_value_that_does_not_fit_the_information_element() {
         (
             r#""ieName": "dot1qVlanId", "value": "4096""#,
             "invalid VLAN ID: 4096 (0 to 4095)",
+        ),
+        (
+            r#""ieName": "icmpTypeCodeIPv6", "value": "65536""#,
+            "invalid ICMP type and code: 65536 (0 to 65535)",
         ),
         (
             r#""ieName": "icmpTypeIPv4", "value": "256""#,

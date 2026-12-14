@@ -278,6 +278,9 @@ enum MatchRule {
     /// icmpTypeIPv4 (176), icmpCodeIPv4 (177), icmpTypeIPv6 (178) and icmpCodeIPv6 (179): the
     /// first (type) or the second (code) octet of the ICMP or ICMPv6 header.
     Icmp { v6: bool, code: bool, value: u8 },
+    /// icmpTypeCodeIPv4 (32) and icmpTypeCodeIPv6 (139): the type and the code of the ICMP or
+    /// ICMPv6 header as one number, `(type * 256) + code`.
+    IcmpTypeCode { v6: bool, value: u16 },
     /// sourceMacAddress (56), postSourceMacAddress (81), destinationMacAddress (80) and
     /// postDestinationMacAddress (57): the address of the Ethernet header.
     Mac { destination: bool, address: [u8; 6] },
@@ -340,6 +343,9 @@ impl MatchRule {
                     if *v6 { "icmp6" } else { "icmp" },
                     u8::from(*code)
                 )
+            }
+            MatchRule::IcmpTypeCode { v6, value } => {
+                format!("{}[0:2] = {value}", if *v6 { "icmp6" } else { "icmp" })
             }
             MatchRule::Mac {
                 destination,
@@ -444,6 +450,13 @@ impl MatchRule {
                     && packet.protocol == protocol
                     && octet == u16::from(*value)
             }
+            MatchRule::IcmpTypeCode { v6, value } => {
+                let (af, protocol) = if *v6 { (10, 58) } else { (2, 1) };
+                packet.has_icmp
+                    && packet.af == af
+                    && packet.protocol == protocol
+                    && packet.dst_port == *value
+            }
             MatchRule::Mac {
                 destination,
                 address,
@@ -462,7 +475,7 @@ impl MatchRule {
 
 /// The Information Elements of `filterMatch`, with their identifiers in the IANA registry of
 /// IPFIX Information Elements.
-const FILTER_MATCH_IES: [(&str, u16); 27] = [
+const FILTER_MATCH_IES: [(&str, u16); 29] = [
     ("protocolIdentifier", 4),
     ("ipClassOfService", 5),
     ("sourceTransportPort", 7),
@@ -472,6 +485,7 @@ const FILTER_MATCH_IES: [(&str, u16); 27] = [
     ("sourceIPv6Address", 27),
     ("destinationIPv6Address", 28),
     ("flowLabelIPv6", 31),
+    ("icmpTypeCodeIPv4", 32),
     ("fragmentIdentification", 54),
     ("postIpClassOfService", 55),
     ("sourceMacAddress", 56),
@@ -481,6 +495,7 @@ const FILTER_MATCH_IES: [(&str, u16); 27] = [
     ("ipVersion", 60),
     ("destinationMacAddress", 80),
     ("postSourceMacAddress", 81),
+    ("icmpTypeCodeIPv6", 139),
     ("icmpTypeIPv4", 176),
     ("icmpCodeIPv4", 177),
     ("icmpTypeIPv6", 178),
@@ -661,6 +676,10 @@ impl FilterMatchSelector {
                 address: parse_mac(value)?,
             },
             58 | 59 | 243 | 254 => MatchRule::VlanId(parse_bounded(value, 4095, "VLAN ID")? as u16),
+            32 | 139 => MatchRule::IcmpTypeCode {
+                v6: ie_id == 139,
+                value: parse_bounded(value, 65535, "ICMP type and code")? as u16,
+            },
             176 | 178 => MatchRule::Icmp {
                 v6: ie_id == 178,
                 code: false,
@@ -2168,7 +2187,7 @@ mod tests {
         );
     }
 
-    const FILTER_MATCH_VALUES: [(&str, u16, &str); 27] = [
+    const FILTER_MATCH_VALUES: [(&str, u16, &str); 29] = [
         ("protocolIdentifier", 4, "6"),
         ("ipClassOfService", 5, "184"),
         ("sourceTransportPort", 7, "80"),
@@ -2178,6 +2197,7 @@ mod tests {
         ("sourceIPv6Address", 27, "::1"),
         ("destinationIPv6Address", 28, "::2"),
         ("flowLabelIPv6", 31, "703710"),
+        ("icmpTypeCodeIPv4", 32, "2048"),
         ("fragmentIdentification", 54, "4660"),
         ("postIpClassOfService", 55, "184"),
         ("sourceMacAddress", 56, "00:11:22:33:44:55"),
@@ -2187,6 +2207,7 @@ mod tests {
         ("ipVersion", 60, "4"),
         ("destinationMacAddress", 80, "66:77:88:99:aa:bb"),
         ("postSourceMacAddress", 81, "00:11:22:33:44:55"),
+        ("icmpTypeCodeIPv6", 139, "32768"),
         ("icmpTypeIPv4", 176, "8"),
         ("icmpCodeIPv4", 177, "0"),
         ("icmpTypeIPv6", 178, "128"),
@@ -2713,6 +2734,63 @@ mod tests {
             &["icmp6 echo request", "icmp6 neighbor solicitation"],
             &["icmp6 hop-by-hop then echo request"],
         );
+    }
+
+    #[test]
+    fn filter_match_on_the_icmp_type_and_code_together_is_type_times_256_plus_code() {
+        // echo request 8/0 = 2048, echo reply 0/0 = 0, port unreachable 3/3 = 771
+        assert_icmp_selection(
+            "icmpTypeCodeIPv4",
+            "2048",
+            &["icmp4 echo request", "icmp4 first fragment"],
+            &[],
+        );
+        assert_icmp_selection("icmpTypeCodeIPv4", "0", &["icmp4 echo reply"], &[]);
+        assert_icmp_selection("icmpTypeCodeIPv4", "771", &["icmp4 port unreachable"], &[]);
+        // the type is not the code: 8 is the code 8 of the type 0, not the type 8
+        assert_icmp_selection("icmpTypeCodeIPv4", "8", &[], &[]);
+        // echo request 128/0 = 32768, neighbor solicitation 135/0 = 34560,
+        // port unreachable 1/4 = 260
+        assert_icmp_selection(
+            "icmpTypeCodeIPv6",
+            "32768",
+            &["icmp6 echo request"],
+            &["icmp6 hop-by-hop then echo request"],
+        );
+        assert_icmp_selection(
+            "icmpTypeCodeIPv6",
+            "34560",
+            &["icmp6 neighbor solicitation"],
+            &[],
+        );
+        assert_icmp_selection("icmpTypeCodeIPv6", "260", &["icmp6 port unreachable"], &[]);
+        // the family of the Information Element is that of the packet
+        assert_icmp_selection("icmpTypeCodeIPv6", "2048", &[], &[]);
+        assert_icmp_selection("icmpTypeCodeIPv4", "32768", &[], &[]);
+    }
+
+    #[test]
+    fn filter_match_refuses_an_icmp_type_and_code_that_is_not_a_16_bit_number() {
+        for (ie, value, text) in [
+            (
+                "icmpTypeCodeIPv4",
+                "65536",
+                "invalid ICMP type and code: 65536 (0 to 65535)",
+            ),
+            ("icmpTypeCodeIPv6", "-1", "invalid ICMP type and code: -1"),
+            ("icmpTypeCodeIPv6", "8/0", "invalid ICMP type and code: 8/0"),
+        ] {
+            let err = FilterMatchSelector::new(Some(ie), None, None, value)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(text), "{ie}={value}: {err}");
+        }
+        for value in ["0", "65535", "+2048"] {
+            assert!(
+                FilterMatchSelector::new(Some("icmpTypeCodeIPv4"), None, None, value).is_ok(),
+                "{value}"
+            );
+        }
     }
 
     #[test]
