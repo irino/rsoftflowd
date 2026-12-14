@@ -221,7 +221,8 @@ impl Selector for SampRandOutOfNSelector {
 ///
 /// Limits of the BPF program, which are not limits of the direct extraction:
 /// * at most [`MAX_VLAN_TAGS`] VLAN tags are skipped;
-/// * MPLS labels are not skipped;
+/// * MPLS labels are not skipped (except by the rules on the MPLS label stack sections, which
+///   read them);
 /// * the transport ports of an IPv6 packet are only found when the transport header follows the
 ///   IPv6 header directly (RFC 5475 §6.1 leaves the stacked IPv6 headers out of property match);
 /// * the Identification of an IPv6 Fragment header is only read where the Fragment header is
@@ -350,13 +351,7 @@ impl MatchRule {
             MatchRule::IcmpTypeCode { v6, value } => {
                 format!("{}[0:2] = {value}", if *v6 { "icmp6" } else { "icmp" })
             }
-            MatchRule::MplsLabel { index, value } => {
-                format!(
-                    "ether[{}:4] & 0xffffff00 = {:#x}",
-                    14 + index * 4,
-                    value << 8
-                )
-            }
+            MatchRule::MplsLabel { index, value } => mpls_label_expression(*index, *value, 0),
             MatchRule::Mac {
                 destination,
                 address,
@@ -418,6 +413,17 @@ impl MatchRule {
         // itself: there is one program for every number of tags.
         if matches!(self, MatchRule::Mac { .. } | MatchRule::VlanId(_)) {
             return vec![base];
+        }
+        // The expression reads the octets of the Ethernet frame itself, so it has the tags in it.
+        if let MatchRule::MplsLabel { index, value } = self {
+            let tag_counts = if datalink == crate::packet_parser::DLT_EN10MB {
+                MAX_VLAN_TAGS
+            } else {
+                0
+            };
+            return (0..=tag_counts)
+                .map(|tags| mpls_label_expression(*index, *value, tags))
+                .collect();
         }
         let tag_counts = if datalink == crate::packet_parser::DLT_EN10MB {
             MAX_VLAN_TAGS
@@ -619,6 +625,36 @@ fn parse_port(value: &str) -> Result<u16, SelectorError> {
     value
         .parse::<u16>()
         .map_err(|_| SelectorError::InvalidConfiguration(format!("invalid port: {value}")))
+}
+
+/// The BPF expression for the label stack section `index` (0 for the top label) of an MPLS
+/// packet that has `tags` VLAN tags (802.1Q or 802.1ad, as `packet_parser` reads them).
+///
+/// It reads the octets of the Ethernet frame: the EtherType of MPLS (0x8847) must follow the tags,
+/// the Bottom of Stack bit must be 0 in every label stack entry before the one that is compared
+/// (else the octets are those of the payload), and the 24 bits of the entry (Label, Exp and S;
+/// not the TTL) are compared.  `mpls`, the keyword of libpcap, is not used: it cannot compare
+/// the Exp and S bits.
+fn mpls_label_expression(index: usize, value: u32, tags: usize) -> String {
+    let mut terms = Vec::new();
+    for tag in 0..tags {
+        let tpid = 12 + tag * 4;
+        terms.push(format!(
+            "(ether[{tpid}:2] = 0x8100 or ether[{tpid}:2] = 0x88a8)"
+        ));
+    }
+    let first = 14 + tags * 4;
+    terms.push(format!("ether[{}:2] = 0x8847", first - 2));
+    for entry in 0..index {
+        // The S bit is the lowest bit of the third octet of an entry.
+        terms.push(format!("ether[{}] & 1 = 0", first + entry * 4 + 2));
+    }
+    terms.push(format!(
+        "ether[{}:4] & 0xffffff00 = {:#x}",
+        first + index * 4,
+        value << 8
+    ));
+    terms.join(" and ")
 }
 
 fn parse_mpls_label(value: &str) -> Result<u32, SelectorError> {
@@ -3156,5 +3192,108 @@ mod tests {
         process.selectors[0].packets_observed = u64::MAX;
         assert!(process.select(0, 0, b""));
         assert_eq!(counters(&process), [("all".to_string(), 0, 0)]);
+    }
+
+    /// A label stack entry: Label (20 bits), Exp (3), S (1) and the TTL.
+    fn mpls_entry(label: u32, exp: u32, bottom: u32, ttl: u32) -> [u8; 4] {
+        ((label << 12) | (exp << 9) | (bottom << 8) | ttl).to_be_bytes()
+    }
+
+    /// An Ethernet frame with the VLAN tags (TPIDs) and the MPLS entries before an IPv4 packet.
+    fn mpls_frame(tpids: &[u16], entries: &[[u8; 4]]) -> Vec<u8> {
+        let mut frame = vec![0u8; 12];
+        // Every tag is the TPID, which is the EtherType field before it, and the TCI (VID 100).
+        for tpid in tpids {
+            frame.extend_from_slice(&tpid.to_be_bytes());
+            frame.extend_from_slice(&100u16.to_be_bytes());
+        }
+        frame.extend_from_slice(&0x8847u16.to_be_bytes());
+        for entry in entries {
+            frame.extend_from_slice(entry);
+        }
+        frame.extend_from_slice(&ipv4_packet(17, 0, &ports_1234_80(8)));
+        frame
+    }
+
+    fn mpls_corpus() -> Vec<(&'static str, Vec<u8>)> {
+        // The label 0x12345, Exp 5, the bottom of the stack: the section 0x12345b.
+        let single = mpls_entry(0x12345, 5, 1, 64);
+        // The label 0x12345, Exp 5, not the bottom (0x12345a), then the label 0x678, Exp 0,
+        // the bottom (0x006781).
+        let top = mpls_entry(0x12345, 5, 0, 64);
+        let bottom = mpls_entry(0x00678, 0, 1, 63);
+        vec![
+            ("one label", mpls_frame(&[], &[single])),
+            ("two labels", mpls_frame(&[], &[top, bottom])),
+            ("vlan, two labels", mpls_frame(&[0x8100], &[top, bottom])),
+            (
+                "802.1ad and 802.1Q, one label",
+                mpls_frame(&[0x88a8, 0x8100], &[single]),
+            ),
+            (
+                "three tags, one label",
+                mpls_frame(&[0x88a8, 0x8100, 0x8100], &[single]),
+            ),
+            // The first three octets of an IPv4 header (0x45 0x00 0x00) are a label 0x45000.
+            (
+                "ipv4",
+                eth_frame(0x0800, &ipv4_packet(17, 0, &ports_1234_80(8))),
+            ),
+        ]
+    }
+
+    /// Checks which packets of `mpls_corpus` `ie=value` selects (see `assert_ip_header_selection`).
+    fn assert_mpls_selection(ie: &str, value: &str, both: &[&str], direct_only: &[&str]) {
+        let mut selector = FilterMatchSelector::new(Some(ie), None, None, value)
+            .unwrap_or_else(|e| panic!("{ie}={value}: {e}"));
+        for (name, packet) in mpls_corpus() {
+            assert_eq!(
+                selector.select(0, 0, &packet),
+                both.contains(&name),
+                "BPF: {ie}={value} on {name}"
+            );
+            assert_eq!(
+                selector.matches_direct(&packet),
+                both.contains(&name) || direct_only.contains(&name),
+                "direct: {ie}={value} on {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_match_on_the_mpls_top_label_compares_label_exp_and_bottom_of_stack() {
+        // 0x12345b: Label 0x12345, Exp 5, S 1 (the TTL is not compared).
+        assert_mpls_selection(
+            "mplsTopLabelStackSection",
+            "0x12345b",
+            &["one label", "802.1ad and 802.1Q, one label"],
+            &["three tags, one label"],
+        );
+        // The same label with S 0 is the top of the stack of the two labels.
+        assert_mpls_selection(
+            "mplsTopLabelStackSection",
+            "0x12345a",
+            &["two labels", "vlan, two labels"],
+            &[],
+        );
+        // Not the Exp bits 5 (0x12345b has them) but 4.
+        assert_mpls_selection("mplsTopLabelStackSection", "0x123449", &[], &[]);
+        // The first octets of an IPv4 header are not a label: the packet is not MPLS.
+        assert_mpls_selection("mplsTopLabelStackSection", "0x450000", &[], &[]);
+    }
+
+    #[test]
+    fn filter_match_on_a_deeper_mpls_label_needs_the_label_to_be_in_the_stack() {
+        assert_mpls_selection(
+            "mplsLabelStackSection2",
+            "0x006781",
+            &["two labels", "vlan, two labels"],
+            &[],
+        );
+        // The stack of "one label" ends at the first entry (S 1): what follows is the IPv4
+        // header, 0x450000, and not a label.
+        assert_mpls_selection("mplsLabelStackSection2", "0x450000", &[], &[]);
+        // No packet has three labels.
+        assert_mpls_selection("mplsLabelStackSection3", "0x006781", &[], &[]);
     }
 }
