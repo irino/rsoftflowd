@@ -84,7 +84,7 @@ pub fn setup_packet_capture(
     packet_tx: Sender<PacketEvent>,
     pcap_stats: Arc<Mutex<Option<(u64, u64, u64)>>>,
     graceful_shutdown: &'static AtomicBool,
-) -> (bool, Option<FileSource>, CaptureStart) {
+) -> (bool, Option<FileSource>, CaptureStart, i32) {
     let pcap_file_mode = args.pcap_file.is_some();
     let regular_file = args
         .pcap_file
@@ -99,10 +99,11 @@ pub fn setup_packet_capture(
     let mut pcap_file_capture = None;
     let mut pcap_device_capture = None;
 
-    if let Some(ref file_path) = args.pcap_file {
+    let capture_linktype = if let Some(ref file_path) = args.pcap_file {
         match pcap::Capture::from_file(file_path) {
             Ok(mut capture) => {
-                check_datalink(capture.get_datalink().0);
+                let lt = capture.get_datalink().0;
+                check_datalink(lt);
                 if let Some(ref filter) = bpf_expression {
                     log::info!("Applying BPF filter: \"{}\"", filter);
                     if let Err(e) = capture.filter(filter, true) {
@@ -111,6 +112,7 @@ pub fn setup_packet_capture(
                     }
                 }
                 pcap_file_capture = Some(capture);
+                lt
             }
             Err(e) => {
                 eprintln!("pcap_open_offline({}): {}", file_path, pcap_message(&e));
@@ -148,7 +150,8 @@ pub fn setup_packet_capture(
                 std::process::exit(1);
             }
         };
-        check_datalink(capture.get_datalink().0);
+        let lt = capture.get_datalink().0;
+        check_datalink(lt);
 
         if let Some(ref filter) = bpf_expression {
             log::info!("Applying BPF filter: \"{}\"", filter);
@@ -158,10 +161,11 @@ pub fn setup_packet_capture(
             }
         }
         pcap_device_capture = Some(capture);
+        lt
     } else {
         eprintln!("Must specify either a live interface (-i) or offline pcap file (-r)\n");
         std::process::exit(1);
-    }
+    };
 
     // A regular file is read by the main thread, see FileSource.
     let file_source = if regular_file {
@@ -279,7 +283,7 @@ pub fn setup_packet_capture(
         std::process::exit(1);
     }
 
-    (pcap_file_mode, file_source, start)
+    (pcap_file_mode, file_source, start, capture_linktype)
 }
 
 /// Starts the thread that reads the PSAMP datagrams of `-R` and passes each packet on as a

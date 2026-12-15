@@ -636,31 +636,55 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // survive a fork).
     // As C: -R is the source only when neither -i nor -r is given.  Otherwise its socket
     // stays bound (in `rsock`) and is not read.
-    let (pcap_file_mode, file_source, start_capture): (bool, Option<FileSource>, CaptureStart) =
-        if let Some(socket) = rsock
-            .as_ref()
-            .filter(|_| args.interface.is_none() && args.pcap_file.is_none())
-        {
-            let socket = socket
-                .try_clone()
-                .expect("Failed to duplicate the PSAMP receive socket");
-            (
-                false,
-                None,
-                Box::new(move || spawn_psamp_receiver(socket, packet_tx, &GRACEFUL_SHUTDOWN)),
-            )
-        } else {
-            setup_packet_capture(
-                &args,
-                capture_dev.as_deref(),
-                track_level,
-                tracker.param.max_num_label,
-                args.full_transport_header_check,
-                packet_tx,
-                pcap_stats.clone(),
-                &GRACEFUL_SHUTDOWN,
-            )
-        };
+    let (pcap_file_mode, file_source, start_capture, linktype): (
+        bool,
+        Option<FileSource>,
+        CaptureStart,
+        i32,
+    ) = if let Some(socket) = rsock
+        .as_ref()
+        .filter(|_| args.interface.is_none() && args.pcap_file.is_none())
+    {
+        let socket = socket
+            .try_clone()
+            .expect("Failed to duplicate the PSAMP receive socket");
+        (
+            false,
+            None,
+            Box::new(move || spawn_psamp_receiver(socket, packet_tx, &GRACEFUL_SHUTDOWN)),
+            rsoftflowd::packet_parser::DLT_EN10MB,
+        )
+    } else {
+        setup_packet_capture(
+            &args,
+            capture_dev.as_deref(),
+            track_level,
+            tracker.param.max_num_label,
+            args.full_transport_header_check,
+            packet_tx,
+            pcap_stats.clone(),
+            &GRACEFUL_SHUTDOWN,
+        )
+    };
+
+    if let Some(ref cfg) = config {
+        match rsoftflowd::selector::build(cfg) {
+            Ok(mut processes) => {
+                for proc in &mut processes {
+                    if let Err(e) = proc.set_datalink(linktype) {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            Err(errors) => {
+                for e in errors {
+                    eprintln!("{e}");
+                }
+                std::process::exit(1);
+            }
+        }
+    }
 
     // As C: with ethernet-level tracking and no -H, the direction MAC is that of the capture
     // interface.

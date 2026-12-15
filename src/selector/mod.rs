@@ -430,9 +430,16 @@ impl MatchRule {
         } else {
             0
         };
-        (0..=tag_counts)
-            .map(|tags| format!("{}({base})", "vlan and ".repeat(tags)))
-            .collect()
+        let mut exprs = Vec::new();
+        for tags in 0..=tag_counts {
+            exprs.push(format!("{}({base})", "vlan and ".repeat(tags)));
+        }
+        if datalink == crate::packet_parser::DLT_EN10MB {
+            for tags in 0..=tag_counts {
+                exprs.push(format!("{}mpls and ({base})", "vlan and ".repeat(tags)));
+            }
+        }
+        exprs
     }
 
     /// Whether a parsed packet satisfies the condition.
