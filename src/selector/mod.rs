@@ -805,7 +805,6 @@ impl FilterMatchSelector {
             len,
             len,
             crate::common::TrackLevel::Full,
-            10,
             false,
             ts,
         )
@@ -849,6 +848,7 @@ pub struct FilterHashSelector {
     ip_payload_offset: usize,
     ip_payload_size: usize,
     selected_range: Vec<(u64, u64)>,
+    datalink: i32,
 }
 
 impl FilterHashSelector {
@@ -909,6 +909,7 @@ impl FilterHashSelector {
             ip_payload_offset: ip_payload_offset.unwrap_or(0) as usize,
             ip_payload_size,
             selected_range,
+            datalink: crate::packet_parser::DLT_EN10MB,
         })
     }
 }
@@ -917,24 +918,47 @@ impl Selector for FilterHashSelector {
     /// Selects packets based on the BOB hash function applied to packet fields
     /// according to RFC 5475 §6.2.4.1 (supporting both IPv4 and IPv6, VLAN tags, and zero-allocation stack buffer).
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
-        // Ensure packet is long enough for Ethernet header (14 bytes)
-        if packet.len() < 14 {
-            return false;
-        }
-        let mut offset = 14;
-        let mut eth_type = u16::from_be_bytes([packet[12], packet[13]]);
-        // Skip 802.1Q (0x8100) or 802.1ad (0x88a8) VLAN tags to locate the inner EtherType/IP header
-        while eth_type == 0x8100 || eth_type == 0x88a8 {
-            if packet.len() < offset + 4 {
+        let mut offset = 0;
+        let is_ipv4;
+        if self.datalink == crate::packet_parser::DLT_EN10MB {
+            if packet.len() < 14 {
                 return false;
             }
-            eth_type = u16::from_be_bytes([packet[offset + 2], packet[offset + 3]]);
-            offset += 4;
+            offset = 14;
+            let mut eth_type = u16::from_be_bytes([packet[12], packet[13]]);
+            // Skip 802.1Q (0x8100) or 802.1ad (0x88a8) VLAN tags to locate the inner EtherType/IP header
+            while eth_type == 0x8100 || eth_type == 0x88a8 {
+                if packet.len() < offset + 4 {
+                    return false;
+                }
+                eth_type = u16::from_be_bytes([packet[offset + 2], packet[offset + 3]]);
+                offset += 4;
+            }
+            if eth_type == 0x0800 {
+                is_ipv4 = true;
+            } else if eth_type == 0x86dd {
+                is_ipv4 = false;
+            } else {
+                return false;
+            }
+        } else {
+            // Raw IP or other link types without Ethernet header
+            if packet.is_empty() {
+                return false;
+            }
+            let version = (packet[0] >> 4) & 0x0f;
+            if version == 4 {
+                is_ipv4 = true;
+            } else if version == 6 {
+                is_ipv4 = false;
+            } else {
+                return false;
+            }
         }
 
         // Stack buffer for hash input to avoid heap allocation per packet
         let mut input = [0u8; 128];
-        let (input_len, ok) = if eth_type == 0x0800 {
+        let (input_len, ok) = if is_ipv4 {
             // IPv4 hash input (RFC 5475 §6.2.4.1):
             // - IP identification (2 bytes)
             // - Flags and fragment offset (2 bytes)
@@ -977,7 +1001,7 @@ impl Selector for FilterHashSelector {
             input[8..12].copy_from_slice(dst_ip);
             input[12..12 + payload.len()].copy_from_slice(payload);
             (12 + payload.len(), true)
-        } else if eth_type == 0x86dd {
+        } else {
             // IPv6 hash input (RFC 5475 §6.2.4.1):
             // - Payload length (2 bytes)
             // - Bytes 10, 11, 14, 15, 16 of IPv6 source address (5 bytes)
@@ -1025,8 +1049,6 @@ impl Selector for FilterHashSelector {
             input[7..12].copy_from_slice(&dst_bytes);
             input[12..12 + payload.len()].copy_from_slice(payload);
             (12 + payload.len(), true)
-        } else {
-            (0, false)
         };
 
         if !ok {
@@ -1042,6 +1064,16 @@ impl Selector for FilterHashSelector {
             }
         }
         false
+    }
+
+    fn set_datalink(&mut self, datalink: i32) -> Result<(), SelectorError> {
+        if !crate::packet_parser::datalink_supported(datalink) {
+            return Err(SelectorError::InvalidConfiguration(format!(
+                "filterHash does not support the data link type {datalink}"
+            )));
+        }
+        self.datalink = datalink;
+        Ok(())
     }
 }
 
@@ -1842,6 +1874,19 @@ mod tests {
             FilterHashSelector::new(Some("BOB"), None, None, Some(117), None, &ranges).is_err()
         );
         assert!(FilterHashSelector::new(Some("BOB"), None, None, Some(116), None, &ranges).is_ok());
+    }
+
+    #[test]
+    fn filter_hash_supports_zero_payload_size_and_raw_ip() {
+        let ranges = [];
+        let mut selector =
+            FilterHashSelector::new(Some("BOB"), None, None, Some(0), None, &ranges).unwrap();
+        selector
+            .set_datalink(crate::packet_parser::DLT_RAW)
+            .unwrap();
+        // IPv4 raw packet (version 4)
+        let raw_ipv4 = ipv4_packet(6, 0, &ports_1234_80(20));
+        assert!(selector.select(0, 0, &raw_ipv4));
     }
 
     #[test]

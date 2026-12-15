@@ -152,7 +152,6 @@ fn test_pcap_file_reading() {
         caplen,
         len,
         TrackLevel::Full,
-        0,
         false,
         timestamp,
     )
@@ -360,7 +359,6 @@ fn test_packet_parser_dlt_ppp() {
         ppp_packet.len() as u32,
         ppp_packet.len() as u32,
         TrackLevel::Full,
-        0,
         false,
         timestamp,
     )
@@ -401,7 +399,6 @@ fn test_packet_parser_dlt_pflog() {
         pflog_packet.len() as u32,
         pflog_packet.len() as u32,
         TrackLevel::Full,
-        0,
         false,
         timestamp,
     )
@@ -1346,7 +1343,6 @@ fn ports_of(protocol: u8, l4: &[u8], full_l4hdr_check: bool) -> (u16, u16) {
         pkt.len() as u32,
         pkt.len() as u32,
         TrackLevel::Full,
-        0,
         full_l4hdr_check,
         TimeVal {
             tv_sec: 1600000000,

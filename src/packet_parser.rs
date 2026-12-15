@@ -126,7 +126,6 @@ pub fn parse_packet(
     caplen: u32,
     orig_len: u32,
     track_level: TrackLevel,
-    max_mpls_label: u8,
     full_l4hdr_check: bool,
     timestamp: TimeVal,
 ) -> Result<ParsedPacket, ParseError> {
@@ -137,7 +136,6 @@ pub fn parse_packet(
         caplen,
         orig_len,
         track_level,
-        max_mpls_label,
         full_l4hdr_check,
         timestamp,
         &mut parsed,
@@ -159,7 +157,6 @@ pub fn parse_packet_into(
     caplen: u32,
     orig_len: u32,
     track_level: TrackLevel,
-    max_mpls_label: u8,
     full_l4hdr_check: bool,
     timestamp: TimeVal,
     out: &mut ParsedPacket,
@@ -212,9 +209,13 @@ pub fn parse_packet_into(
                     out.mpls_labels.push(shim);
                     offset += 4;
                     // Check Bottom of Stack bit (bit 8 from right, shifted by 8)
-                    if (shim & 0x00000100) != 0 || out.mpls_labels.len() >= max_mpls_label as usize
-                    {
+                    if (shim & 0x00000100) != 0 {
                         break;
+                    }
+                    // C refuses a stack of 255 labels without the bottom of stack
+                    // (the label count of C is 8 bits wide).
+                    if out.mpls_labels.len() == 255 {
+                        return Err(ParseError::NonIp);
                     }
                 }
                 // Try to infer payload IP version
@@ -556,7 +557,7 @@ mod tests {
             tv_sec: 0,
             tv_usec: 0,
         };
-        let res = parse_packet(DLT_EN10MB, &pkt, 14, 14, TrackLevel::Full, 0, false, ts);
+        let res = parse_packet(DLT_EN10MB, &pkt, 14, 14, TrackLevel::Full, false, ts);
         assert_eq!(res, Err(ParseError::NonIp));
     }
 
@@ -576,7 +577,6 @@ mod tests {
             pkt.len() as u32,
             pkt.len() as u32,
             TrackLevel::Full,
-            0,
             false,
             ts,
         );
@@ -594,7 +594,6 @@ mod tests {
             pkt.len() as u32,
             pkt.len() as u32,
             TrackLevel::Full,
-            0,
             false,
             ts,
         )
@@ -609,6 +608,49 @@ mod tests {
         assert_eq!(parse_eth(&pkt), Err(ParseError::NonIp));
         pkt.push(0x45);
         assert_eq!(parse_eth(&pkt), Err(ParseError::TooShort));
+    }
+
+    /// An Ethernet frame with `labels` MPLS label stack entries (the last one has the
+    /// bottom of stack bit unless `no_bottom`) and an IPv4/UDP packet.
+    fn mpls_frame(labels: usize, no_bottom: bool) -> Vec<u8> {
+        let mut pkt = vec![0u8; 12];
+        pkt.extend_from_slice(&[0x88, 0x47]);
+        for i in 0..labels {
+            let bottom = u32::from(i + 1 == labels && !no_bottom);
+            pkt.extend_from_slice(&(0x12345u32 << 12 | bottom << 8 | 64).to_be_bytes());
+        }
+        pkt.extend_from_slice(&[0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0]);
+        pkt.extend_from_slice(&[10, 0, 0, 1, 10, 0, 0, 2]);
+        pkt.extend_from_slice(&[0, 53, 0, 53, 0, 8, 0, 0]);
+        pkt
+    }
+
+    /// D63: C reads the label stack down to the bottom of stack bit, whatever `-x` is
+    /// (the option is the number of labels that are exported); Rust stopped at `-x`
+    /// labels and took the next label for the IP header, so it dropped the packet.
+    #[test]
+    fn test_d63_label_stack_is_read_to_the_bottom() {
+        for labels in [1, 2, 3, 10, 11] {
+            let parsed = parse_eth(&mpls_frame(labels, false)).unwrap();
+            assert_eq!(parsed.mpls_labels.len(), labels);
+            assert_eq!(parsed.af, 2);
+            assert_eq!(parsed.protocol, 17);
+        }
+    }
+
+    /// C: 255 labels are read; a stack that has no bottom of stack bit in the 255th
+    /// label is refused (the label count of C is 8 bits wide).
+    #[test]
+    fn test_d63_label_stack_of_255_labels() {
+        assert_eq!(
+            parse_eth(&mpls_frame(255, false))
+                .unwrap()
+                .mpls_labels
+                .len(),
+            255
+        );
+        assert_eq!(parse_eth(&mpls_frame(255, true)), Err(ParseError::NonIp));
+        assert_eq!(parse_eth(&mpls_frame(256, false)), Err(ParseError::NonIp));
     }
 
     /// A short IPv6 packet has its own error, so that it can be counted as not IP

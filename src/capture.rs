@@ -440,7 +440,6 @@ pub fn flow_cb(
         raw.caplen,
         raw.orig_len,
         tracker.param.track_level,
-        tracker.param.max_num_label,
         tracker.param.full_l4hdr_check,
         raw.timestamp,
         scratch,
