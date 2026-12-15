@@ -571,11 +571,19 @@ fn process_valid_parsed_packet(
         tracker.flow_slots.insert(slot, key.clone());
     }
 
+    // C counts the octets from the end of the data link header, so the MPLS label stack is
+    // in them (`--mpls-octets=exclude` leaves it out).
+    let octets = if tracker.param.include_mpls_octets {
+        parsed.length.saturating_add(parsed.mpls_size)
+    } else {
+        parsed.length
+    };
+
     // Get or create the flow.  One lookup serves a packet of a known flow: the key is
     // hashed and compared once, not by contains_key() and again by get_mut().
     match tracker.flows.get_mut(&key) {
         Some(flow) => {
-            flow.octets[ndx] = flow.octets[ndx].saturating_add(parsed.length);
+            flow.octets[ndx] = flow.octets[ndx].saturating_add(octets);
             flow.packets[ndx] = flow.packets[ndx].saturating_add(1);
             flow.tcp_flags[ndx] |= parsed.tcp_flags;
             // As C (process_packet): the ToS is that of the packet that made the flow; it
@@ -609,7 +617,7 @@ fn process_valid_parsed_packet(
 
             tracker.param.next_flow_seq += 1;
 
-            flow.octets[ndx] = parsed.length;
+            flow.octets[ndx] = octets;
             flow.packets[ndx] = 1;
             flow.tcp_flags[ndx] = parsed.tcp_flags;
             flow.tos[ndx] = parsed.tos;

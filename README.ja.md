@@ -88,6 +88,7 @@ git config core.hooksPath .githooks
 | root のデーモン (D48) | ユーザー、グループ、ルートディレクトリは両者で同じ。`statistics` はプロトコル名を `Unknown (N)` と書く (ルートディレクトリの中ではネームサービスを読み込めないため)。root でないプログラムは `chroot` を試み、`Unable to chroot` で終了ステータス 1 になる。`--with-chrootdir` でディレクトリを指定できる。 | ユーザー、グループ、ルートディレクトリは同じ。`statistics` はプロトコル名を書く。root でないプログラムは何も変えない。ユーザー (`nobody`) とディレクトリ (`/var/empty`) は固定。 |
 | `-v ntopng-json` (D60) | `./configure --enable-ntopng-json` (`--enable-ntopng` と併用): ntopng 5.x 以前向けの古い JSON エクスポート。C にだけ残る。 | なし: バージョンを拒否する。`-v ntopng` は `cargo build --features ntopng` でビルドする。 |
 | `--config FILE` (D61) | このオプションはない。 | goflowd の設定ファイルを読み込んで検査する。中身はまだ使わない。`--c`、`--co`、`--con` (C では `--control-socket` の短縮形) はこれとあいまいになるので拒否する。`--cont` 以上の長さは通る。 |
+| `--mpls-octets include\|exclude` (D65) | このオプションはない。octet 数に MPLS ラベルスタック (ラベル1個につき 4 バイト) が含まれる。 | `include` (既定) は C と同じ。`exclude` は IP パケットだけを数える。`--mpls` は `--mpls-labels` と `--mpls-octets` にあてはまるのであいまいになり、拒否する。`--mpls-l` 以上の長さは通る。 |
 
 `doc/` にあるほかの文書: 見つけた差分とその修正・許容の記録
 ([DIFFERENCES-FROM-C.ja.md](doc/DIFFERENCES-FROM-C.ja.md))、C のソースの各関数の

@@ -70,6 +70,8 @@ pub struct ParsedPacket {
     pub src_mac: [u8; 6],
     pub dst_mac: [u8; 6],
     pub mpls_labels: Vec<u32>,
+    /// The size of the MPLS label stack in bytes (4 for each label); `length` does not have it.
+    pub mpls_size: u32,
     pub tcp_flags: u8,
     pub tos: u8,
     pub is_frag: bool,
@@ -101,6 +103,7 @@ impl Default for ParsedPacket {
             src_mac: [0; 6],
             dst_mac: [0; 6],
             mpls_labels: Vec::new(),
+            mpls_size: 0,
             tcp_flags: 0,
             tos: 0,
             is_frag: false,
@@ -542,6 +545,7 @@ pub fn parse_packet_into(
     out.frag_id = frag_id;
     out.ip6_next_header = ip6_next_header;
     out.length = orig_len.saturating_sub(offset) as u32;
+    out.mpls_size = 4 * out.mpls_labels.len() as u32;
     out.timestamp = timestamp;
     Ok(())
 }

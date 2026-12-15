@@ -129,6 +129,7 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
     tracker.param.bidirection = args.bidirection;
     tracker.param.gauge_clock = args.gauge_clock;
     tracker.param.max_num_label = args.max_num_label.unwrap_or(0) as u8;
+    tracker.param.include_mpls_octets = args.mpls_octets != "exclude";
     if let Some(ref format) = args.time_format {
         tracker.param.time_format = match format.as_str() {
             "sec" => b's',
@@ -902,6 +903,7 @@ mod tests {
                     src_mac: [0; 6],
                     dst_mac: [0; 6],
                     mpls_labels: vec![],
+                    mpls_size: 0,
                     tcp_flags: 0x02,
                     tos: 0,
                     is_frag: false,

@@ -345,6 +345,17 @@ pub struct RsoftflowdArgs {
     )]
     pub max_num_label: Option<u32>,
 
+    /// Whether the octet counts include the MPLS label stack: include (default, as C) or exclude
+    #[arg(
+        overrides_with = "mpls_octets",
+        long = "mpls-octets",
+        value_name = "include|exclude",
+        default_value = "include",
+        value_parser = ["include", "exclude"],
+        help = "Octet counts include the MPLS label stack: include (default) or exclude"
+    )]
+    pub mpls_octets: String,
+
     /// Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 1024 to 65507
     #[arg(
         overrides_with = "max_l4_payload_size",
@@ -649,6 +660,31 @@ mod tests {
     fn test_opts_invalid_flow_lookup() {
         let res = RsoftflowdArgs::try_parse_from(["softflowd", "-i", "eth0", "-F", "invalid"]);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_opts_mpls_octets() {
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["rsoftflowd", "-i", "eth0"];
+            argv.extend_from_slice(extra);
+            RsoftflowdArgs::try_parse_from(argv)
+        };
+        // As C: the label stack is in the octets.
+        assert_eq!(parse(&[]).unwrap().mpls_octets, "include");
+        assert_eq!(
+            parse(&["--mpls-octets=exclude"]).unwrap().mpls_octets,
+            "exclude"
+        );
+        assert_eq!(
+            parse(&["--mpls-octets", "exclude", "--mpls-octets", "include"])
+                .unwrap()
+                .mpls_octets,
+            "include"
+        );
+        assert!(parse(&["--mpls-octets=none"]).is_err());
+        // `--mpls` fits `--mpls-labels` and `--mpls-octets` now.
+        assert!(parse(&["--mpls", "2"]).is_err());
+        assert_eq!(parse(&["--mpls-l", "2"]).unwrap().max_num_label, Some(2));
     }
 
     #[test]

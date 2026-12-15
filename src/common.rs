@@ -233,6 +233,8 @@ pub struct FlowTrackParameters {
     pub pcap_buffer_size: usize,
     pub gauge_clock: bool,
     pub max_num_label: u8,
+    /// `--mpls-octets`: the octet counts of the flows include the MPLS label stack, as in C.
+    pub include_mpls_octets: bool,
     pub boot_time_reinit: u64,
     pub adjust_time: bool,
     pub is_psamp: bool,
@@ -299,6 +301,7 @@ impl Default for FlowTrackParameters {
             pcap_buffer_size: 0,
             gauge_clock: false,
             max_num_label: 0,
+            include_mpls_octets: true,
             boot_time_reinit: 0,
             adjust_time: false,
             is_psamp: false,

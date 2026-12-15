@@ -192,6 +192,7 @@ fn die_clap_error(command: &clap::Command, e: &clap::Error, argv: &[std::ffi::Os
                 "psamp-port" => die_usage("Invalid -R port\n\n"),
                 "max-l4-payload-size" => die_usage("Invalid maximum L4 payload size\n\n"),
                 "mpls-labels" => die_usage("Invalid number of MPLS label (1 to 10)\n\n"),
+                "mpls-octets" => die_usage("Invalid MPLS octets mode (include or exclude)\n\n"),
                 "netflow-version" => {
                     eprintln!("Invalid NetFlow version");
                     std::process::exit(1);
