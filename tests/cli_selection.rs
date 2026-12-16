@@ -103,3 +103,14 @@ fn packet_sampling_applies_to_the_selected_packets() {
         ],
     );
 }
+
+#[test]
+fn a_second_selection_process_is_refused() {
+    let out = run("two", &[53, 80], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        text,
+        "2 Selection Processes are configured, but only one is supported\n"
+    );
+}
