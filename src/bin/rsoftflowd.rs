@@ -278,6 +278,7 @@ fn run_main_loop(
     if_index: u16,
     cmd_rx: std::sync::mpsc::Receiver<ControlCommand>,
     mut file_source: Option<FileSource>,
+    mut selection_processes: Vec<rsoftflowd::selector::SelectionProcess>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut stop_gather = false;
     // The parsed packet that every packet is written into, as C passes one flow structure.
@@ -403,14 +404,29 @@ fn run_main_loop(
                                 orig_len: packet.header.len,
                                 timestamp,
                             };
-                            flow_cb(
-                                &mut tracker,
-                                &mut scratch,
-                                &raw,
-                                want_v6,
-                                &targets,
-                                if_index,
-                            );
+                            let mut selected = true;
+                            for proc in &mut selection_processes {
+                                if !proc.select(
+                                    raw.timestamp.tv_sec as u64,
+                                    raw.timestamp.tv_usec as u32,
+                                    raw.data,
+                                ) {
+                                    selected = false;
+                                    break;
+                                }
+                            }
+                            if selected {
+                                flow_cb(
+                                    &mut tracker,
+                                    &mut scratch,
+                                    &raw,
+                                    want_v6,
+                                    &targets,
+                                    if_index,
+                                );
+                            } else {
+                                tracker.param.non_sampled_packets += 1;
+                            }
                         }
                         packets_processed_this_loop += 1;
                         if packets_processed_this_loop >= batch_limit {
@@ -455,14 +471,36 @@ fn run_main_loop(
                 }
                 Ok(PacketEvent::Raw(raw_event)) => {
                     if !stop_gather {
-                        process_raw_packet(
-                            &mut tracker,
-                            &mut scratch,
-                            raw_event,
-                            want_v6,
-                            &targets,
-                            if_index,
-                        );
+                        let raw = RawPacket {
+                            linktype: raw_event.linktype,
+                            data: &raw_event.data,
+                            caplen: raw_event.caplen,
+                            orig_len: raw_event.orig_len,
+                            timestamp: raw_event.timestamp,
+                        };
+                        let mut selected = true;
+                        for proc in &mut selection_processes {
+                            if !proc.select(
+                                raw.timestamp.tv_sec as u64,
+                                raw.timestamp.tv_usec as u32,
+                                raw.data,
+                            ) {
+                                selected = false;
+                                break;
+                            }
+                        }
+                        if selected {
+                            process_raw_packet(
+                                &mut tracker,
+                                &mut scratch,
+                                raw_event,
+                                want_v6,
+                                &targets,
+                                if_index,
+                            );
+                        } else {
+                            tracker.param.non_sampled_packets += 1;
+                        }
                     }
                     packets_processed_this_loop += 1;
                     if packets_processed_this_loop >= batch_limit {
@@ -667,6 +705,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     };
 
+    let mut selection_processes = Vec::new();
     if let Some(ref cfg) = config {
         match rsoftflowd::selector::build(cfg) {
             Ok(mut processes) => {
@@ -676,6 +715,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                         std::process::exit(1);
                     }
                 }
+                selection_processes = processes;
             }
             Err(errors) => {
                 for e in errors {
@@ -781,6 +821,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         if_index,
         cmd_rx,
         file_source,
+        selection_processes,
     )
 }
 
