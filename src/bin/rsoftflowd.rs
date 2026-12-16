@@ -760,9 +760,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         env!("CARGO_PKG_VERSION")
     );
     if let (Some(path), Some(_)) = (args.config.as_deref(), config.as_ref()) {
-        log::info!(
-            "Read the configuration file {path}; it is checked, and its settings are not used yet"
-        );
+        log::info!("Read the configuration file {path}; only its Selection Process is used");
     }
     let cap_src = args
         .pcap_file

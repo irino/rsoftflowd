@@ -2,7 +2,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 //! `--config` reads and checks a goflowd configuration file.  It is not in the C version, and the
-//! settings in the file are not used yet.
+//! settings in the file other than the Selection Process are not used yet.
 
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};

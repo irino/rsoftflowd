@@ -66,7 +66,7 @@ pub fn parse_daemon_args_or_exit() -> RsoftflowdArgs {
 /// Reads and checks the configuration file of `--config`, and exits with 1 when it cannot.
 ///
 /// This option does not exist in the C version.  The file is read, checked, and its Selection
-/// Processes are made to find what is not implemented; what is in it is not used yet.
+/// Processes are made and used on the packets; the other settings in it are not used yet.
 pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
     let path = args.config.as_deref()?;
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| {

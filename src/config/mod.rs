@@ -4,8 +4,8 @@
 //! Reading and checking the configuration file of goflowd (RFC 6728 `ietf-ipfix-psamp` plus
 //! `goflowd.yang`).
 //!
-//! This module only loads and validates a configuration.  Nothing in it changes how
-//! rsoftflowd works yet.
+//! This module only loads and validates a configuration.  Of its settings, rsoftflowd uses the
+//! Selection Process so far (see `crate::selector`).
 //!
 //! The types in `generated.rs` are made by pyang-rust (<https://github.com/irino/pyang-rust>)
 //! from the YANG modules in `yang/`, which are taken from goflowd

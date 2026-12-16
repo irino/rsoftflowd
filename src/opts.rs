@@ -322,7 +322,7 @@ pub struct RsoftflowdArgs {
         overrides_with = "config",
         long = "config",
         value_name = "config_file",
-        help = "Read and check a goflowd configuration file (not used yet)"
+        help = "Select packets as a goflowd configuration file says"
     )]
     pub config: Option<String>,
 
