@@ -923,7 +923,7 @@ impl FilterHashSelector {
 
 impl Selector for FilterHashSelector {
     /// Selects packets based on the BOB hash function applied to packet fields
-    /// according to RFC 5475 §6.2.4.1 (supporting both IPv4 and IPv6, VLAN tags, and zero-allocation stack buffer).
+    /// according to RFC 5475 §6.2.4.1 (supporting both IPv4 and IPv6, VLAN tags, MPLS label stacks, and zero-allocation stack buffer).
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
         let mut offset = 0;
         let is_ipv4;
@@ -940,6 +940,32 @@ impl Selector for FilterHashSelector {
                 }
                 eth_type = u16::from_be_bytes([packet[offset + 2], packet[offset + 3]]);
                 offset += 4;
+            }
+            if eth_type == 0x8847 {
+                // MPLS: the hash input is made of the fields of the IP packet, so skip the label
+                // stack down to the entry with the bottom of stack bit, as the packet parser
+                // does, and take the IP version for the EtherType.
+                let mut labels = 0;
+                loop {
+                    if packet.len() < offset + 4 {
+                        return false;
+                    }
+                    let bottom = packet[offset + 2] & 0x01 != 0;
+                    offset += 4;
+                    labels += 1;
+                    if bottom {
+                        break;
+                    }
+                    // The packet parser refuses a stack of 255 entries without the bottom of stack.
+                    if labels == 255 {
+                        return false;
+                    }
+                }
+                eth_type = match packet.get(offset).map(|b| b >> 4) {
+                    Some(4) => 0x0800,
+                    Some(6) => 0x86dd,
+                    _ => return false,
+                };
             }
             if eth_type == 0x0800 {
                 is_ipv4 = true;
@@ -1894,6 +1920,109 @@ mod tests {
         // IPv4 raw packet (version 4)
         let raw_ipv4 = ipv4_packet(6, 0, &ports_1234_80(20));
         assert!(selector.select(0, 0, &raw_ipv4));
+    }
+
+    /// An Ethernet frame with the VLAN tags (TPIDs), the MPLS label stack of `labels` entries
+    /// (none: the EtherType of `ip` instead) and the IP packet `ip`.
+    fn hash_frame(tpids: &[u16], labels: usize, ip: &[u8]) -> Vec<u8> {
+        let mut frame = vec![0u8; 12];
+        for tpid in tpids {
+            frame.extend_from_slice(&tpid.to_be_bytes());
+            frame.extend_from_slice(&100u16.to_be_bytes());
+        }
+        let ethertype = match (labels, ip[0] >> 4) {
+            (0, 4) => 0x0800u16,
+            (0, _) => 0x86dd,
+            _ => 0x8847,
+        };
+        frame.extend_from_slice(&ethertype.to_be_bytes());
+        for n in 0..labels {
+            let bottom = u32::from(n + 1 == labels);
+            frame.extend_from_slice(
+                &((0x12345u32 << 12) | (5 << 9) | (bottom << 8) | 64).to_be_bytes(),
+            );
+        }
+        frame.extend_from_slice(ip);
+        frame
+    }
+
+    /// The fields of the IP packet are the hash input, so a frame with MPLS labels (and VLAN
+    /// tags) is selected exactly as the frame of the same IP packet without them: the two
+    /// halves of the hash range split the packets, whatever the encapsulation is.
+    #[test]
+    fn filter_hash_selects_mpls_frames_as_the_ip_packet() {
+        let half = |min: u64, max: u64| {
+            let range =
+                crate::config::generated::IpfixSelectionProcessSelectorFilterHashSelectedRange {
+                    name: None,
+                    min: Some(min),
+                    max: Some(max),
+                };
+            FilterHashSelector::new(Some("BOB"), None, None, None, None, &[range]).unwrap()
+        };
+        let mut low = half(0, 0x7fff_ffff);
+        let mut high = half(0x8000_0000, u64::from(u32::MAX));
+        let (mut in_low, mut in_high) = (0, 0);
+        for n in 0..40u8 {
+            let mut l4 = ports_1234_80(8);
+            l4[1] = n;
+            let v4 = ipv4_packet(17, 0, &l4);
+            let v6 = ipv6_packet(17, &l4);
+            for ip in [&v4, &v6] {
+                let plain = hash_frame(&[], 0, ip);
+                let expected = (low.select(0, 0, &plain), high.select(0, 0, &plain));
+                assert_ne!(expected.0, expected.1, "the halves split the packets");
+                in_low += usize::from(expected.0);
+                in_high += usize::from(expected.1);
+                for (tpids, labels) in [
+                    (&[][..], 1),
+                    (&[][..], 3),
+                    (&[][..], 11),
+                    (&[0x8100][..], 2),
+                    (&[0x88a8, 0x8100][..], 1),
+                ] {
+                    let frame = hash_frame(tpids, labels, ip);
+                    assert_eq!(
+                        (low.select(0, 0, &frame), high.select(0, 0, &frame)),
+                        expected,
+                        "{labels} labels, tags {tpids:x?}"
+                    );
+                }
+            }
+        }
+        assert!(in_low > 0 && in_high > 0, "{in_low} and {in_high}");
+    }
+
+    /// A label stack without the bottom of stack bit in the frame, one that has no IP packet
+    /// after it, and one of 255 entries without the bottom of stack bit are not selected.
+    #[test]
+    fn filter_hash_refuses_a_broken_mpls_label_stack() {
+        let mut selector =
+            FilterHashSelector::new(Some("BOB"), None, None, None, None, &[]).unwrap();
+        let ip = ipv4_packet(17, 0, &ports_1234_80(8));
+        assert!(selector.select(0, 0, &hash_frame(&[], 2, &ip)));
+        let mut cut = hash_frame(&[], 2, &ip);
+        cut.truncate(14 + 4);
+        assert!(
+            !selector.select(0, 0, &cut),
+            "the bottom of stack is not in the frame"
+        );
+        let mut no_ip = hash_frame(&[], 2, &ip);
+        no_ip[14 + 8] = 0x55;
+        assert!(!selector.select(0, 0, &no_ip), "version 5 after the labels");
+        let mut stack = vec![0u8; 12];
+        stack.extend_from_slice(&0x8847u16.to_be_bytes());
+        for _ in 0..255 {
+            stack.extend_from_slice(&[0, 0x12, 0x30, 64]);
+        }
+        stack.extend_from_slice(&ip);
+        assert!(
+            !selector.select(0, 0, &stack),
+            "255 entries without the bottom of stack"
+        );
+        // The 255th entry with the bottom of stack bit is the end of the stack, as in C.
+        stack[14 + 254 * 4 + 2] |= 0x01;
+        assert!(selector.select(0, 0, &stack));
     }
 
     #[test]
