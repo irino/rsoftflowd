@@ -184,6 +184,9 @@ pub struct FlowTrackParameters {
     // Statistics
     pub total_packets: u64,
     pub non_sampled_packets: u64,
+    /// The packets that the Selection Process of `--config` did not select.  They are counted
+    /// apart from `non_sampled_packets`, which gives `-s` its phase.
+    pub unselected_packets: u64,
     pub frag_packets: u64,
     pub non_ip_packets: u64,
     pub bad_packets: u64,
@@ -263,6 +266,7 @@ impl Default for FlowTrackParameters {
             expiry_interval: 60,
             total_packets: 0,
             non_sampled_packets: 0,
+            unselected_packets: 0,
             frag_packets: 0,
             non_ip_packets: 0,
             bad_packets: 0,

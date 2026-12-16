@@ -13,6 +13,7 @@ use crate::exporter::{NetflowTarget, SendParameter, send_flows};
 use crate::format::format_flow_brief;
 use crate::opts::RsoftflowdArgs;
 use crate::packet_parser::{ParseError, ParsedPacket, datalink_supported, parse_packet_into};
+use crate::selector::SelectionProcess;
 use crate::stats::update_statistics;
 use std::net::UdpSocket;
 use std::sync::atomic::AtomicBool;
@@ -393,6 +394,35 @@ pub fn get_interface_mac(ifname: &str) -> Option<[u8; 6]> {
     None
 }
 
+/// Runs the Selection Processes on an observed packet, before it goes to [`flow_cb`].
+///
+/// A packet that is not selected is counted in `unselected_packets` and in nothing else, so
+/// that `-s` samples the selected packets only.  As for `-s`, `-a` takes the time of the first
+/// packet that is observed, selected or not.
+pub fn select_observed_packet(
+    tracker: &mut FlowTracker,
+    processes: &mut [SelectionProcess],
+    raw: &RawPacket<'_>,
+) -> bool {
+    let secs = raw.timestamp.tv_sec as u64;
+    let usecs = raw.timestamp.tv_usec as u32;
+    if processes
+        .iter_mut()
+        .all(|process| process.select(secs, usecs, raw.data))
+    {
+        return true;
+    }
+    if tracker.param.adjust_time
+        && tracker.param.total_packets == 0
+        && tracker.param.non_sampled_packets == 0
+        && tracker.param.unselected_packets == 0
+    {
+        tracker.param.system_boot_time = raw.timestamp;
+    }
+    tracker.param.unselected_packets += 1;
+    false
+}
+
 /// Counts and tracks one packet.
 ///
 /// Original: capture.c, `flow_cb()`.  The work of C's `process_packet()` is in
@@ -410,6 +440,7 @@ pub fn flow_cb(
     if tracker.param.adjust_time
         && tracker.param.total_packets == 0
         && tracker.param.non_sampled_packets == 0
+        && tracker.param.unselected_packets == 0
     {
         tracker.param.system_boot_time = raw.timestamp;
     }

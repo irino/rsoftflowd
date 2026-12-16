@@ -129,6 +129,9 @@ pub fn render_statistics_body(
     if p.non_sampled_packets > 0 {
         out.push_str(&format!("Packets non-sampled: {}\n", p.non_sampled_packets));
     }
+    if p.unselected_packets > 0 {
+        out.push_str(&format!("Packets not selected: {}\n", p.unselected_packets));
+    }
     out.push_str(&format!("Fragments: {}\n", p.frag_packets));
     out.push_str(&format!(
         "Ignored packets: {} ({} non-IP, {} too short)\n",

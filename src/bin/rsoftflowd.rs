@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use rsoftflowd::capture::{
     CaptureStart, FileSource, PacketEvent, RawPacket, flow_cb, get_interface_mac,
-    process_raw_packet, setup_packet_capture, spawn_psamp_receiver,
+    process_raw_packet, select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
 };
 use rsoftflowd::cli_errors::{load_config_or_exit, parse_daemon_args_or_exit, validate_options};
 use rsoftflowd::common::{FlowLookupMode, FlowTracker, TimeVal, TrackLevel, cpu_clock};
@@ -404,18 +404,8 @@ fn run_main_loop(
                                 orig_len: packet.header.len,
                                 timestamp,
                             };
-                            let mut selected = true;
-                            for proc in &mut selection_processes {
-                                if !proc.select(
-                                    raw.timestamp.tv_sec as u64,
-                                    raw.timestamp.tv_usec as u32,
-                                    raw.data,
-                                ) {
-                                    selected = false;
-                                    break;
-                                }
-                            }
-                            if selected {
+                            if select_observed_packet(&mut tracker, &mut selection_processes, &raw)
+                            {
                                 flow_cb(
                                     &mut tracker,
                                     &mut scratch,
@@ -424,8 +414,6 @@ fn run_main_loop(
                                     &targets,
                                     if_index,
                                 );
-                            } else {
-                                tracker.param.non_sampled_packets += 1;
                             }
                         }
                         packets_processed_this_loop += 1;
@@ -478,18 +466,7 @@ fn run_main_loop(
                             orig_len: raw_event.orig_len,
                             timestamp: raw_event.timestamp,
                         };
-                        let mut selected = true;
-                        for proc in &mut selection_processes {
-                            if !proc.select(
-                                raw.timestamp.tv_sec as u64,
-                                raw.timestamp.tv_usec as u32,
-                                raw.data,
-                            ) {
-                                selected = false;
-                                break;
-                            }
-                        }
-                        if selected {
+                        if select_observed_packet(&mut tracker, &mut selection_processes, &raw) {
                             process_raw_packet(
                                 &mut tracker,
                                 &mut scratch,
@@ -498,8 +475,6 @@ fn run_main_loop(
                                 &targets,
                                 if_index,
                             );
-                        } else {
-                            tracker.param.non_sampled_packets += 1;
                         }
                     }
                     packets_processed_this_loop += 1;

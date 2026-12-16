@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
+//! The Selection Process of `--config` in the packet loop.
+
+use std::process::{Command, Output};
+
+/// Ten UDP packets to the port 53 and 80 in turn, the first to the port 53.
+fn pcap() -> Vec<u8> {
+    let mut out = Vec::new();
+    for word in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 65535, 1] {
+        out.extend(word.to_le_bytes());
+    }
+    for i in 0..10_u32 {
+        let port: u16 = if i % 2 == 0 { 53 } else { 80 };
+        let mut packet = vec![2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 0x08, 0x00];
+        packet.extend([0x45, 0, 0, 28, 0, 1, 0, 0, 64, 17, 0, 0]);
+        packet.extend([10, 0, 0, 1, 10, 0, 0, 2, 0x03, 0xe8]);
+        packet.extend(port.to_be_bytes());
+        packet.extend([0, 8, 0, 0]);
+        let len = packet.len() as u32;
+        for word in [1000 + i, 0, len, len] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(packet);
+    }
+    out
+}
+
+/// A configuration with one Selection Process for each of `ports`, which selects that port.
+fn config(ports: &[u16]) -> String {
+    let processes: Vec<String> = ports
+        .iter()
+        .map(|port| {
+            format!(
+                r#"{{"name": "P{port}", "cache": "C", "selector": [{{"name": "S",
+                "filterMatch": {{"ieName": "destinationTransportPort", "value": "{port}"}}}}]}}"#
+            )
+        })
+        .collect();
+    let names: Vec<String> = ports.iter().map(|port| format!("\"P{port}\"")).collect();
+    format!(
+        r#"{{
+  "observationPoint": [{{"name": "o", "observationDomainId": 1, "ifName": ["eth0"],
+    "selectionProcess": [{}]}}],
+  "selectionProcess": [{}],
+  "cache": [{{"name": "C", "timeoutCache": {{"cacheLayout": {{"cacheField": [
+    {{"name": "F", "ieName": "octetDeltaCount"}}]}}}}, "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D", "udpExporter":
+    {{"destinationIPAddress": "127.0.0.1", "destinationPort": 2055}}}}]}}]
+}}"#,
+        names.join(", "),
+        processes.join(", ")
+    )
+}
+
+/// Runs rsoftflowd on the packets of [`pcap`] with the configuration of `ports`.
+fn run(name: &str, ports: &[u16], options: &[&str]) -> Output {
+    let base = std::env::temp_dir().join(format!(
+        "rsoftflowd-cli-selection-{}-{name}",
+        std::process::id()
+    ));
+    let pcap_path = base.with_extension("pcap");
+    let config_path = base.with_extension("json");
+    std::fs::write(&pcap_path, pcap()).unwrap();
+    std::fs::write(&config_path, config(ports)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+        .arg("-r")
+        .arg(&pcap_path)
+        .args(["-n", "127.0.0.1:2055", "--config"])
+        .arg(&config_path)
+        .args(options)
+        .output()
+        .expect("Failed to execute rsoftflowd");
+    let _ = std::fs::remove_file(&pcap_path);
+    let _ = std::fs::remove_file(&config_path);
+    out
+}
+
+fn assert_counts(out: &Output, lines: &[&str]) {
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in lines {
+        assert!(text.lines().any(|l| l == *line), "{line}: {text}");
+    }
+}
+
+#[test]
+fn the_packets_that_are_not_selected_are_counted() {
+    let out = run("counted", &[53], &[]);
+    assert_counts(&out, &["Packets processed: 5", "Packets not selected: 5"]);
+}
+
+#[test]
+fn packet_sampling_applies_to_the_selected_packets() {
+    let out = run("sampling", &[53], &["-s", "2"]);
+    // Of the 5 selected packets, -s 2 takes the first, the third and the fifth.
+    assert_counts(
+        &out,
+        &[
+            "Packets processed: 3",
+            "Packets non-sampled: 2",
+            "Packets not selected: 5",
+        ],
+    );
+}
