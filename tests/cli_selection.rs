@@ -45,8 +45,7 @@ fn config(ports: &[u16], referred: usize) -> String {
         .collect();
     format!(
         r#"{{
-  "observationPoint": [{{"name": "o", "observationDomainId": 1, "ifName": ["eth0"],
-    "selectionProcess": [{}]}}],
+  "observationPoint": [{{"name": "o", "observationDomainId": 1, "selectionProcess": [{}]}}],
   "selectionProcess": [{}],
   "cache": [{{"name": "C", "timeoutCache": {{"cacheLayout": {{"cacheField": [
     {{"name": "F", "ieName": "octetDeltaCount"}}]}}}}, "exportingProcess": ["E"]}}],
@@ -124,4 +123,28 @@ fn a_selection_process_that_nothing_refers_to_is_not_used() {
     let text = String::from_utf8_lossy(&out.stderr);
     let line = "rsoftflowd: warning: selectionProcess \"P80\" is not used";
     assert!(text.lines().any(|l| l == line), "{text}");
+}
+
+#[test]
+fn the_interface_of_the_file_overrides_the_read_option() {
+    let base = std::env::temp_dir().join(format!(
+        "rsoftflowd-cli-selection-{}-override",
+        std::process::id()
+    ));
+    let config_path = base.with_extension("json");
+    let text = config(&[53], 1).replace(
+        "\"observationDomainId\": 1,",
+        "\"observationDomainId\": 1, \"ifName\": [\"no-such-if0\"],",
+    );
+    std::fs::write(&config_path, text).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+        .args(["-r", "no-such-file", "-n", "127.0.0.1:2055", "--config"])
+        .arg(&config_path)
+        .output()
+        .expect("Failed to execute rsoftflowd");
+    let _ = std::fs::remove_file(&config_path);
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = "rsoftflowd: warning: the configuration file overrides -r";
+    assert!(text.lines().any(|l| l == line), "{text}");
+    assert_eq!(out.status.code(), Some(1), "{text}");
 }

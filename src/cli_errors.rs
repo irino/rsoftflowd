@@ -8,6 +8,7 @@
 //! manual page and does not have the rest of the crate.
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::parser::ValueSource;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::config::{self, Ipfix};
@@ -48,8 +49,14 @@ pub fn parse_daemon_args_or_exit() -> RsoftflowdArgs {
                 .index_of("ctlsock")
                 .zip(matches.index_of("pcap_file"))
                 .is_some_and(|(c, r)| c < r);
+            let from_command_line: Vec<String> = matches
+                .ids()
+                .filter(|id| matches.value_source(id.as_str()) == Some(ValueSource::CommandLine))
+                .map(|id| id.as_str().to_string())
+                .collect();
             match RsoftflowdArgs::from_arg_matches_mut(&mut matches) {
                 Ok(mut args) => {
+                    args.from_command_line = from_command_line;
                     // C: -r switches the control socket off, so a -c before it has no effect.
                     if ctl_before_read {
                         args.ctlsock = Some("none".to_string());
@@ -66,9 +73,11 @@ pub fn parse_daemon_args_or_exit() -> RsoftflowdArgs {
 /// Reads and checks the configuration file of `--config`, and exits with 1 when it cannot.
 ///
 /// This option does not exist in the C version.  The file is read, checked, and its Selection
-/// Processes are made and used on the packets; the other settings in it are not used yet.
-pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
-    let path = args.config.as_deref()?;
+/// Processes are made and used on the packets; and the settings
+/// of the Observation Point replace those of the command line.
+pub fn load_config_or_exit(args: &mut RsoftflowdArgs) -> Option<Ipfix> {
+    let path = args.config.clone()?;
+    let path = path.as_str();
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
         eprintln!("{PROGNAME}: cannot read the configuration file {path}: {e}");
         std::process::exit(1);
@@ -100,6 +109,20 @@ pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
         Ok(found) => {
             for unused in found.unused {
                 eprintln!("{PROGNAME}: warning: {unused} is not used");
+            }
+        }
+        Err(errors) => {
+            eprintln!("{PROGNAME}: cannot use the configuration file {path}:");
+            for e in errors {
+                eprintln!("  {e}");
+            }
+            std::process::exit(1);
+        }
+    }
+    match config::apply::apply(&config, args) {
+        Ok(warnings) => {
+            for warning in warnings {
+                eprintln!("{PROGNAME}: warning: {warning}");
             }
         }
         Err(errors) => {

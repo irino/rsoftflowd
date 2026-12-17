@@ -58,7 +58,7 @@ Proposed (not decided):
 | A3 | Constraints that `validate()` does not check | The `when` of `exportInterval` is checked.  `default` is A5.  Other checks come with the items that start to be used | done (partly) |
 | A4 | Refusing what is not supported | A setting that cannot be done is an error (`src/config/unsupported.rs`).  A setting that an option of rsoftflowd can do is connected from step 2 (not used now) | done |
 | A5 | Applying `default` | For example `direction` = `both`, `templateRefreshTimeout` = 600, `destinationPort` = 4739 | todo |
-| A6 | Rules for the command line and the file together | Where they overlap, warn and use the configuration file (decided) | todo |
+| A6 | Rules for the command line and the file together | Where they overlap, warn and use the configuration file (decided).  What the file does not say follows the command line | done (partly) |
 
 ### B. Connections (N to N)
 
@@ -82,13 +82,13 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | Setting | Present state of rsoftflowd | State |
 |---|---|---|---|
-| C1 | `ifName` (one) | `-i` | part |
+| C1 | `ifName` (one) | Overrides `-i` | done |
 | C2 | `ifName` (several), several observation points | One input only | todo |
-| C3 | `offlineFile` (goflowd) | `-r` | part |
-| C4 | `promiscuous` (goflowd) | `-N` turns it off | part |
-| C5 | `snapLength` (goflowd) | `-C` | part |
+| C3 | `offlineFile` (goflowd) | Overrides `-r`; wins over `ifName` | done |
+| C4 | `promiscuous` (goflowd) | Overrides `-N` | done |
+| C5 | `snapLength` (goflowd) | Overrides `-C` | done |
 | C6 | `observationDomainId` | Always 0 in the v9 and IPFIX headers | todo |
-| C7 | `direction` | No way to set the capture direction | todo |
+| C7 | `direction` | `ingress` and `egress` are warned about, and both directions are observed | todo |
 | C8 | `ifIndex` | `-i idx:interface` sets the number; it does not choose an interface by it | todo |
 | C9 | `maxObservingPackets` (goflowd) | Seems unused in goflowd too (no reference in `config.go`) | out? |
 | C10 | `pcapgoImplementation` (goflowd) | Chooses a Go library | out? |

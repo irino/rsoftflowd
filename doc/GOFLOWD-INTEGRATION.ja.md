@@ -55,7 +55,7 @@ rsoftflowd に goflowd の機能を取り込むときの全体像です。項目
 | A3 | `validate()` が見ない制約 | `exportInterval` の `when` は検査する。`default` は A5。ほかは使う項目を増やすときに検査を足す | 済 (一部) |
 | A4 | 未対応の設定の拒否 | 実行できない設定はエラー (`src/config/unsupported.rs`)。rsoftflowd のオプションでできて未接続の設定は、段階 2 以降でつなぐ (今は使わない) | 済 |
 | A5 | `default` の適用 | 例: `direction` = `both`、`templateRefreshTimeout` = 600、`destinationPort` = 4739 | 未 |
-| A6 | コマンドラインとの併用規則 | 重なるときは警告を出し、設定ファイルを優先する (決定) | 未 |
+| A6 | コマンドラインとの併用規則 | 重なるときは警告を出し、設定ファイルを優先する (決定)。設定に書かれていない項目はコマンドラインに従う | 済 (一部) |
 
 ### B. 接続 (N 対 N)
 
@@ -79,13 +79,13 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | 設定 | rsoftflowd の現状 | 状態 |
 |---|---|---|---|
-| C1 | `ifName` (1つ) | `-i` | 部品あり |
+| C1 | `ifName` (1つ) | `-i` を上書きする | 済 |
 | C2 | `ifName` (複数)、複数の観測点 | 入力は1つだけ | 未 |
-| C3 | `offlineFile` (goflowd 拡張) | `-r` | 部品あり |
-| C4 | `promiscuous` (goflowd 拡張) | `-N` で無効化 | 部品あり |
-| C5 | `snapLength` (goflowd 拡張) | `-C` | 部品あり |
+| C3 | `offlineFile` (goflowd 拡張) | `-r` を上書きする。`ifName` より優先する | 済 |
+| C4 | `promiscuous` (goflowd 拡張) | `-N` を上書きする | 済 |
+| C5 | `snapLength` (goflowd 拡張) | `-C` を上書きする | 済 |
 | C6 | `observationDomainId` | v9 と IPFIX のヘッダは常に 0 | 未 |
-| C7 | `direction` | キャプチャ方向を指定する機能がない | 未 |
+| C7 | `direction` | `ingress`、`egress` は警告を出して両方向を観測する | 未 |
 | C8 | `ifIndex` | `-i idx:interface` は番号の指定で、番号から選ぶ機能ではない | 未 |
 | C9 | `maxObservingPackets` (goflowd 拡張) | goflowd でも使われていないように見える (`config.go` に参照がない) | 対象外案 |
 | C10 | `pcapgoImplementation` (goflowd 拡張) | Go のライブラリの切り替え | 対象外案 |

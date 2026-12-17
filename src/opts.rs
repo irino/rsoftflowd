@@ -39,6 +39,10 @@ fn parse_pcap_buffer_size(value: &str) -> Result<usize, String> {
 // (`overrides_with`). The packet sources -i, -r and -R are not in it, C refuses them twice, and
 // -t and -n add up.
 pub struct RsoftflowdArgs {
+    /// The names of the options that the command line gave, for the warnings of `--config`.
+    #[arg(skip)]
+    pub from_command_line: Vec<String>,
+
     /// Specify interface to listen on (\[idx:\]interface)
     #[arg(
         short = 'i',
@@ -322,7 +326,7 @@ pub struct RsoftflowdArgs {
         overrides_with = "config",
         long = "config",
         value_name = "config_file",
-        help = "Select packets as a goflowd configuration file says"
+        help = "Read a goflowd configuration file; it overrides the options"
     )]
     pub config: Option<String>,
 

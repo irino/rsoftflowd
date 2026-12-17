@@ -2,53 +2,101 @@
 // Source modules: ietf-ipfix-psamp, goflowd
 // Derived from ietf-ipfix-psamp: Copyright (c) 2012 IETF Trust and the persons identified as the document authors. All rights reserved. See the license terms in the module.
 
-use serde::{Deserialize, Serialize};
+use pyang_rust_runtime as rt;
 #[allow(unused_imports)]
 use pyang_rust_runtime::Validate;
-use pyang_rust_runtime as rt;
+use serde::{Deserialize, Serialize};
 /// Top-level node of the IPFIX/PSAMP configuration
 /// data model.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ipfix {
     /// Collecting Process of the Monitoring Device.
-    #[serde(rename = "collectingProcess", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "collectingProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub collecting_process: Vec<IpfixCollectingProcess>,
     /// Observation Point of the Monitoring Device.
-    #[serde(rename = "observationPoint", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "observationPoint",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub observation_point: Vec<IpfixObservationPoint>,
     /// Selection Process of the Monitoring Device.
-    #[serde(rename = "selectionProcess", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "selectionProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub selection_process: Vec<IpfixSelectionProcess>,
     /// Cache of the Monitoring Device.
     #[serde(rename = "cache", default, skip_serializing_if = "Vec::is_empty")]
     pub cache: Vec<IpfixCache>,
     /// Exporting Process of the Monitoring Device.
-    #[serde(rename = "exportingProcess", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "exportingProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub exporting_process: Vec<IpfixExportingProcess>,
 }
 
 impl rt::Validate for Ipfix {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
-        rt::check_unique(errors, &rt::join(path, "collectingProcess"), self.collecting_process.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "collectingProcess"),
+            self.collecting_process.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.collecting_process.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "collectingProcess", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "collectingProcess", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "observationPoint"), self.observation_point.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "observationPoint"),
+            self.observation_point.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.observation_point.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "observationPoint", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "observationPoint", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "selectionProcess"), self.selection_process.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "selectionProcess"),
+            self.selection_process.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.selection_process.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "selectionProcess", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "selectionProcess", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "cache"), self.cache.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "cache"),
+            self.cache.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.cache.iter().enumerate() {
             v.validate_into(&rt::item_path(path, "cache", v.item_label(), i), errors);
         }
-        rt::check_unique(errors, &rt::join(path, "exportingProcess"), self.exporting_process.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "exportingProcess"),
+            self.exporting_process.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.exporting_process.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "exportingProcess", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "exportingProcess", v.item_label(), i),
+                errors,
+            );
         }
         {
             let mut targets: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -143,15 +191,27 @@ pub struct IpfixCollectingProcess {
     pub name: Option<String>,
     /// List of SCTP receivers (sockets) on which the
     /// Collecting Process receives IPFIX Messages.
-    #[serde(rename = "sctpCollector", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "sctpCollector",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub sctp_collector: Vec<IpfixCollectingProcessSctpCollector>,
     /// List of UDP receivers (sockets) on which the
     /// Collecting Process receives IPFIX Messages.
-    #[serde(rename = "udpCollector", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "udpCollector",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub udp_collector: Vec<IpfixCollectingProcessUdpCollector>,
     /// List of TCP receivers (sockets) on which the
     /// Collecting Process receives IPFIX Messages.
-    #[serde(rename = "tcpCollector", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "tcpCollector",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub tcp_collector: Vec<IpfixCollectingProcessTcpCollector>,
     /// List of File Readers from which the Collecting
     /// Process reads IPFIX Messages.
@@ -160,7 +220,11 @@ pub struct IpfixCollectingProcess {
     /// Export of received records without any
     /// modifications.  Records are processed by all Exporting
     /// Processes in the list.
-    #[serde(rename = "exportingProcess", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "exportingProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub exporting_process: Vec<String>,
 }
 
@@ -175,24 +239,58 @@ impl rt::Validate for IpfixCollectingProcess {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
-        rt::check_unique(errors, &rt::join(path, "sctpCollector"), self.sctp_collector.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "sctpCollector"),
+            self.sctp_collector.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.sctp_collector.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "sctpCollector", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "sctpCollector", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "udpCollector"), self.udp_collector.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "udpCollector"),
+            self.udp_collector.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.udp_collector.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "udpCollector", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "udpCollector", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "tcpCollector"), self.tcp_collector.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "tcpCollector"),
+            self.tcp_collector.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.tcp_collector.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "tcpCollector", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "tcpCollector", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "fileReader"), self.file_reader.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "fileReader"),
+            self.file_reader.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.file_reader.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "fileReader", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "fileReader", v.item_label(), i),
+                errors,
+            );
         }
     }
 }
@@ -212,13 +310,20 @@ pub struct IpfixCollectingProcessSctpCollector {
     #[serde(rename = "localPort", skip_serializing_if = "Option::is_none")]
     pub local_port: Option<u16>,
     /// TLS or DTLS configuration.
-    #[serde(rename = "transportLayerSecurity", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "transportLayerSecurity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub transport_layer_security: Option<IpfixCollectingProcessSctpCollectorTransportLayerSecurity>,
     /// List of local IP addresses on which the
     /// Collecting Process listens for IPFIX Messages.  The IP
     /// addresses are used as eligible local IP addresses of the
     /// multihomed SCTP endpoint.
-    #[serde(rename = "localIPAddress", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localIPAddress",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_ipaddress: Vec<String>,
 }
 
@@ -233,7 +338,13 @@ impl rt::Validate for IpfixCollectingProcessSctpCollector {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.transport_layer_security {
@@ -249,28 +360,52 @@ pub struct IpfixCollectingProcessSctpCollectorTransportLayerSecurity {
     /// Distinguished names of certification authorities
     /// whose certificates may be used to identify the local
     /// endpoint.
-    #[serde(rename = "localCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_certification_authority_dn: Vec<String>,
     /// Distinguished names that may be used in the
     /// certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_dn: Vec<String>,
     /// Fully qualified domain names that may be used to
     /// in the certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_fqdn: Vec<String>,
     /// Distinguished names of certification authorities
     /// whose certificates are accepted to authorize remote
     /// endpoints.
-    #[serde(rename = "remoteCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_certification_authority_dn: Vec<String>,
     /// Distinguished names which are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_dn: Vec<String>,
     /// Fully qualified domain names that are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_fqdn: Vec<String>,
 }
 
@@ -279,12 +414,28 @@ impl rt::Validate for IpfixCollectingProcessSctpCollectorTransportLayerSecurity 
         for (i, v) in self.local_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "localSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
         for (i, v) in self.remote_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "remoteSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
     }
 }
@@ -304,11 +455,18 @@ pub struct IpfixCollectingProcessUdpCollector {
     #[serde(rename = "localPort", skip_serializing_if = "Option::is_none")]
     pub local_port: Option<u16>,
     /// TLS or DTLS configuration.
-    #[serde(rename = "transportLayerSecurity", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "transportLayerSecurity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub transport_layer_security: Option<IpfixCollectingProcessUdpCollectorTransportLayerSecurity>,
     /// List of local IP addresses on which the Collecting
     /// Process listens for IPFIX Messages.
-    #[serde(rename = "localIPAddress", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localIPAddress",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_ipaddress: Vec<String>,
     /// Sets the lifetime of Templates for all UDP
     /// Transport Sessions terminating at this UDP socket.
@@ -335,7 +493,10 @@ pub struct IpfixCollectingProcessUdpCollector {
     /// Note that this parameter corresponds to
     /// ipfixTransportSessionOptionsTemplateRefreshTimeout in the
     /// IPFIX MIB module.
-    #[serde(rename = "optionsTemplateLifeTime", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "optionsTemplateLifeTime",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub options_template_life_time: Option<u32>,
     /// If this parameter is configured, Templates
     /// defined in a UDP Transport Session become invalid if they
@@ -356,7 +517,10 @@ pub struct IpfixCollectingProcessUdpCollector {
     /// Note that this parameter corresponds to
     /// ipfixTransportSessionOptionsTemplateRefreshPacket in the
     /// IPFIX MIB module.
-    #[serde(rename = "optionsTemplateLifePacket", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "optionsTemplateLifePacket",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub options_template_life_packet: Option<u32>,
 }
 
@@ -371,7 +535,13 @@ impl rt::Validate for IpfixCollectingProcessUdpCollector {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.transport_layer_security {
@@ -387,28 +557,52 @@ pub struct IpfixCollectingProcessUdpCollectorTransportLayerSecurity {
     /// Distinguished names of certification authorities
     /// whose certificates may be used to identify the local
     /// endpoint.
-    #[serde(rename = "localCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_certification_authority_dn: Vec<String>,
     /// Distinguished names that may be used in the
     /// certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_dn: Vec<String>,
     /// Fully qualified domain names that may be used to
     /// in the certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_fqdn: Vec<String>,
     /// Distinguished names of certification authorities
     /// whose certificates are accepted to authorize remote
     /// endpoints.
-    #[serde(rename = "remoteCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_certification_authority_dn: Vec<String>,
     /// Distinguished names which are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_dn: Vec<String>,
     /// Fully qualified domain names that are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_fqdn: Vec<String>,
 }
 
@@ -417,12 +611,28 @@ impl rt::Validate for IpfixCollectingProcessUdpCollectorTransportLayerSecurity {
         for (i, v) in self.local_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "localSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
         for (i, v) in self.remote_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "remoteSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
     }
 }
@@ -442,11 +652,18 @@ pub struct IpfixCollectingProcessTcpCollector {
     #[serde(rename = "localPort", skip_serializing_if = "Option::is_none")]
     pub local_port: Option<u16>,
     /// TLS or DTLS configuration.
-    #[serde(rename = "transportLayerSecurity", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "transportLayerSecurity",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub transport_layer_security: Option<IpfixCollectingProcessTcpCollectorTransportLayerSecurity>,
     /// List of local IP addresses on which the Collecting
     /// Process listens for IPFIX Messages.
-    #[serde(rename = "localIPAddress", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localIPAddress",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_ipaddress: Vec<String>,
 }
 
@@ -461,7 +678,13 @@ impl rt::Validate for IpfixCollectingProcessTcpCollector {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.transport_layer_security {
@@ -477,28 +700,52 @@ pub struct IpfixCollectingProcessTcpCollectorTransportLayerSecurity {
     /// Distinguished names of certification authorities
     /// whose certificates may be used to identify the local
     /// endpoint.
-    #[serde(rename = "localCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_certification_authority_dn: Vec<String>,
     /// Distinguished names that may be used in the
     /// certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_dn: Vec<String>,
     /// Fully qualified domain names that may be used to
     /// in the certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_fqdn: Vec<String>,
     /// Distinguished names of certification authorities
     /// whose certificates are accepted to authorize remote
     /// endpoints.
-    #[serde(rename = "remoteCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_certification_authority_dn: Vec<String>,
     /// Distinguished names which are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_dn: Vec<String>,
     /// Fully qualified domain names that are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_fqdn: Vec<String>,
 }
 
@@ -507,12 +754,28 @@ impl rt::Validate for IpfixCollectingProcessTcpCollectorTransportLayerSecurity {
         for (i, v) in self.local_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "localSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
         for (i, v) in self.remote_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "remoteSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
     }
 }
@@ -542,7 +805,13 @@ impl rt::Validate for IpfixCollectingProcessFileReader {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if self.file.is_none() {
@@ -566,7 +835,10 @@ pub struct IpfixObservationPoint {
     /// Note that this parameter corresponds to
     /// ipfixObservationPointObservationDomainId in the IPFIX MIB
     /// module.
-    #[serde(rename = "observationDomainId", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "observationDomainId",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub observation_domain_id: Option<u32>,
     /// List of names identifying interfaces of the
     /// Monitoring Device.  The Observation Point observes packets at
@@ -587,7 +859,11 @@ pub struct IpfixObservationPoint {
     /// List of names identifying physical entities of the
     /// Monitoring Device.  The Observation Point observes packets at
     /// the specified entities.
-    #[serde(rename = "entPhysicalName", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "entPhysicalName",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub ent_physical_name: Vec<String>,
     /// List of entPhysicalIndex values pointing to
     /// entries in the entPhysicalTable of the ENTITY-MIB module
@@ -598,7 +874,11 @@ pub struct IpfixObservationPoint {
     /// Note that this parameter corresponds to
     /// ipfixObservationPointPhysicalEntity in the IPFIX MIB
     /// module.
-    #[serde(rename = "entPhysicalIndex", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "entPhysicalIndex",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub ent_physical_index: Vec<u32>,
     /// Direction of packets.  If not applicable (e.g., in
     /// the case of a sniffing interface in promiscuous mode), this
@@ -607,17 +887,50 @@ pub struct IpfixObservationPoint {
     pub direction: Option<Direction>,
     /// Selection Processes in this list process
     /// packets in parallel.
-    #[serde(rename = "selectionProcess", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "selectionProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub selection_process: Vec<String>,
-    #[serde(rename(serialize = "goflowd:offlineFile", deserialize = "offlineFile"), alias = "goflowd:offlineFile", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename(serialize = "goflowd:offlineFile", deserialize = "offlineFile"),
+        alias = "goflowd:offlineFile",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub offline_file: Option<String>,
-    #[serde(rename(serialize = "goflowd:promiscuous", deserialize = "promiscuous"), alias = "goflowd:promiscuous", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename(serialize = "goflowd:promiscuous", deserialize = "promiscuous"),
+        alias = "goflowd:promiscuous",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub promiscuous: Option<bool>,
-    #[serde(rename(serialize = "goflowd:pcapgoImplementation", deserialize = "pcapgoImplementation"), alias = "goflowd:pcapgoImplementation", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename(
+            serialize = "goflowd:pcapgoImplementation",
+            deserialize = "pcapgoImplementation"
+        ),
+        alias = "goflowd:pcapgoImplementation",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub pcapgo_implementation: Option<bool>,
-    #[serde(rename(serialize = "goflowd:maxObservingPackets", deserialize = "maxObservingPackets"), alias = "goflowd:maxObservingPackets", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename(
+            serialize = "goflowd:maxObservingPackets",
+            deserialize = "maxObservingPackets"
+        ),
+        alias = "goflowd:maxObservingPackets",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub max_observing_packets: Option<u64>,
-    #[serde(rename(serialize = "goflowd:snapLength", deserialize = "snapLength"), alias = "goflowd:snapLength", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename(serialize = "goflowd:snapLength", deserialize = "snapLength"),
+        alias = "goflowd:snapLength",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub snap_length: Option<i32>,
 }
 
@@ -632,7 +945,13 @@ impl rt::Validate for IpfixObservationPoint {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if self.observation_domain_id.is_none() {
@@ -686,11 +1005,27 @@ impl rt::Validate for IpfixSelectionProcess {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
-        rt::check_count(errors, &rt::join(path, "selector"), self.selector.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "selector"), self.selector.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "selector"),
+            self.selector.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "selector"),
+            self.selector.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.selector.iter().enumerate() {
             v.validate_into(&rt::item_path(path, "selector", v.item_label(), i), errors);
         }
@@ -742,7 +1077,13 @@ impl rt::Validate for IpfixSelectionProcessSelector {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.samp_count_based {
@@ -896,7 +1237,13 @@ pub struct IpfixSelectionProcessSelectorSampUniProb {
     /// This parameter corresponds to the Information Element
     /// samplingProbability and to psampSampUniProbProbability
     /// in the PSAMP MIB module.
-    #[serde(rename = "probability", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename = "probability",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub probability: Option<f64>,
 }
 
@@ -939,7 +1286,13 @@ impl rt::Validate for IpfixSelectionProcessSelectorFilterMatch {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
         if let Some(v) = &self.ie_name {
             let leaf_path = rt::join(path, "ieName");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S+", false)]);
         }
         if let Some(v) = &self.ie_id {
@@ -979,7 +1332,13 @@ pub struct IpfixSelectionProcessSelectorFilterHash {
     /// This parameter corresponds to the Information Element
     /// hashInitialiserValue and to psampFiltHashInitializerValue
     /// in the PSAMP MIB module.
-    #[serde(rename = "initializerValue", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename = "initializerValue",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub initializer_value: Option<u64>,
     /// IP payload offset indicating the position of
     /// the first payload byte considered as input to the hash
@@ -990,7 +1349,13 @@ pub struct IpfixSelectionProcessSelectorFilterHash {
     /// This parameter corresponds to the Information Element
     /// hashIPPayloadOffset and to psampFiltHashIpPayloadOffset
     /// in the PSAMP MIB module.
-    #[serde(rename = "ipPayloadOffset", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename = "ipPayloadOffset",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub ip_payload_offset: Option<u64>,
     /// Number of IP payload bytes used as input to
     /// the hash function, counted from the payload offset.
@@ -1002,7 +1367,13 @@ pub struct IpfixSelectionProcessSelectorFilterHash {
     /// This parameter corresponds to the Information Element
     /// hashIPPayloadSize and to psampFiltHashIpPayloadSize
     /// in the PSAMP MIB module.
-    #[serde(rename = "ipPayloadSize", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename = "ipPayloadSize",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub ip_payload_size: Option<u64>,
     /// If true, the output from this Selector is
     /// included in the Packet Report as a packet digest.
@@ -1014,7 +1385,11 @@ pub struct IpfixSelectionProcessSelectorFilterHash {
     pub digest_output: Option<bool>,
     /// List of hash function return ranges for
     /// which packets are selected.
-    #[serde(rename = "selectedRange", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "selectedRange",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub selected_range: Vec<IpfixSelectionProcessSelectorFilterHashSelectedRange>,
 }
 
@@ -1024,10 +1399,23 @@ impl rt::Validate for IpfixSelectionProcessSelectorFilterHash {
             let leaf_path = rt::join(path, "hashFunction");
             rt::check_identity(errors, &leaf_path, v, r"ietf-ipfix-psamp", IDENTITIES_1);
         }
-        rt::check_count(errors, &rt::join(path, "selectedRange"), self.selected_range.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "selectedRange"), self.selected_range.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "selectedRange"),
+            self.selected_range.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "selectedRange"),
+            self.selected_range.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.selected_range.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "selectedRange", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "selectedRange", v.item_label(), i),
+                errors,
+            );
         }
     }
 }
@@ -1046,13 +1434,25 @@ pub struct IpfixSelectionProcessSelectorFilterHashSelectedRange {
     /// This parameter corresponds to the Information Element
     /// hashSelectedRangeMin and to psampFiltHashSelectedRangeMin
     /// in the PSAMP MIB module.
-    #[serde(rename = "min", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename = "min",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub min: Option<u64>,
     /// End of the hash function's selected range.
     /// This parameter corresponds to the Information Element
     /// hashSelectedRangeMax and to psampFiltHashSelectedRangeMax
     /// in the PSAMP MIB module.
-    #[serde(rename = "max", skip_serializing_if = "Option::is_none", default, deserialize_with = "pyang_rust_runtime::de::opt", serialize_with = "pyang_rust_runtime::ser::opt")]
+    #[serde(
+        rename = "max",
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "pyang_rust_runtime::de::opt",
+        serialize_with = "pyang_rust_runtime::ser::opt"
+    )]
     pub max: Option<u64>,
 }
 
@@ -1067,7 +1467,13 @@ impl rt::Validate for IpfixSelectionProcessSelectorFilterHashSelectedRange {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
     }
@@ -1101,7 +1507,11 @@ pub struct IpfixCache {
     pub permanent_cache: Option<IpfixCachePermanentCache>,
     /// Records are exported by all Exporting Processes
     /// in the list.
-    #[serde(rename = "exportingProcess", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "exportingProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub exporting_process: Vec<String>,
 }
 
@@ -1116,7 +1526,13 @@ impl rt::Validate for IpfixCache {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.immediate_cache {
@@ -1180,10 +1596,23 @@ pub struct IpfixCacheImmediateCacheCacheLayout {
 
 impl rt::Validate for IpfixCacheImmediateCacheCacheLayout {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
-        rt::check_count(errors, &rt::join(path, "cacheField"), self.cache_field.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "cacheField"), self.cache_field.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.cache_field.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "cacheField", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "cacheField", v.item_label(), i),
+                errors,
+            );
         }
     }
 }
@@ -1242,12 +1671,24 @@ impl rt::Validate for IpfixCacheImmediateCacheCacheLayoutCacheField {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.ie_name {
             let leaf_path = rt::join(path, "ieName");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S+", false)]);
         }
         if let Some(v) = &self.ie_id {
@@ -1339,10 +1780,23 @@ pub struct IpfixCacheTimeoutCacheCacheLayout {
 
 impl rt::Validate for IpfixCacheTimeoutCacheCacheLayout {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
-        rt::check_count(errors, &rt::join(path, "cacheField"), self.cache_field.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "cacheField"), self.cache_field.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.cache_field.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "cacheField", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "cacheField", v.item_label(), i),
+                errors,
+            );
         }
     }
 }
@@ -1401,12 +1855,24 @@ impl rt::Validate for IpfixCacheTimeoutCacheCacheLayoutCacheField {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.ie_name {
             let leaf_path = rt::join(path, "ieName");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S+", false)]);
         }
         if let Some(v) = &self.ie_id {
@@ -1499,10 +1965,23 @@ pub struct IpfixCacheNaturalCacheCacheLayout {
 
 impl rt::Validate for IpfixCacheNaturalCacheCacheLayout {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
-        rt::check_count(errors, &rt::join(path, "cacheField"), self.cache_field.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "cacheField"), self.cache_field.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.cache_field.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "cacheField", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "cacheField", v.item_label(), i),
+                errors,
+            );
         }
     }
 }
@@ -1561,12 +2040,24 @@ impl rt::Validate for IpfixCacheNaturalCacheCacheLayoutCacheField {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.ie_name {
             let leaf_path = rt::join(path, "ieName");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S+", false)]);
         }
         if let Some(v) = &self.ie_id {
@@ -1659,10 +2150,23 @@ pub struct IpfixCachePermanentCacheCacheLayout {
 
 impl rt::Validate for IpfixCachePermanentCacheCacheLayout {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
-        rt::check_count(errors, &rt::join(path, "cacheField"), self.cache_field.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "cacheField"), self.cache_field.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.cache_field.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "cacheField", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "cacheField", v.item_label(), i),
+                errors,
+            );
         }
     }
 }
@@ -1721,12 +2225,24 @@ impl rt::Validate for IpfixCachePermanentCacheCacheLayoutCacheField {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.ie_name {
             let leaf_path = rt::join(path, "ieName");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S+", false)]);
         }
         if let Some(v) = &self.ie_id {
@@ -1778,19 +2294,42 @@ impl rt::Validate for IpfixExportingProcess {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.export_mode {
             let leaf_path = rt::join(path, "exportMode");
             rt::check_identity(errors, &leaf_path, v, r"ietf-ipfix-psamp", IDENTITIES_2);
         }
-        rt::check_count(errors, &rt::join(path, "destination"), self.destination.len(), 1, None);
-        rt::check_unique(errors, &rt::join(path, "destination"), self.destination.iter().map(|i| i.item_label()));
+        rt::check_count(
+            errors,
+            &rt::join(path, "destination"),
+            self.destination.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "destination"),
+            self.destination.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.destination.iter().enumerate() {
-            v.validate_into(&rt::item_path(path, "destination", v.item_label(), i), errors);
+            v.validate_into(
+                &rt::item_path(path, "destination", v.item_label(), i),
+                errors,
+            );
         }
-        rt::check_unique(errors, &rt::join(path, "options"), self.options.iter().map(|i| i.item_label()));
+        rt::check_unique(
+            errors,
+            &rt::join(path, "options"),
+            self.options.iter().map(|i| i.item_label()),
+        );
         for (i, v) in self.options.iter().enumerate() {
             v.validate_into(&rt::item_path(path, "options", v.item_label(), i), errors);
         }
@@ -1830,7 +2369,13 @@ impl rt::Validate for IpfixExportingProcessDestination {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if let Some(v) = &self.sctp_exporter {
@@ -1897,15 +2442,23 @@ pub struct IpfixExportingProcessDestinationSctpExporter {
     #[serde(rename = "rateLimit", skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<u32>,
     /// TLS or DTLS configuration.
-    #[serde(rename = "transportLayerSecurity", skip_serializing_if = "Option::is_none")]
-    pub transport_layer_security: Option<IpfixExportingProcessDestinationSctpExporterTransportLayerSecurity>,
+    #[serde(
+        rename = "transportLayerSecurity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transport_layer_security:
+        Option<IpfixExportingProcessDestinationSctpExporterTransportLayerSecurity>,
     /// List of source IP addresses used by the
     /// Exporting Process.
     /// If configured, the specified addresses are eligible local
     /// IP addresses of the multihomed SCTP endpoint.
     /// If not configured, all locally assigned IP addresses are
     /// eligible local IP addresses.
-    #[serde(rename = "sourceIPAddress", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "sourceIPAddress",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub source_ipaddress: Vec<String>,
     /// One or more IP addresses of the Collecting
     /// Process to which IPFIX Messages are sent.
@@ -1914,7 +2467,11 @@ pub struct IpfixExportingProcessDestinationSctpExporter {
     /// The Exporting Process tries to establish an SCTP
     /// association to any of the configured destination IP
     /// addresses.
-    #[serde(rename = "destinationIPAddress", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "destinationIPAddress",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub destination_ipaddress: Vec<String>,
     /// Lifetime in milliseconds until an IPFIX
     /// Message containing Data Sets only is 'abandoned' due to
@@ -1933,7 +2490,13 @@ impl rt::Validate for IpfixExportingProcessDestinationSctpExporter {
         if let Some(v) = &self.transport_layer_security {
             v.validate_into(&rt::join(path, "transportLayerSecurity"), errors);
         }
-        rt::check_count(errors, &rt::join(path, "destinationIPAddress"), self.destination_ipaddress.len(), 1, None);
+        rt::check_count(
+            errors,
+            &rt::join(path, "destinationIPAddress"),
+            self.destination_ipaddress.len(),
+            1,
+            None,
+        );
         {
             let mut present: Vec<&str> = Vec::new();
             if self.if_index.is_some() {
@@ -1954,28 +2517,52 @@ pub struct IpfixExportingProcessDestinationSctpExporterTransportLayerSecurity {
     /// Distinguished names of certification authorities
     /// whose certificates may be used to identify the local
     /// endpoint.
-    #[serde(rename = "localCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_certification_authority_dn: Vec<String>,
     /// Distinguished names that may be used in the
     /// certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_dn: Vec<String>,
     /// Fully qualified domain names that may be used to
     /// in the certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_fqdn: Vec<String>,
     /// Distinguished names of certification authorities
     /// whose certificates are accepted to authorize remote
     /// endpoints.
-    #[serde(rename = "remoteCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_certification_authority_dn: Vec<String>,
     /// Distinguished names which are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_dn: Vec<String>,
     /// Fully qualified domain names that are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_fqdn: Vec<String>,
 }
 
@@ -1984,12 +2571,28 @@ impl rt::Validate for IpfixExportingProcessDestinationSctpExporterTransportLayer
         for (i, v) in self.local_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "localSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
         for (i, v) in self.remote_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "remoteSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
     }
 }
@@ -2027,8 +2630,12 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     #[serde(rename = "rateLimit", skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<u32>,
     /// TLS or DTLS configuration.
-    #[serde(rename = "transportLayerSecurity", skip_serializing_if = "Option::is_none")]
-    pub transport_layer_security: Option<IpfixExportingProcessDestinationUdpExporterTransportLayerSecurity>,
+    #[serde(
+        rename = "transportLayerSecurity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transport_layer_security:
+        Option<IpfixExportingProcessDestinationUdpExporterTransportLayerSecurity>,
     /// Source IP address used by the Exporting Process.
     /// If not configured, the IP address assigned to the outgoing
     /// interface is used as source IP address.
@@ -2036,7 +2643,10 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     pub source_ipaddress: Option<String>,
     /// IP address of the Collection Process to which
     /// IPFIX Messages are sent.
-    #[serde(rename = "destinationIPAddress", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "destinationIPAddress",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub destination_ipaddress: Option<String>,
     /// This parameter specifies the maximum size of
     /// IP packets sent to the Collector.  If set to zero, the
@@ -2054,7 +2664,10 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     /// Note that this parameter corresponds to
     /// ipfixTransportSessionTemplateRefreshTimeout in the IPFIX
     /// MIB module.
-    #[serde(rename = "templateRefreshTimeout", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "templateRefreshTimeout",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub template_refresh_timeout: Option<u32>,
     /// Sets time after which Options Templates are
     /// resent in the UDP Transport Session.
@@ -2064,7 +2677,10 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     /// Note that this parameter corresponds to
     /// ipfixTransportSessionOptionsTemplateRefreshTimeout in the
     /// IPFIX MIB module.
-    #[serde(rename = "optionsTemplateRefreshTimeout", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "optionsTemplateRefreshTimeout",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub options_template_refresh_timeout: Option<u32>,
     /// Sets number of IPFIX Messages after which
     /// Templates are resent in the UDP Transport Session.
@@ -2072,7 +2688,10 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     /// ipfixTransportSessionTemplateRefreshPacket in the IPFIX
     /// MIB module.
     /// If omitted, Templates are only resent after timeout.
-    #[serde(rename = "templateRefreshPacket", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "templateRefreshPacket",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub template_refresh_packet: Option<u32>,
     /// Sets number of IPFIX Messages after which
     /// Options Templates are resent in the UDP Transport Session
@@ -2081,7 +2700,10 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     /// ipfixTransportSessionOptionsTemplateRefreshPacket in the
     /// IPFIX MIB module.
     /// If omitted, Templates are only resent after timeout.
-    #[serde(rename = "optionsTemplateRefreshPacket", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "optionsTemplateRefreshPacket",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub options_template_refresh_packet: Option<u32>,
 }
 
@@ -2113,28 +2735,52 @@ pub struct IpfixExportingProcessDestinationUdpExporterTransportLayerSecurity {
     /// Distinguished names of certification authorities
     /// whose certificates may be used to identify the local
     /// endpoint.
-    #[serde(rename = "localCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_certification_authority_dn: Vec<String>,
     /// Distinguished names that may be used in the
     /// certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_dn: Vec<String>,
     /// Fully qualified domain names that may be used to
     /// in the certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_fqdn: Vec<String>,
     /// Distinguished names of certification authorities
     /// whose certificates are accepted to authorize remote
     /// endpoints.
-    #[serde(rename = "remoteCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_certification_authority_dn: Vec<String>,
     /// Distinguished names which are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_dn: Vec<String>,
     /// Fully qualified domain names that are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_fqdn: Vec<String>,
 }
 
@@ -2143,12 +2789,28 @@ impl rt::Validate for IpfixExportingProcessDestinationUdpExporterTransportLayerS
         for (i, v) in self.local_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "localSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
         for (i, v) in self.remote_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "remoteSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
     }
 }
@@ -2186,8 +2848,12 @@ pub struct IpfixExportingProcessDestinationTcpExporter {
     #[serde(rename = "rateLimit", skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<u32>,
     /// TLS or DTLS configuration.
-    #[serde(rename = "transportLayerSecurity", skip_serializing_if = "Option::is_none")]
-    pub transport_layer_security: Option<IpfixExportingProcessDestinationTcpExporterTransportLayerSecurity>,
+    #[serde(
+        rename = "transportLayerSecurity",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub transport_layer_security:
+        Option<IpfixExportingProcessDestinationTcpExporterTransportLayerSecurity>,
     /// Source IP address used by the Exporting Process.
     /// If not configured by the user, this parameter is set by
     /// the Monitoring Device to an IP address assigned to the
@@ -2196,7 +2862,10 @@ pub struct IpfixExportingProcessDestinationTcpExporter {
     pub source_ipaddress: Option<String>,
     /// IP address of the Collection Process to which
     /// IPFIX Messages are sent.
-    #[serde(rename = "destinationIPAddress", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "destinationIPAddress",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub destination_ipaddress: Option<String>,
 }
 
@@ -2228,28 +2897,52 @@ pub struct IpfixExportingProcessDestinationTcpExporterTransportLayerSecurity {
     /// Distinguished names of certification authorities
     /// whose certificates may be used to identify the local
     /// endpoint.
-    #[serde(rename = "localCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_certification_authority_dn: Vec<String>,
     /// Distinguished names that may be used in the
     /// certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_dn: Vec<String>,
     /// Fully qualified domain names that may be used to
     /// in the certificates to identify the local endpoint.
-    #[serde(rename = "localSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "localSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub local_subject_fqdn: Vec<String>,
     /// Distinguished names of certification authorities
     /// whose certificates are accepted to authorize remote
     /// endpoints.
-    #[serde(rename = "remoteCertificationAuthorityDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteCertificationAuthorityDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_certification_authority_dn: Vec<String>,
     /// Distinguished names which are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_dn: Vec<String>,
     /// Fully qualified domain names that are accepted in
     /// certificates to authorize remote endpoints.
-    #[serde(rename = "remoteSubjectFQDN", default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "remoteSubjectFQDN",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub remote_subject_fqdn: Vec<String>,
 }
 
@@ -2258,12 +2951,28 @@ impl rt::Validate for IpfixExportingProcessDestinationTcpExporterTransportLayerS
         for (i, v) in self.local_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "localSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
         for (i, v) in self.remote_subject_fqdn.iter().enumerate() {
             let leaf_path = rt::join_index(path, "remoteSubjectFQDN", i);
             rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 253)], "1..253");
-            rt::check_patterns(errors, &leaf_path, v, &[(r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.", false)]);
+            rt::check_patterns(
+                errors,
+                &leaf_path,
+                v,
+                &[(
+                    r"((([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.)*([a-zA-Z0-9_]([a-zA-Z0-9\-_]){0,61})?[a-zA-Z0-9]\.?)|\.",
+                    false,
+                )],
+            );
         }
     }
 }
@@ -2320,7 +3029,13 @@ impl rt::Validate for IpfixExportingProcessOptions {
         }
         if let Some(v) = &self.name {
             let leaf_path = rt::join(path, "name");
-            rt::check_length(errors, &leaf_path, v.chars().count(), &[(1, 18446744073709551615)], "1..max");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
             rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
         if self.options_type.is_none() {

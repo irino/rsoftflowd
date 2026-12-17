@@ -585,8 +585,8 @@ fn run_main_loop(
 ///
 /// Original: softflowd.c (`main()`)
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: RsoftflowdArgs = parse_daemon_args_or_exit();
-    let config = load_config_or_exit(&args);
+    let mut args: RsoftflowdArgs = parse_daemon_args_or_exit();
+    let config = load_config_or_exit(&mut args);
 
     let rsock = validate_options(&args);
     let (track_level, boottime, if_index, mut tracker) = init_tracker(&args);
@@ -755,7 +755,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         env!("CARGO_PKG_VERSION")
     );
     if let (Some(path), Some(_)) = (args.config.as_deref(), config.as_ref()) {
-        log::info!("Read the configuration file {path}; only its Selection Process is used");
+        log::info!("Read the configuration file {path}");
     }
     let cap_src = args
         .pcap_file

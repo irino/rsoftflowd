@@ -11,8 +11,7 @@ static CONFIG_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const GOOD: &str = r#"{
   "observationPoint": [
-    {"name": "pcap", "observationDomainId": 1, "ifName": ["eth0"],
-     "direction": "ingress", "selectionProcess": ["All"]}
+    {"name": "pcap", "observationDomainId": 1, "direction": "both", "selectionProcess": ["All"]}
   ],
   "selectionProcess": [
     {"name": "All", "selector": [{"name": "Select all", "selectAll": [null]}],
@@ -377,5 +376,16 @@ fn settings_that_cannot_be_done_are_refused() {
     assert_eq!(out.status.code(), Some(1));
     let text = stderr(&out);
     let line = "  exportingProcess: rateLimit is not supported";
+    assert!(text.lines().any(|l| l == line), "{text}");
+}
+
+#[test]
+fn a_direction_that_cannot_be_observed_is_warned_about() {
+    let text = GOOD.replacen(r#""direction": "both""#, r#""direction": "ingress""#, 1);
+    let file = ConfigFile::new("direction", &text);
+    let out = run(&["--config", &file.path(), "-m", "0"]);
+    let text = stderr(&out);
+    let line = "rsoftflowd: warning: observationPoint: direction is not supported yet, \
+                both directions are observed";
     assert!(text.lines().any(|l| l == line), "{text}");
 }
