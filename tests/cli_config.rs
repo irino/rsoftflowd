@@ -389,3 +389,29 @@ fn a_direction_that_cannot_be_observed_is_warned_about() {
                 both directions are observed";
     assert!(text.lines().any(|l| l == line), "{text}");
 }
+
+#[test]
+fn the_destination_of_the_file_overrides_the_command_line() {
+    let file = ConfigFile::new("destination", GOOD);
+    let out = run(&["--config", &file.path(), "-n", "127.0.0.1:9", "-m", "0"]);
+    let text = stderr(&out);
+    let line = "rsoftflowd: warning: the configuration file overrides -n";
+    assert!(text.lines().any(|l| l == line), "{text}");
+}
+
+#[test]
+fn destinations_with_different_protocols_are_refused() {
+    let udp = r#""udpExporter": {"destinationIPAddress": "127.0.0.1", "destinationPort": 2055}}"#;
+    assert!(GOOD.contains(udp));
+    let second = r#", {"name": "Second", "tcpExporter": {"destinationIPAddress": "127.0.0.1"}}"#;
+    let file = ConfigFile::new(
+        "protocols",
+        &GOOD.replacen(udp, &format!("{udp}{second}"), 1),
+    );
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    let line =
+        "  exportingProcess: destinations with different transport protocols are not supported";
+    assert!(text.lines().any(|l| l == line), "{text}");
+}

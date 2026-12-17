@@ -139,12 +139,12 @@ The IE list in the README of goflowd is proposed as the first goal of F: keys 4,
 
 | ID | Setting | Present state of rsoftflowd | State |
 |---|---|---|---|
-| G1 | Destination and port of `udpExporter` / `tcpExporter` | `-n`, `-P` (no protocol per destination) | part |
-| G2 | `sctpExporter` | `-P sctp`; no PR-SCTP and no multihoming | part (partly) |
-| G3 | `ipfixVersion` | `-v` is one for the whole program | part |
-| G4 | `exportMode`: `parallel`, `loadBalancing` | Several `-n`, `-l` | part |
+| G1 | Destination and port of `udpExporter` / `tcpExporter` | Override `-n` and `-P`; all destinations have to use one protocol | done |
+| G2 | `sctpExporter` | Connected to `-P sctp`; no PR-SCTP and no multihoming | done (partly) |
+| G3 | `ipfixVersion` | Overrides `-v`; 10 when neither says it; one value for all destinations | done |
+| G4 | `exportMode`: `parallel`, `loadBalancing` | Overrides `-l` | done |
 | G5 | `exportMode`: `fallback` | None | todo |
-| G6 | `sourceIPAddress` | `-e` is used to bind the source | part |
+| G6 | `sourceIPAddress` | Overrides `-e`; one value for all destinations | done |
 | G7 | `ifName` / `ifIndex` (sending) | `-S` (UDP only) | part (partly) |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Fixed, every 16 packets | todo |
 | G9 | `sendBufferSize` | None | todo |

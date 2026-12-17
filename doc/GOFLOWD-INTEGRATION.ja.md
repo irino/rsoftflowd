@@ -134,12 +134,12 @@ goflowd の README にある IE の一覧を、F の最初の目標にするこ�
 
 | ID | 設定 | rsoftflowd の現状 | 状態 |
 |---|---|---|---|
-| G1 | `udpExporter` / `tcpExporter` の宛先とポート | `-n`、`-P` (宛先ごとのプロトコル指定はない) | 部品あり |
-| G2 | `sctpExporter` | `-P sctp`。PR-SCTP と複数アドレスはない | 部品あり (一部) |
-| G3 | `ipfixVersion` | `-v` はプログラム全体で1つ | 部品あり |
-| G4 | `exportMode`: `parallel`、`loadBalancing` | 複数の `-n`、`-l` | 部品あり |
+| G1 | `udpExporter` / `tcpExporter` の宛先とポート | `-n`、`-P` を上書きする。全宛先が同じプロトコルであること | 済 |
+| G2 | `sctpExporter` | `-P sctp` につながる。PR-SCTP と複数アドレスはない | 済 (一部) |
+| G3 | `ipfixVersion` | `-v` を上書きする。どちらもなければ 10。全宛先が同じ値であること | 済 |
+| G4 | `exportMode`: `parallel`、`loadBalancing` | `-l` を上書きする | 済 |
 | G5 | `exportMode`: `fallback` | なし | 未 |
-| G6 | `sourceIPAddress` | `-e` が送信元の bind に使われる | 部品あり |
+| G6 | `sourceIPAddress` | `-e` を上書きする。全宛先が同じ値であること | 済 |
 | G7 | `ifName` / `ifIndex` (送信) | `-S` (UDP のみ) | 部品あり (一部) |
 | G8 | `templateRefreshPacket`、`templateRefreshTimeout` | 16 パケットごとの固定 | 未 |
 | G9 | `sendBufferSize` | なし | 未 |

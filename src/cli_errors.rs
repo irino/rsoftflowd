@@ -74,7 +74,7 @@ pub fn parse_daemon_args_or_exit() -> RsoftflowdArgs {
 ///
 /// This option does not exist in the C version.  The file is read, checked, and its Selection
 /// Processes are made and used on the packets; and the settings
-/// of the Observation Point replace those of the command line.
+/// of the Observation Point and of the Exporting Process replace those of the command line.
 pub fn load_config_or_exit(args: &mut RsoftflowdArgs) -> Option<Ipfix> {
     let path = args.config.clone()?;
     let path = path.as_str();
