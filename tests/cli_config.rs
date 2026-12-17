@@ -366,3 +366,16 @@ fn filter_match_refuses_a_value_that_does_not_fit_the_information_element() {
         assert!(text.contains(reason), "{parameters}: {text}");
     }
 }
+
+#[test]
+fn settings_that_cannot_be_done_are_refused() {
+    let udp = r#""destinationPort": 2055"#;
+    assert!(GOOD.contains(udp));
+    let text = GOOD.replacen(udp, &format!(r#"{udp}, "rateLimit": 1000"#), 1);
+    let file = ConfigFile::new("unsupported", &text);
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    let line = "  exportingProcess: rateLimit is not supported";
+    assert!(text.lines().any(|l| l == line), "{text}");
+}

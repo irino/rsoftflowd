@@ -88,6 +88,14 @@ pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
         }
         std::process::exit(1);
     }
+    let errors = config::unsupported::check(&config);
+    if !errors.is_empty() {
+        eprintln!("{PROGNAME}: cannot use the configuration file {path}:");
+        for e in errors {
+            eprintln!("  {e}");
+        }
+        std::process::exit(1);
+    }
     match config::pipeline::resolve(&config) {
         Ok(found) => {
             for unused in found.unused {

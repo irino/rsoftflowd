@@ -27,6 +27,7 @@
 #[rustfmt::skip]
 pub mod generated;
 pub mod pipeline;
+pub mod unsupported;
 
 use std::fmt;
 
