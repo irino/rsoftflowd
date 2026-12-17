@@ -591,6 +591,15 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rsock = validate_options(&args);
     let (track_level, boottime, if_index, mut tracker) = init_tracker(&args);
 
+    // The one Observation Point of the configuration file.
+    if let Some(id) = config
+        .iter()
+        .flat_map(|c| &c.observation_point)
+        .find_map(|p| p.observation_domain_id)
+    {
+        tracker.param.observation_domain_id = id;
+    }
+
     let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
     let is_psamp = args.netflow_version.to_lowercase() == "psamp";
     let version = if is_ntopng {

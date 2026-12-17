@@ -162,7 +162,7 @@ pub fn export_build_flow_header(
             packet.extend_from_slice(
                 &((param.flows_exported + param.records_sent) as u32).to_be_bytes(),
             );
-            packet.extend_from_slice(&0u32.to_be_bytes()); // observation domain id
+            packet.extend_from_slice(&param.observation_domain_id.to_be_bytes());
             packet.len()
         }
         _ => {
@@ -173,7 +173,7 @@ pub fn export_build_flow_header(
             packet.extend_from_slice(
                 &((param.flows_exported + param.records_sent) as u32).to_be_bytes(),
             );
-            packet.extend_from_slice(&0u32.to_be_bytes()); // observation domain id
+            packet.extend_from_slice(&param.observation_domain_id.to_be_bytes());
             packet.len()
         }
     }

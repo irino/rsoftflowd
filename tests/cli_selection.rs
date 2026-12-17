@@ -148,3 +148,43 @@ fn the_interface_of_the_file_overrides_the_read_option() {
     assert!(text.lines().any(|l| l == line), "{text}");
     assert_eq!(out.status.code(), Some(1), "{text}");
 }
+
+#[test]
+fn the_observation_domain_id_of_the_file_is_exported() {
+    let collector = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    collector
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let port = collector.local_addr().unwrap().port();
+    let base = std::env::temp_dir().join(format!(
+        "rsoftflowd-cli-selection-{}-domain",
+        std::process::id()
+    ));
+    let pcap_path = base.with_extension("pcap");
+    let config_path = base.with_extension("json");
+    let text = config(&[53], 1)
+        .replace(
+            "\"observationDomainId\": 1,",
+            "\"observationDomainId\": 77,",
+        )
+        .replace("2055", &port.to_string());
+    std::fs::write(&pcap_path, pcap()).unwrap();
+    std::fs::write(&config_path, text).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+        .arg("-r")
+        .arg(&pcap_path)
+        .arg("--config")
+        .arg(&config_path)
+        .output()
+        .expect("Failed to execute rsoftflowd");
+    let _ = std::fs::remove_file(&pcap_path);
+    let _ = std::fs::remove_file(&config_path);
+    let mut buffer = [0u8; 2048];
+    let length = collector
+        .recv(&mut buffer)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    assert!(length >= 16);
+    // IPFIX (version 10), which is the default of the model, and the domain 77.
+    assert_eq!(buffer[..2], [0, 10]);
+    assert_eq!(buffer[12..16], 77_u32.to_be_bytes());
+}

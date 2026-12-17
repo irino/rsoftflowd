@@ -87,7 +87,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | C3 | `offlineFile` (goflowd) | Overrides `-r`; wins over `ifName` | done |
 | C4 | `promiscuous` (goflowd) | Overrides `-N` | done |
 | C5 | `snapLength` (goflowd) | Overrides `-C` | done |
-| C6 | `observationDomainId` | Always 0 in the v9 and IPFIX headers | todo |
+| C6 | `observationDomainId` | Goes into the v9 and IPFIX headers | done |
 | C7 | `direction` | `ingress` and `egress` are warned about, and both directions are observed | todo |
 | C8 | `ifIndex` | `-i idx:interface` sets the number; it does not choose an interface by it | todo |
 | C9 | `maxObservingPackets` (goflowd) | Seems unused in goflowd too (no reference in `config.go`) | out? |

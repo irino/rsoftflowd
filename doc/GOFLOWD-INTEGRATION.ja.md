@@ -84,7 +84,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | C3 | `offlineFile` (goflowd 拡張) | `-r` を上書きする。`ifName` より優先する | 済 |
 | C4 | `promiscuous` (goflowd 拡張) | `-N` を上書きする | 済 |
 | C5 | `snapLength` (goflowd 拡張) | `-C` を上書きする | 済 |
-| C6 | `observationDomainId` | v9 と IPFIX のヘッダは常に 0 | 未 |
+| C6 | `observationDomainId` | v9 と IPFIX のヘッダに入る | 済 |
 | C7 | `direction` | `ingress`、`egress` は警告を出して両方向を観測する | 未 |
 | C8 | `ifIndex` | `-i idx:interface` は番号の指定で、番号から選ぶ機能ではない | 未 |
 | C9 | `maxObservingPackets` (goflowd 拡張) | goflowd でも使われていないように見える (`config.go` に参照がない) | 対象外案 |
