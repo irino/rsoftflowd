@@ -27,8 +27,9 @@ fn pcap() -> Vec<u8> {
     out
 }
 
-/// A configuration with one Selection Process for each of `ports`, which selects that port.
-fn config(ports: &[u16]) -> String {
+/// A configuration with one Selection Process for each of `ports`, which selects that port.  The Observation
+/// Point refers to the first `referred` of them.
+fn config(ports: &[u16], referred: usize) -> String {
     let processes: Vec<String> = ports
         .iter()
         .map(|port| {
@@ -38,7 +39,10 @@ fn config(ports: &[u16]) -> String {
             )
         })
         .collect();
-    let names: Vec<String> = ports.iter().map(|port| format!("\"P{port}\"")).collect();
+    let names: Vec<String> = ports[..referred]
+        .iter()
+        .map(|port| format!("\"P{port}\""))
+        .collect();
     format!(
         r#"{{
   "observationPoint": [{{"name": "o", "observationDomainId": 1, "ifName": ["eth0"],
@@ -55,7 +59,7 @@ fn config(ports: &[u16]) -> String {
 }
 
 /// Runs rsoftflowd on the packets of [`pcap`] with the configuration of `ports`.
-fn run(name: &str, ports: &[u16], options: &[&str]) -> Output {
+fn run(name: &str, ports: &[u16], referred: usize, options: &[&str]) -> Output {
     let base = std::env::temp_dir().join(format!(
         "rsoftflowd-cli-selection-{}-{name}",
         std::process::id()
@@ -63,7 +67,7 @@ fn run(name: &str, ports: &[u16], options: &[&str]) -> Output {
     let pcap_path = base.with_extension("pcap");
     let config_path = base.with_extension("json");
     std::fs::write(&pcap_path, pcap()).unwrap();
-    std::fs::write(&config_path, config(ports)).unwrap();
+    std::fs::write(&config_path, config(ports, referred)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
         .arg("-r")
         .arg(&pcap_path)
@@ -86,13 +90,13 @@ fn assert_counts(out: &Output, lines: &[&str]) {
 
 #[test]
 fn the_packets_that_are_not_selected_are_counted() {
-    let out = run("counted", &[53], &[]);
+    let out = run("counted", &[53], 1, &[]);
     assert_counts(&out, &["Packets processed: 5", "Packets not selected: 5"]);
 }
 
 #[test]
 fn packet_sampling_applies_to_the_selected_packets() {
-    let out = run("sampling", &[53], &["-s", "2"]);
+    let out = run("sampling", &[53], 1, &["-s", "2"]);
     // Of the 5 selected packets, -s 2 takes the first, the third and the fifth.
     assert_counts(
         &out,
@@ -105,12 +109,19 @@ fn packet_sampling_applies_to_the_selected_packets() {
 }
 
 #[test]
-fn a_second_selection_process_is_refused() {
-    let out = run("two", &[53, 80], &[]);
+fn a_second_selection_process_of_the_observation_point_is_refused() {
+    let out = run("two", &[53, 80], 2, &[]);
     assert_eq!(out.status.code(), Some(1));
     let text = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(
-        text,
-        "2 Selection Processes are configured, but only one is supported\n"
-    );
+    let line = "  selectionProcess of the observationPoint: 2 given, exactly 1 is supported";
+    assert!(text.lines().any(|l| l == line), "{text}");
+}
+
+#[test]
+fn a_selection_process_that_nothing_refers_to_is_not_used() {
+    let out = run("unused", &[53, 80], 1, &[]);
+    assert_counts(&out, &["Packets processed: 5", "Packets not selected: 5"]);
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = "rsoftflowd: warning: selectionProcess \"P80\" is not used";
+    assert!(text.lines().any(|l| l == line), "{text}");
 }

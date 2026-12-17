@@ -88,6 +88,20 @@ pub fn load_config_or_exit(args: &RsoftflowdArgs) -> Option<Ipfix> {
         }
         std::process::exit(1);
     }
+    match config::pipeline::resolve(&config) {
+        Ok(found) => {
+            for unused in found.unused {
+                eprintln!("{PROGNAME}: warning: {unused} is not used");
+            }
+        }
+        Err(errors) => {
+            eprintln!("{PROGNAME}: cannot use the configuration file {path}:");
+            for e in errors {
+                eprintln!("  {e}");
+            }
+            std::process::exit(1);
+        }
+    }
     Some(config)
 }
 

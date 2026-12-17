@@ -684,14 +684,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(ref cfg) = config {
         match rsoftflowd::selector::build(cfg) {
             Ok(mut processes) => {
-                // There is one flow cache, and no rule yet on how several Selection Processes
-                // feed it.  They are not chained, which would be another configuration.
-                if processes.len() > 1 {
-                    eprintln!(
-                        "{} Selection Processes are configured, but only one is supported",
-                        processes.len()
-                    );
-                    std::process::exit(1);
+                // Only the Selection Process on the path sees the packets.
+                if let Ok(path) = rsoftflowd::config::pipeline::resolve(cfg) {
+                    processes.retain(|p| p.name() == path.selection_process);
                 }
                 for proc in &mut processes {
                     if let Err(e) = proc.set_datalink(linktype) {

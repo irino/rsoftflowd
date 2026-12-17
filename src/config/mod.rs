@@ -26,6 +26,7 @@
 // The generated code is not formatted by rustfmt.
 #[rustfmt::skip]
 pub mod generated;
+pub mod pipeline;
 
 use std::fmt;
 
