@@ -83,6 +83,9 @@ const IPFIX_PORT: u16 = 4739;
 /// The default of `ipfixVersion` (RFC 6728).
 const IPFIX_VERSION: u16 = 10;
 
+/// The default of `templateRefreshTimeout` in seconds (RFC 6728).
+const TEMPLATE_REFRESH_TIMEOUT: u32 = 600;
+
 /// What one `destination` says.
 #[derive(Default)]
 struct Destination {
@@ -92,6 +95,8 @@ struct Destination {
     port: Option<u16>,
     version: Option<u16>,
     sources: Vec<String>,
+    /// `templateRefreshPacket` and `templateRefreshTimeout`, of UDP only.
+    templates: (Option<u32>, Option<u32>),
 }
 
 /// Changes `args` as the destinations of the Exporting Process say.  rsoftflowd has one
@@ -113,11 +118,17 @@ fn apply_exporter(
                         port: e.destination_port,
                         version: e.ipfix_version,
                         sources: e.source_ipaddress.iter().cloned().collect(),
+                        ..Default::default()
                     });
                 }
             };
         }
         take!(udp_exporter, "udp");
+        if let Some(e) = &destination.udp_exporter
+            && let Some(last) = destinations.last_mut()
+        {
+            last.templates = (e.template_refresh_packet, e.template_refresh_timeout);
+        }
         take!(tcp_exporter, "tcp");
         take!(sctp_exporter, "sctp");
     }
@@ -143,6 +154,19 @@ fn apply_exporter(
         destinations.iter().any(|d| d.sources != first.sources),
         "sourceIPAddress values",
     );
+
+    refuse(
+        destinations.iter().any(|d| d.templates != first.templates),
+        "template refresh values",
+    );
+    let (packets, timeout) = first.templates;
+    if packets == Some(0) || timeout == Some(0) {
+        errors.push("exportingProcess: a template refresh of 0 is not supported".to_string());
+    }
+    if first.protocol == "udp" {
+        args.template_refresh_packets = packets;
+        args.template_refresh_timeout = Some(timeout.unwrap_or(TEMPLATE_REFRESH_TIMEOUT));
+    }
 
     let mut hosts = Vec::new();
     for d in &destinations {

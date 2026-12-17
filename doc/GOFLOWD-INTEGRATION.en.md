@@ -57,7 +57,7 @@ Proposed (not decided):
 | A2 | Checking types, mandatory nodes, leafrefs and so on | `validate()` of pyang-rust | done |
 | A3 | Constraints that `validate()` does not check | The `when` of `exportInterval` is checked.  `default` is A5.  Other checks come with the items that start to be used | done (partly) |
 | A4 | Refusing what is not supported | A setting that cannot be done is an error (`src/config/unsupported.rs`).  A setting that an option of rsoftflowd can do is connected from step 2 (not used now) | done |
-| A5 | Applying `default` | For example `direction` = `both`, `templateRefreshTimeout` = 600, `destinationPort` = 4739 | todo |
+| A5 | Applying `default` | `destinationPort` 4739, `ipfixVersion` 10 and `templateRefreshTimeout` 600 are applied.  Others come with the items that start to be used | done (partly) |
 | A6 | Rules for the command line and the file together | Where they overlap, warn and use the configuration file (decided).  What the file does not say follows the command line | done (partly) |
 
 ### B. Connections (N to N)
@@ -146,7 +146,7 @@ The IE list in the README of goflowd is proposed as the first goal of F: keys 4,
 | G5 | `exportMode`: `fallback` | None | todo |
 | G6 | `sourceIPAddress` | Overrides `-e`; one value for all destinations | done |
 | G7 | `ifName` / `ifIndex` (sending) | `-S` (UDP only) | part (partly) |
-| G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Fixed, every 16 packets | todo |
+| G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Used with UDP; 16 packets and 600 seconds when not given.  The templates go with flow records only, so they are not sent again while there is none | done (partly) |
 | G9 | `sendBufferSize` | None | todo |
 | G10 | `maxPacketSize` | `--max-l4-payload-size` is the L4 payload, so it has to be converted | part |
 | G11 | `rateLimit` | None | todo |

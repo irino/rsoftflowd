@@ -415,3 +415,15 @@ fn destinations_with_different_protocols_are_refused() {
         "  exportingProcess: destinations with different transport protocols are not supported";
     assert!(text.lines().any(|l| l == line), "{text}");
 }
+
+#[test]
+fn a_template_refresh_of_zero_is_refused() {
+    let udp = r#""destinationPort": 2055"#;
+    let text = GOOD.replacen(udp, &format!(r#"{udp}, "templateRefreshPacket": 0"#), 1);
+    let file = ConfigFile::new("refresh", &text);
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    let line = "  exportingProcess: a template refresh of 0 is not supported";
+    assert!(text.lines().any(|l| l == line), "{text}");
+}

@@ -5,7 +5,9 @@ use crate::common::{Flow, FlowTrackParameters, TimeVal};
 use crate::exporter::SendParameter;
 use crate::exporter::export::{ExportCtx, emit_group};
 use crate::exporter::export_template::{build_templates, put_templates};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::time::Instant;
 
 pub const IPFIX_SOFTFLOWD_V4_TEMPLATE_ID: u16 = 1024;
 pub const IPFIX_SOFTFLOWD_ICMPV4_TEMPLATE_ID: u16 = 1025;
@@ -36,6 +38,10 @@ pub const TMPLICMPV6: usize = 3;
 pub const TMPLMAX: usize = 4;
 
 static IPFIX_PKTS_UNTIL_TEMPLATE: AtomicI32 = AtomicI32::new(-1);
+static IPFIX_TEMPLATE_INTERVAL: AtomicI32 = AtomicI32::new(IPFIX_DEFAULT_TEMPLATE_INTERVAL);
+/// Seconds; 0 means that the templates are not sent again because of time.
+static IPFIX_TEMPLATE_TIMEOUT: AtomicU32 = AtomicU32::new(0);
+static IPFIX_TEMPLATE_SENT: Mutex<Option<Instant>> = Mutex::new(None);
 static IPFIX_MAX_L4_PAYLOAD_SIZE: AtomicUsize =
     AtomicUsize::new(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE);
 
@@ -52,6 +58,24 @@ pub fn ipfix_set_max_l4_payload_size(size: usize) {
 /// Original: `ipfix_get_max_l4_payload_size()` of `export_common.c`.
 pub fn ipfix_get_max_l4_payload_size() -> usize {
     IPFIX_MAX_L4_PAYLOAD_SIZE.load(Ordering::Relaxed)
+}
+
+/// Sets when the templates of IPFIX and NetFlow v9 are sent again: every `packets` packets
+/// (16 when not given), and after `timeout` seconds when given.  They go with flow records,
+/// so nothing is sent while there is none.
+pub fn ipfix_set_template_refresh(packets: Option<u32>, timeout: Option<u32>) {
+    if let Some(packets) = packets {
+        let packets = i32::try_from(packets).unwrap_or(i32::MAX);
+        IPFIX_TEMPLATE_INTERVAL.store(packets, Ordering::Relaxed);
+    }
+    IPFIX_TEMPLATE_TIMEOUT.store(timeout.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Whether `timeout` seconds have passed since the templates were sent.
+fn template_timeout_passed() -> bool {
+    let timeout = IPFIX_TEMPLATE_TIMEOUT.load(Ordering::Relaxed);
+    let sent = IPFIX_TEMPLATE_SENT.lock().ok().and_then(|sent| *sent);
+    timeout > 0 && sent.is_some_and(|at| at.elapsed().as_secs() >= u64::from(timeout))
 }
 
 pub fn ipfix_resend_template() {
@@ -221,9 +245,12 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let mut packet = Vec::with_capacity(max_l4_payload_size);
         let _ = export_build_flow_header(&mut packet, version, sp.param);
 
-        if get_pkts_until_template() <= 0 {
+        if get_pkts_until_template() <= 0 || template_timeout_passed() {
             put_templates(&mut packet, &tmpls, bi_flag, version, sp);
-            set_pkts_until_template(IPFIX_DEFAULT_TEMPLATE_INTERVAL);
+            set_pkts_until_template(IPFIX_TEMPLATE_INTERVAL.load(Ordering::Relaxed));
+            if let Ok(mut sent) = IPFIX_TEMPLATE_SENT.lock() {
+                *sent = Some(Instant::now());
+            }
 
             if sp.target.is_loadbalance && sp.target.destinations.len() > 1 {
                 let total_len = packet.len() as u16;

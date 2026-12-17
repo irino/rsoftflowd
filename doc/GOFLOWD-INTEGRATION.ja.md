@@ -54,7 +54,7 @@ rsoftflowd に goflowd の機能を取り込むときの全体像です。項目
 | A2 | 型、必須、leafref などの検査 | pyang-rust の `validate()` | 済 |
 | A3 | `validate()` が見ない制約 | `exportInterval` の `when` は検査する。`default` は A5。ほかは使う項目を増やすときに検査を足す | 済 (一部) |
 | A4 | 未対応の設定の拒否 | 実行できない設定はエラー (`src/config/unsupported.rs`)。rsoftflowd のオプションでできて未接続の設定は、段階 2 以降でつなぐ (今は使わない) | 済 |
-| A5 | `default` の適用 | 例: `direction` = `both`、`templateRefreshTimeout` = 600、`destinationPort` = 4739 | 未 |
+| A5 | `default` の適用 | `destinationPort` 4739、`ipfixVersion` 10、`templateRefreshTimeout` 600 は適用する。ほかは使う項目を増やすときに追加する | 済 (一部) |
 | A6 | コマンドラインとの併用規則 | 重なるときは警告を出し、設定ファイルを優先する (決定)。設定に書かれていない項目はコマンドラインに従う | 済 (一部) |
 
 ### B. 接続 (N 対 N)
@@ -141,7 +141,7 @@ goflowd の README にある IE の一覧を、F の最初の目標にするこ�
 | G5 | `exportMode`: `fallback` | なし | 未 |
 | G6 | `sourceIPAddress` | `-e` を上書きする。全宛先が同じ値であること | 済 |
 | G7 | `ifName` / `ifIndex` (送信) | `-S` (UDP のみ) | 部品あり (一部) |
-| G8 | `templateRefreshPacket`、`templateRefreshTimeout` | 16 パケットごとの固定 | 未 |
+| G8 | `templateRefreshPacket`、`templateRefreshTimeout` | UDP で反映する。省略時は 16 パケットと 600 秒。テンプレートはフローのレコードと一緒にだけ送るので、レコードがない間は再送しない | 済 (一部) |
 | G9 | `sendBufferSize` | なし | 未 |
 | G10 | `maxPacketSize` | `--max-l4-payload-size` は L4 ペイロード長なので換算が必要 | 部品あり |
 | G11 | `rateLimit` | なし | 未 |

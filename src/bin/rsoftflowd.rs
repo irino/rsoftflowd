@@ -24,6 +24,7 @@ use rsoftflowd::daemon_setup::{
 };
 use rsoftflowd::expire::*;
 use rsoftflowd::exporter::NetflowTarget;
+use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
 use rsoftflowd::format::format_ethermac;
 use rsoftflowd::netsock::setup_export_targets;
 use rsoftflowd::opts::{
@@ -599,6 +600,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         tracker.param.observation_domain_id = id;
     }
+
+    ipfix_set_template_refresh(args.template_refresh_packets, args.template_refresh_timeout);
 
     let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
     let is_psamp = args.netflow_version.to_lowercase() == "psamp";

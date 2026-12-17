@@ -43,6 +43,14 @@ pub struct RsoftflowdArgs {
     #[arg(skip)]
     pub from_command_line: Vec<String>,
 
+    /// `templateRefreshPacket` of `--config`: packets between two sendings of the templates.
+    #[arg(skip)]
+    pub template_refresh_packets: Option<u32>,
+
+    /// `templateRefreshTimeout` of `--config`: seconds after which the templates are sent again.
+    #[arg(skip)]
+    pub template_refresh_timeout: Option<u32>,
+
     /// Specify interface to listen on (\[idx:\]interface)
     #[arg(
         short = 'i',
