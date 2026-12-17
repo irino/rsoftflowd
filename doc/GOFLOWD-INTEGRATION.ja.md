@@ -1,0 +1,194 @@
+# goflowd の機能を rsoftflowd に取り込むための実装項目一覧
+
+English: [GOFLOWD-INTEGRATION.en.md](GOFLOWD-INTEGRATION.en.md)
+
+## 1. この文書について
+
+rsoftflowd に goflowd の機能を取り込むときの全体像です。項目ごとに、現状と残りの作業を示します。
+
+調査日は 2026-12-17 で、次のソースを読んで作成しました。
+
+- rsoftflowd: `c76390c` にパッチ 0021〜0023 を適用した状態
+- goflowd: `0b3b256` (<https://github.com/irino/goflowd>)
+- データモデル: `yang/ietf-ipfix-psamp.yang`、`yang/goflowd.yang`
+- RFC 6728 (主に 3 章と 4 章)
+
+状態の表記は次のとおりです。
+
+| 状態 | 意味 |
+|---|---|
+| 済 | 設定ファイルから使える |
+| 部品あり | rsoftflowd に使える機能があるが、設定ファイルとつながっていない |
+| 未 | 実装が必要 |
+| 対象外案 | 当面は実装せず、指定されたらエラーにする (当面の決定) |
+
+## 2. 方針
+
+決定していること:
+
+- goflowd の機能は long option で足し、softflowd の短いオプションとの互換性を保つ (`-c` は control-socket のまま)。
+- 重点は、設定による FlowKey の自由選択、ObservationPoint → SelectionProcess → Cache → ExportingProcess の N 対 N 接続、RFC 6728 への準拠。
+- 差分は小さくし、1件1修正のパッチにする。
+
+提案 (未決定):
+
+- 実装していない設定は黙って無視せず、起動時にエラーにする。
+- `--config` を使わないときの動作は変えない。
+- 任意の Cache Layout は、固定の `FlowKey` を使う既存の経路とは別の経路にする。
+
+## 3. 現状の要約
+
+- `--config` はファイルを読み、YANG の制約を検査する。
+- 使われる設定は Selection Process だけで、対応は1つだけ。`observationPoint` からの参照は見ていない。
+- 入力、キャッシュ、エクスポートは、コマンドラインのオプションで決まる。
+- フローキーは固定の構造体 (`src/flow.rs` の `FlowKey`) で、テンプレートも固定。
+- フローテーブルと宛先の組は、プログラム全体で1つ。
+
+## 4. 実装項目
+
+### A. 設定の読み込みと検査
+
+| ID | 項目 | 現状と残り | 状態 |
+|---|---|---|---|
+| A1 | JSON (RFC 7951) の読み込み | `src/config` | 済 |
+| A2 | 型、必須、leafref などの検査 | pyang-rust の `validate()` | 済 |
+| A3 | `validate()` が見ない制約 | `exportInterval` の `when` は検査する。`default` は A5。ほかは使う項目を増やすときに検査を足す | 済 (一部) |
+| A4 | 未対応の設定の拒否 | 実行できない設定はエラー (`src/config/unsupported.rs`)。rsoftflowd のオプションでできて未接続の設定は、段階 2 以降でつなぐ (今は使わない) | 済 |
+| A5 | `default` の適用 | 例: `direction` = `both`、`templateRefreshTimeout` = 600、`destinationPort` = 4739 | 未 |
+| A6 | コマンドラインとの併用規則 | 重なるときは警告を出し、設定ファイルを優先する (決定) | 未 |
+
+### B. 接続 (N 対 N)
+
+RFC 6728 の参照は次の向きです。
+
+```
+ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingProcess
+```
+
+| ID | 項目 | 内容 | 状態 |
+|---|---|---|---|
+| B1 | 参照をたどった経路の組み立て | 1経路をたどり、経路にないものは使わずに警告する。`cache` のない SelectionProcess と `exportingProcess` のない Cache (RFC 6728 では出力を捨てる有効な設定) は、今はエラー | 済 (一部) |
+| B2 | 1つの観測点から複数の SelectionProcess | 並列に処理する。直列につながない | 未 |
+| B3 | 複数の観測点から1つの SelectionProcess | 観測点ごとに Selector の状態を分ける (Selection Sequence) | 未 |
+| B4 | 複数の SelectionProcess から1つの Cache | RFC 6728 3.1 節で認められる。今の制限 (1つだけ) はここで外す | 未 |
+| B5 | 複数の Cache | フローテーブル、期限管理、統計を Cache ごとに持つ | 未 |
+| B6 | 1つの Cache から複数の ExportingProcess | 宛先、テンプレートの状態、シーケンス番号を分ける | 未 |
+| B7 | Observation Domain の分離 | 異なる `observationDomainId` のパケットを同じフローにまとめない (MUST) | 未 |
+
+### C. ObservationPoint
+
+| ID | 設定 | rsoftflowd の現状 | 状態 |
+|---|---|---|---|
+| C1 | `ifName` (1つ) | `-i` | 部品あり |
+| C2 | `ifName` (複数)、複数の観測点 | 入力は1つだけ | 未 |
+| C3 | `offlineFile` (goflowd 拡張) | `-r` | 部品あり |
+| C4 | `promiscuous` (goflowd 拡張) | `-N` で無効化 | 部品あり |
+| C5 | `snapLength` (goflowd 拡張) | `-C` | 部品あり |
+| C6 | `observationDomainId` | v9 と IPFIX のヘッダは常に 0 | 未 |
+| C7 | `direction` | キャプチャ方向を指定する機能がない | 未 |
+| C8 | `ifIndex` | `-i idx:interface` は番号の指定で、番号から選ぶ機能ではない | 未 |
+| C9 | `maxObservingPackets` (goflowd 拡張) | goflowd でも使われていないように見える (`config.go` に参照がない) | 対象外案 |
+| C10 | `pcapgoImplementation` (goflowd 拡張) | Go のライブラリの切り替え | 対象外案 |
+| C11 | `entPhysicalName`、`entPhysicalIndex` | ENTITY-MIB が前提 | 対象外案 |
+
+### D. SelectionProcess
+
+| ID | 項目 | 現状と残り | 状態 |
+|---|---|---|---|
+| D1 | `selectAll`、`sampCountBased`、`sampTimeBased`、`sampRandOutOfN`、`sampUniProb` | `src/selector` | 済 |
+| D2 | `filterMatch` | 主な IE に対応。`ieEnterpriseNumber` が 0 でないものは未対応 | 済 (一部) |
+| D3 | `filterHash` | `digestOutput` は未対応 (PSAMP の Packet Report が必要、E1) | 済 (一部) |
+| D4 | Selector の直列適用 (設定順) | `SelectionProcess::select` | 済 |
+| D5 | Selector の統計 (`packetsObserved`、`packetsDropped`) | 数えているが、出力していない | 部品あり |
+
+### E. Cache
+
+| ID | 項目 | 現状と残り | 状態 |
+|---|---|---|---|
+| E1 | `immediateCache` | パケットごとの Packet Report。`-v psamp` は固定の形式 | 未 |
+| E2 | `timeoutCache` | 期限切れの仕組みはある。TCP の FIN と RST では終了させない | 未 |
+| E3 | `naturalCache` | softflowd の `tcp.fin`、`tcp.rst` は猶予時間つきの終了。自然終了との対応を決める | 未 |
+| E4 | `permanentCache`、`exportInterval` | フローを消さずに定期送信する機能がない。満杯のときは新しいフローを捨てて、ログに残す (決定)。ログはパケットごとに出さず、満杯になった時点で出して、捨てた数を統計に出す (案) | 未 |
+| E5 | `maxFlows` | softflowd と同じく、超えるとフローを期限切れにしてエクスポートし、空きを作る (決定)。flowEndReason は 5 (lack of resources)。RFC 6728 4.3.2 節とは異なるので、`DIFFERENCES-FROM-C` ではなく設定の説明に書く | 部品あり |
+| E6 | `activeTimeout`、`idleTimeout` (秒、0 は無限) | `-t maxlife` などが近い。プロトコル別のタイムアウトは設定にない | 未 |
+| E7 | Cache の状態値 (`activeFlows` など) | E8 の統計と合わせて扱う | 対象外案 |
+| E8 | 統計と control-socket の Cache ごとの表示 | 今は1つのテーブルが前提 | 未 |
+
+### F. Cache Layout と FlowKey
+
+| ID | 項目 | 内容 | 状態 |
+|---|---|---|---|
+| F1 | IE の定義表 | IANA のレジストリから、ビルド前に Rust の表を生成する (決定)。表には名前、番号、型、標準の長さを持つ | 未 |
+| F2 | `ieName` / `ieId` の解決 | 今は `filterMatch` 用の表だけ | 未 |
+| F3 | `ieLength` | 表の長さは既定値で、実際の長さはフィールドごとに指定できる (決定)。Reduced-size encoding (RFC 7011 6.2 節: 整数と、float64 を 4 オクテットにする場合) と、可変長 (65535)。許されない長さはエラー | 未 |
+| F4 | `isFlowKey` による任意のフローキー | 値が取れるパケットと取れないパケットは別のフローにする | 未 |
+| F5 | キーでないフィールド | カウンタ、時刻、TCP フラグ、最初のパケットの値 | 未 |
+| F6 | テンプレートと Data Record の動的な生成 | 今は固定のテンプレート | 未 |
+| F7 | 向きの扱い | 今のキーはアドレスを正規化して双方向をまとめる。Cache Layout のフローは単方向にする必要がある | 未 |
+| F8 | 逆方向の IE (enterprise number 29305) | `-b` に相当。`isFlowKey` は指定できない | 未 |
+| F9 | enterprise-specific IE | IE の定義の与え方が必要 | 対象外案 |
+
+goflowd の README にある IE の一覧を、F の最初の目標にすることを提案します。キーは 4, 5, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176〜183, 193, 195, 196、キー以外は 1, 2, 6, 21, 22, 150〜153 です。
+
+### G. ExportingProcess
+
+| ID | 設定 | rsoftflowd の現状 | 状態 |
+|---|---|---|---|
+| G1 | `udpExporter` / `tcpExporter` の宛先とポート | `-n`、`-P` (宛先ごとのプロトコル指定はない) | 部品あり |
+| G2 | `sctpExporter` | `-P sctp`。PR-SCTP と複数アドレスはない | 部品あり (一部) |
+| G3 | `ipfixVersion` | `-v` はプログラム全体で1つ | 部品あり |
+| G4 | `exportMode`: `parallel`、`loadBalancing` | 複数の `-n`、`-l` | 部品あり |
+| G5 | `exportMode`: `fallback` | なし | 未 |
+| G6 | `sourceIPAddress` | `-e` が送信元の bind に使われる | 部品あり |
+| G7 | `ifName` / `ifIndex` (送信) | `-S` (UDP のみ) | 部品あり (一部) |
+| G8 | `templateRefreshPacket`、`templateRefreshTimeout` | 16 パケットごとの固定 | 未 |
+| G9 | `sendBufferSize` | なし | 未 |
+| G10 | `maxPacketSize` | `--max-l4-payload-size` は L4 ペイロード長なので換算が必要 | 部品あり |
+| G11 | `rateLimit` | なし | 未 |
+| G12 | `options` (統計、Selection Sequence など) と `optionsTemplate*` | softflowd の固定の Options だけ | 未 |
+| G13 | `fileWriter` (RFC 5655) | なし | 対象外案 |
+| G14 | `transportLayerSecurity` | なし | 対象外案 |
+
+### H. その他
+
+| ID | 項目 | 内容 | 状態 |
+|---|---|---|---|
+| H1 | `collectingProcess` | `-R` は PSAMP の受信だけ。goflowd にもない | 対象外案 |
+| H2 | 状態データ (`config false`) の公開 | NETCONF などの管理インタフェースが必要 | 対象外案 |
+| H3 | SIGHUP での再読み込み | 今はログを出すだけ | 対象外案 |
+
+## 5. goflowd の実装をそのまま移さないもの
+
+goflowd は機能の参考にし、動作の基準は RFC にします。次はコードを読んで確認した点です (実行はしていません)。
+
+- SelectionProcess ごとに、名前順で最初の Selector だけを使う (`packetsource.go`、`config.go`)。
+- `promiscuous` は値に関係なく、指定があれば有効になる (`config.go`)。
+- フローキーの比較で、`fragmentIdentification` を相手の flow label と比べる (`flowkey.go`)。
+- `sampTimeBased` は区間の大小判定が逆で、区間の開始時刻と一致するパケットしか選ばない (`selector.go`)。
+- キャッシュはハッシュ値を添字にし、衝突すると先のフローを終了させる (`cache.go`)。
+- 設定ファイルのオプションは `-config` で、README の `-c` と違う (`goflowd.go`)。
+
+## 6. 進め方の案
+
+| 段階 | 内容 | 項目 | 前提 |
+|---|---|---|---|
+| 1 | 経路の解決と検査。使えるのは1経路だけで、ほかはエラー | A3〜A5、B1 | なし |
+| 2 | 1経路の設定を既存の機能につなぐ | A6、C1、C3〜C6、G1、G3、G4、G6、G8 | 1 |
+| 3 | `timeoutCache` と `naturalCache` のパラメータ | E2、E3、E5、E6 | 2 |
+| 4 | IE の定義表、任意の Cache Layout と FlowKey | F1〜F7 | 3 |
+| 5 | 複数の Cache と ExportingProcess | B4〜B7、E8 | 2 |
+| 6 | 複数の観測点 | B2、B3、C2 | 5 |
+| 7 | `immediateCache`、`permanentCache`、Options、その他 | E1、E4、F8、G5、G9〜G12 | 4、5 |
+
+段階 4 と 5 はどちらを先にすることもできますが、重点の FlowKey を先にします (決定)。
+
+## 7. 決定事項
+
+| 項目 | 決定 |
+|---|---|
+| コマンドラインと設定の重なり (A6) | 警告を出して設定ファイルを優先する |
+| `maxFlows` の動作 (E5) | softflowd に合わせる。満杯で新しいフローを黙って取りこぼすのではなく、能動的にエクスポートして空ける |
+| IE の定義表 (F1、F3) | ビルド前に生成する。長さは Reduced-size encoding で変えられる |
+| 「対象外案」の項目 | 当面はこのまま対象外とする |
+| 段階 4 と 5 の順序 | 6 章の順のまま |
+| `permanentCache` が満杯のとき | 新しいフローを捨てて、ログに残す。E5 の決定は適用しない |
