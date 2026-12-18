@@ -6,7 +6,7 @@
 //! What the file says wins over the command line, with a warning.  What the file does not say
 //! is left to the command line.
 
-use super::generated::{Direction, Ipfix, IpfixExportingProcess};
+use super::generated::{Direction, Ipfix, IpfixCache, IpfixExportingProcess};
 use super::pipeline;
 use crate::opts::RsoftflowdArgs;
 
@@ -66,6 +66,11 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
         }
     }
     let path = pipeline::resolve(config)?;
+    for cache in &config.cache {
+        if cache.name.as_ref() == Some(&path.cache) {
+            apply_cache(cache, args, &mut warnings, &mut errors);
+        }
+    }
     for exporter in &config.exporting_process {
         if exporter.name.as_ref() == Some(&path.exporting_process) {
             apply_exporter(exporter, args, &mut warnings, &mut errors);
@@ -211,5 +216,123 @@ fn apply_exporter(
     if let Some(mode) = &exporter.export_mode {
         warnings.overrides(args, "load_balance", "-l");
         args.load_balance = mode.ends_with("loadBalancing");
+    }
+}
+
+/// Changes `args` as the Cache says: `maxFlows` is `-m`, and the timeouts are `-t`.
+fn apply_cache(
+    cache: &IpfixCache,
+    args: &mut RsoftflowdArgs,
+    warnings: &mut Warnings,
+    errors: &mut Vec<String>,
+) {
+    // A timeoutCache expires flows by time only; a naturalCache also at the end of a TCP
+    // connection, which is what tcp.rst and tcp.fin of -t do.
+    let (max_flows, active, idle, natural) = if let Some(c) = &cache.timeout_cache {
+        (c.max_flows, c.active_timeout, c.idle_timeout, false)
+    } else if let Some(c) = &cache.natural_cache {
+        (c.max_flows, c.active_timeout, c.idle_timeout, true)
+    } else {
+        return;
+    };
+    if let Some(max) = max_flows {
+        warnings.overrides(args, "max_flows", "-m");
+        if max == 0 {
+            errors.push("cache: maxFlows of 0 is not supported".to_string());
+        }
+        args.max_flows = max;
+    }
+
+    let mut timeouts: Vec<(&str, i64)> = Vec::new();
+    // The times of -t fit in an i32.
+    let seconds = |time: u32| i64::from(time).min(i64::from(i32::MAX));
+    if let Some(time) = active {
+        // 0 is infinity, for activeTimeout as for maxlife.
+        timeouts.push(("maxlife", seconds(time)));
+    }
+    match idle {
+        // 0 is infinity: the flows fall to the general timeout, which cannot be 0.
+        Some(0) => {
+            timeouts.extend([("tcp", 0), ("udp", 0), ("icmp", 0)]);
+            timeouts.push(("general", i64::from(i32::MAX)));
+        }
+        Some(time) => {
+            for name in ["tcp", "udp", "icmp", "general"] {
+                timeouts.push((name, seconds(time)));
+            }
+        }
+        None => {}
+    }
+    if !natural {
+        timeouts.extend([("tcp.rst", 0), ("tcp.fin", 0)]);
+    }
+    for (name, _) in &timeouts {
+        let given = args
+            .timeouts
+            .iter()
+            .any(|spec| spec.split_once('=').is_some_and(|(n, _)| n == *name));
+        if given {
+            warnings
+                .0
+                .push(format!("the configuration file overrides -t {name}"));
+        }
+    }
+    // The last -t of a name wins.
+    args.timeouts
+        .extend(timeouts.iter().map(|(name, time)| format!("{name}={time}")));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    /// The options after a cache of the type `kind` with `parameters`.
+    fn cache(kind: &str, parameters: &str, options: &[&str]) -> (RsoftflowdArgs, Vec<String>) {
+        let text = format!(r#"{{"name": "C", "{kind}": {{{parameters}}}}}"#);
+        let cache: IpfixCache = serde_json::from_str(&text).unwrap();
+        let mut args =
+            RsoftflowdArgs::try_parse_from([&["rsoftflowd"], options].concat()).unwrap();
+        let mut warnings = Warnings::default();
+        apply_cache(&cache, &mut args, &mut warnings, &mut Vec::new());
+        (args, warnings.0)
+    }
+
+    #[test]
+    fn a_timeout_cache_does_not_end_flows_at_the_end_of_a_connection() {
+        let (args, warnings) = cache(
+            "timeoutCache",
+            r#""maxFlows": 10, "activeTimeout": 60, "idleTimeout": 15"#,
+            &["-t", "tcp.fin=5", "-t", "expint=1"],
+        );
+        assert_eq!(args.max_flows, 10);
+        assert_eq!(
+            args.timeouts[2..],
+            [
+                "maxlife=60",
+                "tcp=15",
+                "udp=15",
+                "icmp=15",
+                "general=15",
+                "tcp.rst=0",
+                "tcp.fin=0"
+            ]
+        );
+        assert_eq!(warnings, ["the configuration file overrides -t tcp.fin"]);
+    }
+
+    #[test]
+    fn a_natural_cache_keeps_the_tcp_timeouts_and_zero_is_infinity() {
+        let (args, warnings) = cache(
+            "naturalCache",
+            r#""activeTimeout": 0, "idleTimeout": 0"#,
+            &[],
+        );
+        assert_eq!(args.max_flows, 8192);
+        assert_eq!(
+            args.timeouts,
+            ["maxlife=0", "tcp=0", "udp=0", "icmp=0", "general=2147483647"]
+        );
+        assert!(warnings.is_empty());
     }
 }

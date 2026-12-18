@@ -14,6 +14,8 @@ use super::generated::Ipfix;
 pub struct Path {
     /// The name of the Selection Process that the Observation Point refers to.
     pub selection_process: String,
+    /// The name of the Cache of the Selection Process.
+    pub cache: String,
     /// The name of the Exporting Process of the cache.
     pub exporting_process: String,
     /// What is configured and is not on the path, for the warnings.
@@ -89,6 +91,7 @@ fn follow(config: &Ipfix, errors: &mut Vec<String>) -> Option<Path> {
     );
     Some(Path {
         selection_process: name.clone(),
+        cache: cache_name.clone(),
         exporting_process: exporter_name.clone(),
         unused,
     })

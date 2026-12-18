@@ -106,11 +106,11 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | ID | 項目 | 現状と残り | 状態 |
 |---|---|---|---|
 | E1 | `immediateCache` | パケットごとの Packet Report。`-v psamp` は固定の形式 | 未 |
-| E2 | `timeoutCache` | 期限切れの仕組みはある。TCP の FIN と RST では終了させない | 未 |
-| E3 | `naturalCache` | softflowd の `tcp.fin`、`tcp.rst` は猶予時間つきの終了。自然終了との対応を決める | 未 |
+| E2 | `timeoutCache` | TCP の FIN と RST では終了させない (`-t tcp.rst=0`、`tcp.fin=0` にする) | 済 |
+| E3 | `naturalCache` | TCP の終了は `-t tcp.rst`、`tcp.fin` の猶予時間つきで扱う | 済 |
 | E4 | `permanentCache`、`exportInterval` | フローを消さずに定期送信する機能がない。満杯のときは新しいフローを捨てて、ログに残す (決定)。ログはパケットごとに出さず、満杯になった時点で出して、捨てた数を統計に出す (案) | 未 |
-| E5 | `maxFlows` | softflowd と同じく、超えるとフローを期限切れにしてエクスポートし、空きを作る (決定)。flowEndReason は 5 (lack of resources)。RFC 6728 4.3.2 節とは異なるので、`DIFFERENCES-FROM-C` ではなく設定の説明に書く | 部品あり |
-| E6 | `activeTimeout`、`idleTimeout` (秒、0 は無限) | `-t maxlife` などが近い。プロトコル別のタイムアウトは設定にない | 未 |
+| E5 | `maxFlows` | `-m` を上書きする。softflowd と同じく、超えるとフローを期限切れにしてエクスポートし、空きを作る (決定)。RFC 6728 4.3.2 節とは異なる | 済 |
+| E6 | `activeTimeout`、`idleTimeout` (秒、0 は無限) | `activeTimeout` は `maxlife`、`idleTimeout` は `tcp`、`udp`、`icmp`、`general` になる。省略時はコマンドラインか softflowd の既定値 | 済 |
 | E7 | Cache の状態値 (`activeFlows` など) | E8 の統計と合わせて扱う | 対象外案 |
 | E8 | 統計と control-socket の Cache ごとの表示 | 今は1つのテーブルが前提 | 未 |
 

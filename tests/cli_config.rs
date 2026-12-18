@@ -19,7 +19,7 @@ const GOOD: &str = r#"{
   ],
   "cache": [
     {"name": "Flow cache",
-     "timeoutCache": {"maxFlows": 4096, "activeTimeout": 5000, "idleTimeout": 10000,
+     "timeoutCache": {"activeTimeout": 5000, "idleTimeout": 10000,
       "cacheLayout": {"cacheField": [{"name": "F", "ieName": "octetDeltaCount"}]}},
      "exportingProcess": ["Exporter"]}
   ],
@@ -426,4 +426,25 @@ fn a_template_refresh_of_zero_is_refused() {
     let text = stderr(&out);
     let line = "  exportingProcess: a template refresh of 0 is not supported";
     assert!(text.lines().any(|l| l == line), "{text}");
+}
+
+#[test]
+fn max_flows_of_the_file_overrides_the_command_line() {
+    let text = GOOD.replacen(
+        r#""timeoutCache": {"#,
+        r#""timeoutCache": {"maxFlows": 4096, "#,
+        1,
+    );
+    assert_ne!(text, GOOD);
+    let file = ConfigFile::new("max-flows", &text);
+    let out = run(&["--config", &file.path(), "-m", "10"]);
+    let line = "rsoftflowd: warning: the configuration file overrides -m";
+    assert!(stderr(&out).lines().any(|l| l == line), "{}", stderr(&out));
+
+    let text = text.replacen("4096", "0", 1);
+    let file = ConfigFile::new("max-flows-zero", &text);
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let line = "  cache: maxFlows of 0 is not supported";
+    assert!(stderr(&out).lines().any(|l| l == line), "{}", stderr(&out));
 }
