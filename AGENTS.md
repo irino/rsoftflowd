@@ -1,15 +1,23 @@
 ## Project Overview
 - rsoftflowd and rsoftflowctl: the Rust version of softflowd (https://github.com/irino/softflowd).
   It exports NetFlow v1/v5/v9, IPFIX (https://datatracker.ietf.org/doc/html/rfc7011) and PSAMP.
+- The project aims to maintain maximum compatibility with `softflowd` while integrating features from `goflowd` (see `doc/GOFLOWD-INTEGRATION.en.md`).
 - The C version (https://github.com/irino/softflowd) is the reference, and softflowd-cpp (https://github.com/irino/softflowd-cpp) is the C++ version.
   The Rust version follows the C version: command line, exported datagrams, control socket.
   A bug of the C version is fixed in the Rust version, not reproduced (the C++ version does the same).
-- goflowd (https://github.com/irino/goflowd) is not ported for now.
-  Its features are to be integrated only into the Rust version in the end.
+- goflowd (https://github.com/irino/goflowd) features are to be integrated into the Rust version over time.
 - The output binaries are `rsoftflowd` and `rsoftflowctl`.
   The `softflowd` and `softflowctl` aliases in Cargo.toml are to be removed.
-- 
 - The version number is independent of the C and the C++ versions.
+
+## Protocol Standards & Design Policy
+- **Protocol Standards**:
+  - IPFIX: Strictly follow IPFIX Standard RFCs (https://datatracker.ietf.org/wg/ipfix/documents/). For obsolete items, refer to the latest RFCs.
+  - Information Elements (IE): https://www.iana.org/assignments/ipfix is absolute.
+  - NetFlow v9: Refer to https://datatracker.ietf.org/doc/rfc3954/.
+  - NetFlow versions below v9: Refer to https://www.cisco.com/c/en/us/td/docs/net_mgmt/netflow_collection_engine/3-6/user/guide/format.html.
+- **Design & Conflict Policy**:
+  - When maintaining `softflowd` compatibility or integrating `goflowd` features, if any feature might conflict with RFCs or is not covered by RFCs, **always consult with the human maintainer first**, and reflect the design in the design documentation before starting implementation.
 
 ## Commands
 - Build (debug): cargo build
@@ -17,6 +25,7 @@
 - Format: cargo fmt
 - Lint: cargo clippy --all-targets -- -D warnings
 - Test: cargo test
+- **Quality & Validation**: After making code changes, always run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and verify that there are no errors or warnings before completing the task (exception: validation checks can be skipped if changes are limited to Markdown files only).
 - Toolchain: the version pinned in `rust-toolchain.toml` (rustup installs it) and libpcap-dev.
   The minimum is Rust 1.88 (`rust-version`; the code uses let chains).
   Raise the pinned version in a patch of its own, with the fixes that the newer clippy asks for.
@@ -45,14 +54,31 @@
 - `unsafe` is prohibited (R7 in `doc/DIFFERENCES-FROM-C.en.md`). As a general rule, the use of `unsafe` code is prohibited. If it must be used due to a lack of alternatives, it should be localized (e.g., in a file named `unsafe.rs`).
 - 
 ## Git
-- Commit message: English, no Conventional Commits prefix, one imperative sentence like the existing log,
-  e.g. `Fix the warnings of clippy in the Rust version`.
+- Commit message: English, Follow Conventional Commits format. The subject line must follow the format `<type>: rsoftflowd: <subject>` (e.g., `fix: rsoftflowd: fix clippy warnings`), followed by a blank line and a concise body describing the changes if useful.
 - Small, targeted diffs. One fix per patch.
 - Patches are numbered (`git format-patch`), and the number is the one used in `doc/DIFFERENCES-FROM-C.*.md`.
 - A patch that fixes a difference updates its row in `doc/DIFFERENCES-FROM-C.en.md` and `.ja.md`
   (status, patch number and subject, date of the check).
 - A difference that is kept on purpose (status `accepted`) is also written in the section
   "Differences from the C version" of `README.md` and `README.ja.md`.
+
+## Boundaries
+### Always do
+- Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` before finalizing code changes (skipped if changes are limited to Markdown files only).
+- Verify existing codebase patterns and C reference behavior before making modifications.
+- Keep source code comments in English and maintain proper SPDX license headers.
+
+### Ask first
+- Adding new package dependencies in `Cargo.toml`.
+- Modifying core protocol export logic or data layout structures outside the requested scope.
+- Making architectural changes that deviate from the C reference design.
+
+### Never do
+- **Do not run `git commit` or `git push`** (leave all commits and pushes to humans).
+- Do not use `unsafe` code unless strictly necessary and localized
+- Do not skip validation checks (`cargo fmt`, `cargo clippy`, `cargo test`) when code changes are present.
+- Do not fix unrelated bugs or refactor unrelated code outside the requested scope.
+- Do not fabricate test results or claim validation passed without actually running it.
 
 ## Directory
 |Directory|Description                                                              |
