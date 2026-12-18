@@ -120,8 +120,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | Item | Description | State |
 |---|---|---|---|
-| F1 | Table of Information Elements | A Rust table generated from the IANA registry before the build (decided), with name, number, type and standard length | todo |
-| F2 | Resolving `ieName` / `ieId` | Only the table of `filterMatch` now | todo |
+| F1 | Table of Information Elements | `src/ie` (generated from the IANA registry by `scripts/gen_ie_table.py`; the 2019-07-25 version).  To be generated again from the latest registry | done |
+| F2 | Resolving `ieName` / `ieId` | The lookup is in `src/ie`; the use from a Layout is 4c | todo |
 | F3 | `ieLength` | The length in the table is the default, and each field can set its own (decided). Reduced-size encoding (RFC 7011 section 6.2: integers, and float64 in 4 octets) and variable length (65535). A length that is not allowed is an error | todo |
 | F4 | Any flow key by `isFlowKey` | A packet without the value of a key is not measured in that Cache and is counted in the statistics (decided) | todo |
 | F5 | Non-key fields | Counters, times, TCP flags, values of the first packet | todo |

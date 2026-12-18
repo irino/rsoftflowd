@@ -142,7 +142,7 @@ the forward IE in `ieName`) is the IE of the reverse direction (RFC 5103).
 
 ### 4.4 Table of IEs (F1)
 
-- `tools/gen_ie_table.py` (the Python standard library only) makes `src/ie/table.rs` from the
+- `scripts/gen_ie_table.py` (the Python standard library only) makes `src/ie/table.rs` from the
   IANA XML.  It is not run in the build: the generated file is committed.  The XML is not read
   at run time.  It is updated by hand.
 - An entry has the number, name, type, semantics (deltaCounter and so on) and status (current

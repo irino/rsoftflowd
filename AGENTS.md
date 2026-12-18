@@ -28,6 +28,10 @@
 - Comparison with the C version: `python3 tools/softflowd_test.py --skip-cpp`, run in the top directory of softflowd
   (see "Comparison with the C version" in `README.md` and the commands in `doc/DIFFERENCES-FROM-C.en.md`).
 
+- Information Elements table: `src/ie/table.rs` is generated and is not edited by hand.
+  Update it by hand when IANA changes the registry:
+  `python3 scripts/gen_ie_table.py ipfix-information-elements.xml`, and commit the result.
+
 ## Code Style Guidelines
 - Rust Style Guideline https://doc.rust-lang.org/style-guide/
 - Source code comments are in English.

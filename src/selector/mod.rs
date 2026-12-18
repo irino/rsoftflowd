@@ -2513,6 +2513,14 @@ mod tests {
     ];
 
     #[test]
+    fn the_filter_match_elements_are_in_the_table_of_elements() {
+        for (name, id, _) in FILTER_MATCH_VALUES {
+            let ie = crate::ie::by_name(name).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(ie.id, id, "{name}");
+        }
+    }
+
+    #[test]
     fn filter_match_takes_the_information_element_by_name_by_id_or_by_both() {
         for (name, id, value) in FILTER_MATCH_VALUES {
             for (n, i) in [(Some(name), None), (None, Some(id)), (Some(name), Some(id))] {

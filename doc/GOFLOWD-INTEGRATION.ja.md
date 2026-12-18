@@ -118,8 +118,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | 項目 | 内容 | 状態 |
 |---|---|---|---|
-| F1 | IE の定義表 | IANA のレジストリから、ビルド前に Rust の表を生成する (決定)。表には名前、番号、型、標準の長さを持つ | 未 |
-| F2 | `ieName` / `ieId` の解決 | 今は `filterMatch` 用の表だけ | 未 |
+| F1 | IE の定義表 | `src/ie` (IANA のレジストリから `scripts/gen_ie_table.py` で生成。2019-07-25 版)。最新のレジストリで作り直すこと | 済 |
+| F2 | `ieName` / `ieId` の解決 | 表の検索は `src/ie` にある。Layout からの利用は 4c | 未 |
 | F3 | `ieLength` | 表の長さは既定値で、実際の長さはフィールドごとに指定できる (決定)。Reduced-size encoding (RFC 7011 6.2 節: 整数と、float64 を 4 オクテットにする場合) と、可変長 (65535)。許されない長さはエラー | 未 |
 | F4 | `isFlowKey` による任意のフローキー | キーの値がないパケットは、その Cache では測らず、統計に数える (決定) | 未 |
 | F5 | キーでないフィールド | カウンタ、時刻、TCP フラグ、最初のパケットの値 | 未 |

@@ -98,7 +98,7 @@ Preset の順方向を今のままにするのは、出力を変えないため�
 
 ### 4.4 IE の定義表 (F1)
 
-- `tools/gen_ie_table.py` (Python の標準ライブラリだけ) が、IANA の XML から `src/ie/table.rs` を作る。ビルド時には生成せず、生成物をコミットする。実行時に XML は読まない。更新は手動。
+- `scripts/gen_ie_table.py` (Python の標準ライブラリだけ) が、IANA の XML から `src/ie/table.rs` を作る。ビルド時には生成せず、生成物をコミットする。実行時に XML は読まない。更新は手動。
 - 表の項目は、番号、名前、型、意味 (deltaCounter など)、状態 (current / deprecated)。生成物の先頭に、レジストリの `updated` の日付を書く。
 - 最初の生成は、手元の 2019-07-25 版 (goflowd の `ipfix.xml`) で行う。最新の IANA のファイルで作り直してください。
 - `filterMatch` の表 (F2) は、後のパッチでこの表に寄せる。
