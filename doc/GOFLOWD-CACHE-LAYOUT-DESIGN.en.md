@@ -254,21 +254,12 @@ Proposal: share the queue only.
 
 What a Layout changes from the present behavior (proposal):
 
-1. **FIN**: the present rule is both FINs.  A `Uni` flow sees one direction only, so its own FIN
-   starts the wait of `tcp.fin`.  `Bi` keeps both directions.  RST in either direction.
-2. **A counter that is too large**: the present rule is `octets > 2^31`, which expires the flow
-   at once (reason OverBytes, flowEndReason 5).  A Layout does the same when a counter exceeds
-   half of the range of its field (`2^(8L-1)`, L the length).  With 8 octets it does not happen.
-3. **Timeouts by protocol**: the present code uses `key.protocol`.  A Layout keeps the protocol
-   and the TCP flags of the first packet of the flow inside, even when protocolIdentifier is not
-   a key, and chooses the `-t` timeouts in the same way.
-4. **Statistics**: the statistics by protocol only when the Layout has a protocolIdentifier
-   field.  The counts by reason and the like are the same.
-5. **The thread of `-M`** takes a `Vec<Flow>`.  Sending the flows of a Layout is 4g; 4f makes
-   `--config` with `-M` an error.
-6. **`flow_lookup=hash`** (the C behavior in which a collision expires the earlier flow) depends
-   on the hash of `FlowKey`.  4g checks whether the same hash can be made from the key values
-   of the Preset.  If not, only this mode is left out of 4h.
+1. **FIN**: `Bi` keeps both directions. For `Uni`, because IPFIX and biflow RFCs (RFC 7011, RFC 5103) do not define flow expiration rules or TCP FIN trigger behaviors, its own direction's FIN starts the wait of `tcp.fin`. RST in either direction.
+2. **A counter that is too large**: Ideally, counters should accumulate up to the immediate point prior to overflow. When an addition would cause an arithmetic overflow or digit overflow, the state immediately preceding the overflow should trigger flow expiration. Since octets and similar counters have `uint64` as their maximum size, internal comparisons should utilize `uint128`, expiring the flow only when the upper limit of the Reduced Encoding Size counter is exceeded. Note that this behavior differs from `softflowd`, meaning backward compatibility is not maintained. In testing, when byte-level exact matches are required, tests should be conducted within $2^{31}$, and byte-level comparisons above that threshold should not expect an exact match.
+3. **Timeouts by protocol**: `softflowd`, originally created in the NetFlow v1/v5 era, has per-protocol timeouts as an undefined proprietary implementation, which is not defined in any RFC. If `protocolIdentifier` is not a key, the protocol should not be tracked or considered; therefore, only the general Active Timeout should be used, and per-protocol timeouts should not be referenced.
+4. **Statistics**: Statistics by protocol are maintained only when the Layout includes a `protocolIdentifier` field. The counts by reason and the like are the same.
+5. **The thread of `-M`** takes a `Vec<Flow>`. Sending the flows of a Layout is handled in 4g; 4f makes `--config` with `-M` an error.
+6. **`flow_lookup=hash`** (the C behavior in which a collision expires the earlier flow) depends on the hash of `FlowKey`. 4g checks whether the same hash can be made from the key values of the Preset. If not, only this mode is left out of 4h.
 
 ### 4.8 Export (F6)
 
