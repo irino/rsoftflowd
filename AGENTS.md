@@ -1,11 +1,13 @@
 ## Project Overview
-- rsoftflowd and rsoftflowctl: the Rust version of softflowd (https://github.com/irino/softflowd).
+- `rsoftflowd` and `rsoftflowctl`: the Rust version of softflowd (https://github.com/irino/softflowd).
   It exports NetFlow v1/v5/v9, IPFIX (https://datatracker.ietf.org/doc/html/rfc7011) and PSAMP.
 - The project aims to maintain maximum compatibility with `softflowd` while integrating features from `goflowd` (see `doc/GOFLOWD-INTEGRATION.en.md`).
+- The project ultimately plans to accelerate via XDP using `aya`.
+- Data structures are generated from YANG similarly to `goflowd`. However, YANG-to-Rust conversion is handled by the separate project `pyang-rust` (https://github.com/irino/pyang-rust); this repository does not handle the YANG-to-Rust conversion program itself.
 - The C version (https://github.com/irino/softflowd) is the reference, and softflowd-cpp (https://github.com/irino/softflowd-cpp) is the C++ version.
   The Rust version follows the C version: command line, exported datagrams, control socket.
   A bug of the C version is fixed in the Rust version, not reproduced (the C++ version does the same).
-- goflowd (https://github.com/irino/goflowd) features are to be integrated into the Rust version over time.
+- `goflowd` (https://github.com/irino/goflowd) features are to be integrated into the Rust version over time.
 - The output binaries are `rsoftflowd` and `rsoftflowctl`.
   The `softflowd` and `softflowctl` aliases in Cargo.toml are to be removed.
 - The version number is independent of the C and the C++ versions.
@@ -20,13 +22,13 @@
   - When maintaining `softflowd` compatibility or integrating `goflowd` features, if any feature might conflict with RFCs or is not covered by RFCs, **always consult with the human maintainer first**, and reflect the design in the design documentation before starting implementation.
 
 ## Commands
-- Build (debug): cargo build
-- Build (release): cargo build --release
-- Format: cargo fmt
-- Lint: cargo clippy --all-targets -- -D warnings
-- Test: cargo test
+- Build (debug): `cargo build`
+- Build (release): `cargo build --release`
+- Format: `cargo fmt`
+- Lint: `cargo clippy --all-targets -- -D warnings`
+- Test: `cargo test`
 - **Quality & Validation**: After making code changes, always run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and verify that there are no errors or warnings before completing the task (exception: validation checks can be skipped if changes are limited to Markdown files only).
-- Toolchain: the version pinned in `rust-toolchain.toml` (rustup installs it) and libpcap-dev.
+- Toolchain: the version pinned in `rust-toolchain.toml` (rustup installs it) and `libpcap-dev`.
   The minimum is Rust 1.88 (`rust-version`; the code uses let chains).
   Raise the pinned version in a patch of its own, with the fixes that the newer clippy asks for.
 - CI (`.github/workflows/build.yml`, job `rust`) runs `cargo fmt --check`, clippy with `-D warnings` and `cargo test`.
@@ -36,13 +38,12 @@
   Skip it for one commit with `git commit --no-verify` (CI still runs).
 - Comparison with the C version: `python3 tools/softflowd_test.py --skip-cpp`, run in the top directory of softflowd
   (see "Comparison with the C version" in `README.md` and the commands in `doc/DIFFERENCES-FROM-C.en.md`).
-
 - Information Elements table: `src/ie/table.rs` is generated and is not edited by hand.
   Update it by hand when IANA changes the registry:
   `python3 scripts/gen_ie_table.py ipfix-information-elements.xml`, and commit the result.
 
 ## Code Style Guidelines
-- Rust Style Guideline https://doc.rust-lang.org/style-guide/
+- Rust Style Guideline: https://doc.rust-lang.org/style-guide/
 - Source code comments are in English.
 - Every source file starts with the SPDX line `// SPDX-License-Identifier: BSD-2-Clause` and its
   `// Copyright` lines (see `LICENSE`). A file ported from a C file carries the copyright lines of that C file.
@@ -53,11 +54,13 @@
   The name of the C/C++ original is to be kept in the rustdoc comment (an `Original:` section).
 - `unsafe` is prohibited (R7 in `doc/DIFFERENCES-FROM-C.en.md`). As a general rule, the use of `unsafe` code is prohibited. If it must be used due to a lack of alternatives, it should be localized (e.g., in a file named `unsafe.rs`).
 - Dead code: Remove unimplemented items instead of leaving them.
-- 
-## Git
-- Commit message: English, Follow Conventional Commits format. The subject line must follow the format `<type>: rsoftflowd: <subject>` (e.g., `fix: rsoftflowd: fix clippy warnings`), followed by a blank line and a concise body describing the changes if useful.
+
+## Git & Commit Conventions
+- Commit message: Follow Conventional Commits format in English (`<type>: rsoftflowd: <subject>`). Use the body only when providing useful information, separated by a blank line.
+- Always output a proposed Commit Message at the end of your response.
 - Small, targeted diffs. One fix per patch.
-- Patches are numbered (`git format-patch`), and the number is the one used in `doc/DIFFERENCES-FROM-C.*.md`.
+- When proposing changes via patches, use numbered patches (`git format-patch`, one fix per patch) with a header equivalent to a Commit Message. The patch author should be `Hitoshi Irino <irino@sfc.wide.ad.jp>` (not strictly required when calling via API).
+- Patches are numbered, and the number is the one used in `doc/DIFFERENCES-FROM-C.*.md`.
 - A patch that fixes a difference updates its row in `doc/DIFFERENCES-FROM-C.en.md` and `.ja.md`
   (status, patch number and subject, date of the check).
 - A difference that is kept on purpose (status `accepted`) is also written in the section
@@ -65,34 +68,37 @@
 
 ## Boundaries
 ### Always do
-- Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` before finalizing code changes (skipped if changes are limited to Markdown files only).
+- Run tests and type checks (`cargo fmt`, `cargo clippy`, `cargo test`) before completing code changes (except for Markdown-only edits).
 - Verify existing codebase patterns and C reference behavior before making modifications.
 - Keep source code comments in English and maintain proper SPDX license headers.
+- When suspending work for multi-agent collaboration, always state the next steps to perform.
+- When resuming work after an interruption, always run `git pull` to retrieve the latest code changes as the codebase may have been updated.
 
 ### Ask first
 - Adding new package dependencies in `Cargo.toml`.
 - Modifying core protocol export logic or data layout structures outside the requested scope.
 - Making architectural changes that deviate from the C reference design.
+- Modifying production configuration files or sensitive configuration.
 
 ### Never do
 - **Do not run `git commit` or `git push`** (leave all commits and pushes to humans).
-- Do not use `unsafe` code unless strictly necessary and localized
-- Do not skip validation checks (`cargo fmt`, `cargo clippy`, `cargo test`) when code changes are present.
+- Do not run `git push --force` or perform direct operations on production DBs.
+- Do not modify, commit, or log `.env*` or authentication credentials/secrets.
+- Do not include confidential or customer information in external outputs or prompts.
+- Do not use `unsafe` code unless strictly necessary and localized.
+- Do not skip validation checks (`cargo fmt`, `cargo clippy`, `cargo test`) when code changes are present (Markdown-only changes are exempt).
 - Do not fix unrelated bugs or refactor unrelated code outside the requested scope.
 - Do not fabricate test results or claim validation passed without actually running it.
 
 ## Directory
 |Directory|Description                                                              |
 |---------|-------------------------------------------------------------------------|
-|src      |Library source (`src/exporter` has the export code)                      |
+|src      |Library source (`src/exporter` export code, `src/config` config parsing, `src/ie` IE table, `src/layout` cache layout compilation, `src/selector` packet selectors)|
 |src/bin  |rsoftflowd, rsoftflowctl and rsoftflowd_collector                        |
 |tests    |Test code                                                                |
-|doc      |Documents (the differences from the C version)                           |
-|man      |Man pages and the extra roff text used by build.rs                       |
-
-## Issues for the AI agent
-- An Issue made with the form "AI coding task" (label `ai-task`) starts the Gemini Issue Agent
-  (`.github/GEMINI-ISSUE-AGENT.en.md`, `.ja.md`).
-- The agent changes files of this repository only, and its pull request is reviewed and merged by the maintainer.
-- Write one fix per Issue, in English, with a Goal, acceptance criteria that can be observed, and the context
-  (the C file to follow, the row of `doc/DIFFERENCES-FROM-C.en.md`).
+|doc      |Documents (differences from C, goflowd integration, cache layout design) |
+|man      |Man pages and extra roff text used by build.rs                           |
+|scripts  |Helper scripts (e.g. `gen_ie_table.py`)                                  |
+|yang     |YANG data models (`ietf-ipfix-psamp.yang`, `goflowd.yang`)                 |
+|.github  |CI workflows and templates                                               |
+|.githooks|Git pre-commit hooks                                                     |
