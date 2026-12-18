@@ -35,8 +35,7 @@ Proposed (not decided):
 
 - A setting that is not implemented is an error at startup, and is not ignored.
 - Nothing changes without `--config`.
-- A configurable Cache Layout is a path of its own, apart from the existing one with the fixed
-  `FlowKey`.
+- The present path and the Cache Layout path are merged into one.  Only without `--config`, a fixed Cache like that of softflowd (the Preset) is used (decided; [design](GOFLOWD-CACHE-LAYOUT-DESIGN.en.md)).
 
 ## 3. Present state
 
@@ -124,11 +123,11 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F1 | Table of Information Elements | A Rust table generated from the IANA registry before the build (decided), with name, number, type and standard length | todo |
 | F2 | Resolving `ieName` / `ieId` | Only the table of `filterMatch` now | todo |
 | F3 | `ieLength` | The length in the table is the default, and each field can set its own (decided). Reduced-size encoding (RFC 7011 section 6.2: integers, and float64 in 4 octets) and variable length (65535). A length that is not allowed is an error | todo |
-| F4 | Any flow key by `isFlowKey` | A packet with the value and one without it are in different flows | todo |
+| F4 | Any flow key by `isFlowKey` | A packet without the value of a key is not measured in that Cache and is counted in the statistics (decided) | todo |
 | F5 | Non-key fields | Counters, times, TCP flags, values of the first packet | todo |
 | F6 | Templates and Data Records made at run time | Fixed templates now | todo |
-| F7 | Direction | The present key is normalized and joins both directions; the flows of a Cache Layout have to be unidirectional | todo |
-| F8 | Reverse Information Elements (enterprise number 29305) | Like `-b`; `isFlowKey` is not allowed | todo |
+| F7 | Direction | Each Layout is unidirectional (`Uni`) or bidirectional (`Bi`).  The Preset is bidirectional as now | todo |
+| F8 | Reverse Information Elements (enterprise number 29305) | Allowed in `cacheField` (an extension); `isFlowKey` is not allowed.  A Reverse IE makes a bidirectional Layout | todo |
 | F9 | Enterprise-specific IEs | Needs a way to define them | out? |
 
 The IE list in the README of goflowd is proposed as the first goal of F: keys 4, 5, 7, 8, 11,
@@ -185,7 +184,7 @@ code (it was not run).
 | 1 | Resolving and checking the paths; only one path is usable, others are errors | A3 to A5, B1 | |
 | 2 | Connecting the settings of one path to the existing functions | A6, C1, C3 to C6, G1, G3, G4, G6, G8 | 1 |
 | 3 | Parameters of `timeoutCache` and `naturalCache` | E2, E3, E5, E6 | 2 |
-| 4 | IE table, configurable Cache Layout and flow key | F1 to F7 | 3 |
+| 4 | IE table, configurable Cache Layout and flow key, bidirectional flows, merging the present path ([design](GOFLOWD-CACHE-LAYOUT-DESIGN.en.md)) | F1 to F8 | 3 |
 | 5 | Several Caches and ExportingProcesses | B4 to B7, E8 | 2 |
 | 6 | Several observation points | B2, B3, C2 | 5 |
 | 7 | `immediateCache`, `permanentCache`, Options and the rest | E1, E4, F8, G5, G9 to G12 | 4, 5 |

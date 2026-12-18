@@ -34,7 +34,7 @@ rsoftflowd に goflowd の機能を取り込むときの全体像です。項目
 
 - 実装していない設定は黙って無視せず、起動時にエラーにする。
 - `--config` を使わないときの動作は変えない。
-- 任意の Cache Layout は、固定の `FlowKey` を使う既存の経路とは別の経路にする。
+- 既存の経路と Cache Layout の経路は 1 つに統合する。`--config` がないときだけ、softflowd 相当の固定の Cache (Preset) を使う (決定。[設計案](GOFLOWD-CACHE-LAYOUT-DESIGN.ja.md))。
 
 ## 3. 現状の要約
 
@@ -121,11 +121,11 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F1 | IE の定義表 | IANA のレジストリから、ビルド前に Rust の表を生成する (決定)。表には名前、番号、型、標準の長さを持つ | 未 |
 | F2 | `ieName` / `ieId` の解決 | 今は `filterMatch` 用の表だけ | 未 |
 | F3 | `ieLength` | 表の長さは既定値で、実際の長さはフィールドごとに指定できる (決定)。Reduced-size encoding (RFC 7011 6.2 節: 整数と、float64 を 4 オクテットにする場合) と、可変長 (65535)。許されない長さはエラー | 未 |
-| F4 | `isFlowKey` による任意のフローキー | 値が取れるパケットと取れないパケットは別のフローにする | 未 |
+| F4 | `isFlowKey` による任意のフローキー | キーの値がないパケットは、その Cache では測らず、統計に数える (決定) | 未 |
 | F5 | キーでないフィールド | カウンタ、時刻、TCP フラグ、最初のパケットの値 | 未 |
 | F6 | テンプレートと Data Record の動的な生成 | 今は固定のテンプレート | 未 |
-| F7 | 向きの扱い | 今のキーはアドレスを正規化して双方向をまとめる。Cache Layout のフローは単方向にする必要がある | 未 |
-| F8 | 逆方向の IE (enterprise number 29305) | `-b` に相当。`isFlowKey` は指定できない | 未 |
+| F7 | 向きの扱い | Layout ごとに、単方向 (`Uni`) と双方向 (`Bi`) を持つ。Preset は今のとおり双方向 | 未 |
+| F8 | 逆方向の IE (enterprise number 29305) | 設定の `cacheField` で許す (拡張)。`isFlowKey` は指定できない。Reverse IE があると双方向の Layout になる | 未 |
 | F9 | enterprise-specific IE | IE の定義の与え方が必要 | 対象外案 |
 
 goflowd の README にある IE の一覧を、F の最初の目標にすることを提案します。キーは 4, 5, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176〜183, 193, 195, 196、キー以外は 1, 2, 6, 21, 22, 150〜153 です。
@@ -175,7 +175,7 @@ goflowd は機能の参考にし、動作の基準は RFC にします。次は�
 | 1 | 経路の解決と検査。使えるのは1経路だけで、ほかはエラー | A3〜A5、B1 | なし |
 | 2 | 1経路の設定を既存の機能につなぐ | A6、C1、C3〜C6、G1、G3、G4、G6、G8 | 1 |
 | 3 | `timeoutCache` と `naturalCache` のパラメータ | E2、E3、E5、E6 | 2 |
-| 4 | IE の定義表、任意の Cache Layout と FlowKey | F1〜F7 | 3 |
+| 4 | IE の定義表、任意の Cache Layout と FlowKey、双方向、既存の経路の統合 ([設計案](GOFLOWD-CACHE-LAYOUT-DESIGN.ja.md)) | F1〜F8 | 3 |
 | 5 | 複数の Cache と ExportingProcess | B4〜B7、E8 | 2 |
 | 6 | 複数の観測点 | B2、B3、C2 | 5 |
 | 7 | `immediateCache`、`permanentCache`、Options、その他 | E1、E4、F8、G5、G9〜G12 | 4、5 |

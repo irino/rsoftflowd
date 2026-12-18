@@ -1,0 +1,250 @@
+# Cache Layout and free choice of the flow key: design proposal (step 4)
+
+日本語: [GOFLOWD-CACHE-LAYOUT-DESIGN.ja.md](GOFLOWD-CACHE-LAYOUT-DESIGN.ja.md)
+
+The design of F1 to F8 (step 4) of [GOFLOWD-INTEGRATION.en.md](GOFLOWD-INTEGRATION.en.md).
+
+"Confirmed" is a fact that was checked in the source or the RFCs, "Decided" is a decision of the
+user, and "Proposal" is a suggestion.
+
+## 1. Scope
+
+Included: the table of Information Elements (F1), resolving `ieName` / `ieId` (F2), `ieLength`
+(F3), `isFlowKey` (F4), non-key fields (F5), templates and Data Records made at run time (F6),
+unidirectional and bidirectional flows (F7), Reverse IEs (F8), and merging the present path.
+
+Not included: enterprise-specific IEs (F9; only the Reverse PEN is handled, in F8), several
+Caches (step 5), `immediateCache` and `permanentCache` (step 7).
+
+## 2. Decisions
+
+| Item | Decision |
+|---|---|
+| Paths | The present path and the Layout path are one.  Only without `--config`, a fixed Cache like that of softflowd (the Preset) is used |
+| Compatibility with goflowd | The output need not be the same; the functions have to be ported |
+| A packet without the value of a key | Not measured in that Cache; counted in the statistics |
+| Reduced-size encoding | Not for a field with `isFlowKey`; allowed for non-key fields |
+| Non-key IEs taken from packets | Except times and counters, the value of the first packet is exported |
+| Table of IEs | Generated before the build; updated by hand |
+| Bidirectional flows | The Preset is bidirectional.  `ieEnterpriseNumber` is 0 in RFC 6728, but the Reverse PEN (29305) is allowed and is how bidirectional flows are expressed (an extension) |
+| Direction of a Biflow | In the cache the direction is decided by comparing values (one lookup).  The Initiator (the side of the first packet) is kept in the flow, and the forward direction is decided at export |
+| Moving to the new path and removing the present one | Decided after the result of the equality test of 4g |
+
+## 3. Present state (confirmed)
+
+- The flow key is the fixed `FlowKey`; it normalizes the addresses, so both directions are one
+  flow.  The forward side is not the side of the first packet but the one with the lower address
+  (the lower port when equal).  The counters are kept for each direction (`src/flow.rs`).
+- Without `-b`, a flow exports up to two records, one for each direction (a direction without
+  packets is not exported).  With `-b`, it is one Biflow record with the Reverse (PEN 29305) IEs
+  1, 2, 5 and 6.  ICMP is never a Biflow, as the type and code of a reply differ
+  (`src/exporter/export_common.rs`, `export_template.rs`).
+- There are four fixed templates: IPv4, ICMPv4, IPv6 and ICMPv6, chosen for each flow by `af`
+  and by whether it is ICMP.  A field is a `FieldSpecEncoder { ie, length, encoder }`, and the
+  `encoder` reads a `Flow`.
+- `ParsedPacket` has the 5-tuple, MAC addresses, VLAN, MPLS, TCP flags, TOS, flow label,
+  fragment identification, the Next Header of IPv6 and the ICMP type and code.  The main keys of
+  step 4 can all be taken from it (`src/packet_parser.rs`).
+- The present path has functions that a Layout does not: the levels of the key of `-T`, the
+  modes of the lookup in the flow table (`flow_lookup`), the order of expiry (a `BTreeMap` of
+  `ExpiryKey`), the fixed formats of NetFlow v1 and v5, ntopng, Options Templates, the MPLS label
+  fields, and the form of times of `-A`.
+- The only table of IEs is the 39 of `filterMatch` (`FILTER_MATCH_IES`).  `cacheLayout` is read
+  and checked, and not used.
+- `ipfix.xml` of goflowd is the IANA registry, dated 2019-07-25: 460 elements with a type (445
+  current and 15 deprecated), numbers 1 to 491.  7 records have no type (Reserved and the ranges
+  that are not assigned); they are not in the table.
+- goflowd sets a key that the packet does not have to zero and makes one flow of such packets
+  (`flow.go`).
+- RFC 5103 names three ways to assign the direction of a Biflow (Initiator, Perimeter,
+  Arbitrary), and a Directional Key Field has the reverse value in the other direction of a
+  Biflow.  The table of contents and the terms were checked; the details of the text were not
+  (section 6).
+
+## 4. Design (proposal)
+
+### 4.1 One Cache, several Layouts
+
+A Cache holds a list of Layouts.  A packet goes to the first Layout whose keys can all be taken
+from it.  A packet that fits none is not measured in that Cache and is counted in the
+statistics.
+
+- With `--config`: one Layout is made from `cacheLayout` (a Cache of RFC 6728 has one Layout).
+- Without `--config` (the Preset): Layouts equal to the four present templates (ICMPv4, ICMPv6,
+  IPv4, IPv6) are made from the options `-T`, `-b`, `-A` and the others.
+
+A field of a Layout has what to do when its value is missing: "not measured" in a configured
+Layout, "0" in the Preset (as now, the ports of a protocol without ports are 0).
+
+```
+cacheLayout / options --> list of Layouts
+packet --extract--> values --> key --> flow table --> expiry --> Data Record
+```
+
+### 4.2 How directions are expressed
+
+A Layout has two attributes.
+
+| Attribute | Value | Meaning |
+|---|---|---|
+| Table | `Uni` | The key is as seen; one direction is one flow |
+| | `Bi` | The directional keys are normalized and both directions are one flow; counters and the like are kept for each direction |
+| Record | `Split` | A flow exports a record for each direction (not for a direction without packets) |
+| | `Single` | One record with the forward IEs and the Reverse IEs side by side (RFC 5103) |
+
+| Case | Table | Record | Forward |
+|---|---|---|---|
+| Configured Layout, no Reverse IE | `Uni` | `Split` (one direction, so one record) | The direction as seen |
+| Configured Layout, with a Reverse IE | `Bi` | `Single` | The side of the first packet (Initiator of RFC 5103); see 4.2.1 |
+| Preset, without `-b` | `Bi` | `Split` | The side with the lower address (as now) |
+| Preset, `-b` | `Bi` | `Single` (`Split` for ICMP) | The side with the lower address (as now) |
+
+The forward direction of the Preset stays as it is so that the output does not change.
+
+#### 4.2.1 Direction in the cache and the Initiator (decided)
+
+A `Bi` flow gets its direction in the cache by comparing values.  There is no second lookup with
+the reversed key.
+
+- The directional Key Fields are compared in pairs: the pair of IP addresses, the pair of
+  transport ports, then the pair of MAC addresses.  The first pair whose values differ decides.
+  The side with the lower value is side 0.  When all are equal, the source of the packet is
+  side 0.  This is the rule of the present `FlowKey::canonical`.
+- A flow keeps the counters and the values of the first packet for side 0 and side 1 (as now),
+  and also which side the first packet was on (`initiator`).
+- The lookup normalizes the key of the packet and searches once.
+- At export, the side of the Initiator is the forward direction.  When `initiator` is side 1,
+  the pairs of the key and the forward and Reverse values are swapped when encoded.
+- The Preset keeps side 0 (the lower side) as the forward direction, as now, and does not use
+  `initiator`.
+- A flow whose sides cannot be told apart (the same address and port at both ends) treats every
+  packet as side 0.  The reverse values stay 0.
+
+### 4.3 The Reverse IE extension (F8)
+
+A `cacheField` with `ieEnterpriseNumber` 29305 and the `ieId` of the forward IE (or the name of
+the forward IE in `ieName`) is the IE of the reverse direction (RFC 5103).
+
+- Only non-key IEs have a reverse: counters (1, 2), tcpControlBits (6), and the IEs that export
+  the value of the first packet (5 and so on).  A time IE and flowEndReason (136) are one for the
+  whole Biflow, so they have no reverse.
+- With `isFlowKey` it is an error.
+- A Layout with one Reverse IE or more is `Bi` / `Single`.
+- The keys of `Bi` are given as pairs of directional Key Fields: (8, 12), (27, 28), (7, 11),
+  (180, 181), (182, 183), (56, 57).  One side alone is an error.  A key that has the same value
+  in the reverse direction (4, 60 and so on) can be used as it is.  A key whose value changes in
+  the reverse direction (the type and code of ICMP, ipClassOfService, flowLabelIPv6,
+  fragmentIdentification and so on) is an error in `Bi`.  This list is fixed in 4c against the
+  text of RFC 5103.
+- The template carries the Enterprise bit and 29305, as the present `-b` does (`REVERSE_PEN`).
+- Later, `biflowDirection` (section 6.3 of RFC 5103) can be exported as a non-key.  It is not
+  part of this work.
+
+### 4.4 Table of IEs (F1)
+
+- `tools/gen_ie_table.py` (the Python standard library only) makes `src/ie/table.rs` from the
+  IANA XML.  It is not run in the build: the generated file is committed.  The XML is not read
+  at run time.  It is updated by hand.
+- An entry has the number, name, type, semantics (deltaCounter and so on) and status (current
+  or deprecated).  The top of the generated file has the `updated` date of the registry.
+- The first generation uses the copy at hand, the 2019-07-25 version (`ipfix.xml` of goflowd).
+  Please generate it again from the latest IANA file.
+- The table of `filterMatch` (F2) moves to this table in a later patch.
+
+### 4.5 Supported IEs
+
+Only the IEs of the table that rsoftflowd can make a value for can be used in a Layout.  For
+the others, startup fails, and the message tells "not in the table" from "in the table, not
+supported".
+
+| Class | IEs (number) |
+|---|---|
+| Key or non-key (values of packets) | protocolIdentifier (4), ipClassOfService (5), sourceTransportPort (7), sourceIPv4Address (8), destinationTransportPort (11), destinationIPv4Address (12), sourceIPv6Address (27), destinationIPv6Address (28), flowLabelIPv6 (31), icmpTypeCodeIPv4 (32), fragmentIdentification (54), sourceMacAddress (56), postDestinationMacAddress (57), vlanId (58), ipVersion (60), icmpTypeCodeIPv6 (139), icmpTypeIPv4 (176), icmpCodeIPv4 (177), icmpTypeIPv6 (178), icmpCodeIPv6 (179), udpSourcePort (180), udpDestinationPort (181), tcpSourcePort (182), tcpDestinationPort (183), nextHeaderIPv6 (193), ipDiffServCodePoint (195), ipPrecedence (196) |
+| Non-key only (aggregates) | octetDeltaCount (1), packetDeltaCount (2), tcpControlBits (6), flowEndSysUpTime (21), flowStartSysUpTime (22), flowStartSeconds (150), flowEndSeconds (151), flowStartMilliseconds (152), flowEndMilliseconds (153), flowEndReason (136) |
+
+All the IEs in the README of goflowd are included.
+
+### 4.6 Checking a Layout (F2, F3, F4)
+
+- When both `ieName` and `ieId` are given, they have to be the same entry of the table; when
+  neither is given, it is an error.
+- `ieEnterpriseNumber` is 0 or 29305 only.  Anything else is an error (F9).
+- Using the same IE twice (a Reverse IE is a different one) is an error.  When no field has
+  `isFlowKey`, the whole Cache is one flow.
+- Without `ieLength` the length is the standard one of the table.  Non-key unsigned and signed
+  integers can be shorter than the standard (reduced-size encoding, RFC 7011 section 6.2), and
+  float64 can be 4.  A field with `isFlowKey` has the standard length only.  A length other than
+  the standard for any other type is an error.  Variable-length types (string, octetArray) are
+  not supported.
+- With NetFlow v9 (`-v 9`) an IE with a number over 127 is an error.  `-v 5` and `-v 1` cannot be
+  used with a configured Layout.
+- `-T` and `-b` are ignored, with a warning, when there is a configured Layout (A6).
+
+### 4.7 Flow table and aggregation (F4, F5)
+
+- The key is the bytes of the values of the key fields, in the order of the Layout.  In `Bi`
+  it is the key normalized by the comparison of 4.2.1.
+- A flow holds the counters, the first and last times, the OR of the TCP flags, and the values
+  of the first packet.  In `Bi` the counters and the like are kept for each direction.
+- Aggregation: a deltaCounter is added; tcpControlBits is ORed (the cumulative flags); times are
+  the minimum and the maximum; any other IE taken from a packet is the value of the first packet
+  (of each direction in `Bi`).
+- A counter of reduced size makes the flow expire before it overflows.
+- Expiry follows the settings of step 3 (`activeTimeout`, `idleTimeout`, `maxFlows`,
+  `timeoutCache` and `naturalCache`) and shares the present mechanism of expiry.  The TCP flags
+  are kept even when they are not a field, so FIN and RST of a `naturalCache` work as now.
+
+### 4.8 Export (F6)
+
+- One Template for each Layout (Template IDs from 256).  A Data Record is encoded in the order
+  of the Layout.  `Split` writes a record for each direction.
+- The header, the resending of the Template (`templateRefresh*` of step 2), the Observation
+  Domain ID and the sending are the existing ones.
+- The IE type decides the form of a time IE (`-A` is not used with a configured Layout).
+- NetFlow v1 and v5, and ntopng, take the values of IEs from the flows of the Preset.  They do
+  not need a Layout.
+
+### 4.9 How to merge, and the risk
+
+The main risk of merging is keeping the output of the Preset exactly as it is now, byte for
+byte.  The comparison with the C version (the byte-by-byte comparison of softflowd-tools) and
+the existing tests are the means to check it.
+
+- First the path of the configured Layout is made (4a to 4f).  Meanwhile, runs without
+  `--config` use the present path.
+- Then the Layouts of the Preset are made, and the tests show that, with the same input, the
+  output is the same as that of the present path (4g).
+- When this is confirmed, runs without `--config` move to the new path (4h) and the present
+  path is removed (4i).  If some behavior that only the present path has, such as the modes of
+  `flow_lookup` or the order of expiry, does not match, how to handle it is decided from the
+  result of 4g.
+
+## 5. Patches (proposal)
+
+| No. | Content | Tests |
+|---|---|---|
+| 4a | The generating script and `src/ie` (table and lookup) | Number of entries, round trip of name and number, the 39 IEs of `filterMatch` are in the table |
+| 4b | Taking values, and the pairs of directional Key Fields | For each item, the value of a packet and the expected one |
+| 4c | Checking `cacheLayout` (with the rules of Reverse IEs and `Bi`) | An error for each rule of 4.3 and 4.6 |
+| 4d | Flow table and aggregation (`Uni`, `Bi`), expiry | The rules of aggregation, `maxFlows`, timeouts |
+| 4e | Template and Data Record (`Split`, `Single`, Reverse PEN) | The bytes |
+| 4f | Connecting `--config`, warnings, statistics | Read a pcap and check the output |
+| 4g | The Layouts of the Preset, and the test of equality with the present path | Same output on the same pcap |
+| 4h | Moving runs without `--config` to the new path | All the existing tests, the comparison with the C version |
+| 4i | Removing the present path | Same |
+
+## 6. Not checked yet
+
+- The details of the text of RFC 5103: the assignment of directions in section 5, and which IEs
+  have a Reverse in section 6.  They are checked in 4c, and 4.3 is corrected.
+- Whether the new IANA registry has IEs whose type or name differs from the 2019 version.  The
+  generating script will show it.
+- The details of the rule that expires a flow before a reduced-size counter overflows (RFC 7011
+  section 6.2).
+- How a time IE is encoded in NetFlow v9.  The proposal is that v9 times are the relative ones,
+  21 and 22, only; this is not checked.
+- How many behaviors of the present path do not match in 4g.
+
+## 7. To be decided
+
+Nothing now.  How to handle 4h and 4i is decided from the result of the equality test of 4g.
