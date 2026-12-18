@@ -601,6 +601,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracker.param.observation_domain_id = id;
     }
 
+    tracker.param.report_lack_of_resources = config.is_some();
+
     ipfix_set_template_refresh(args.template_refresh_packets, args.template_refresh_timeout);
 
     let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";

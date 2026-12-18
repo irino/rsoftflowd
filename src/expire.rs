@@ -242,7 +242,7 @@ pub fn scan_expiries(
 
 /// Mark the `num_to_expire` flows that expire first as overflowing, so that the
 /// next scan expires them.  The flowEndReason of the flows is not changed, as
-/// in C.
+/// in C, unless `report_lack_of_resources` asks for it.
 ///
 /// Original: expire.c, force_expire()
 pub fn force_expire(tracker: &mut FlowTracker, num_to_expire: usize) {
@@ -269,6 +269,9 @@ pub fn force_expire(tracker: &mut FlowTracker, num_to_expire: usize) {
         if let Some(flow) = tracker.flows.get_mut(&**flow_key) {
             flow.expiry_key = Some(new_key);
             flow.expiry_reason = ExpiryReason::Overflows;
+            if tracker.param.report_lack_of_resources {
+                flow.flow_end_reason = FLOW_END_REASON_LACK_OF_RESOURCE;
+            }
         }
         tracker.expiries.insert(new_key, flow_key.clone());
     }
@@ -348,4 +351,63 @@ pub fn expire_all_flows(tracker: &mut FlowTracker, targets: &NetflowTarget, ifid
 /// Original: expire.c, flush_all_flows()
 pub fn flush_all_flows(tracker: &mut FlowTracker, targets: &NetflowTarget, ifidx: u16) {
     expire_all_flows(tracker, targets, ifidx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::TimeVal;
+
+    /// A tracker with one flow, and the flowEndReason of that flow after `force_expire()`.
+    fn reason_after_force_expire(report_lack_of_resources: bool) -> u8 {
+        let mut tracker = FlowTracker::new(8192);
+        tracker.param.report_lack_of_resources = report_lack_of_resources;
+        let address = std::net::IpAddr::from([10, 0, 0, 1]);
+        let key = std::sync::Arc::new(FlowKey {
+            af: 2,
+            protocol: 17,
+            addr: [address, address],
+            port: [1000, 53],
+            vlanid: [0, 0],
+            ethermac: [[0; 6]; 2],
+            mpls_label_depth: 0,
+            mpls_labels: [0; 10],
+        });
+        let mut flow = Flow {
+            flow_seq: 1,
+            flow_start: TimeVal::zero(),
+            flow_last: TimeVal::zero(),
+            octets: [0, 0],
+            packets: [0, 0],
+            tcp_flags: [0, 0],
+            tos: [0, 0],
+            ip6_flowlabel: [0, 0],
+            src_mac: [0; 6],
+            dst_mac: [0; 6],
+            flow_end_reason: FLOW_END_REASON_IDLE_TIMEOUT,
+            key: key.clone(),
+            expiry_key: None,
+            expiry_reason: ExpiryReason::General,
+        };
+        update_flow_expiry(&mut tracker.expiries, &tracker.param, &mut flow);
+        tracker.flows.insert((*key).clone(), flow);
+        force_expire(&mut tracker, 1);
+        tracker.flows[&*key].flow_end_reason
+    }
+
+    #[test]
+    fn a_flow_that_is_forced_out_keeps_its_reason_as_in_c() {
+        assert_eq!(
+            reason_after_force_expire(false),
+            FLOW_END_REASON_IDLE_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn a_flow_that_is_forced_out_has_the_reason_lack_of_resources_for_the_configuration_file() {
+        assert_eq!(
+            reason_after_force_expire(true),
+            FLOW_END_REASON_LACK_OF_RESOURCE
+        );
+    }
 }

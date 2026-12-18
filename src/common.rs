@@ -190,6 +190,9 @@ pub struct FlowTrackParameters {
     /// The Observation Domain ID of the IPFIX header and the Source ID of NetFlow v9.
     /// Only `--config` sets it; it is 0 without it.
     pub observation_domain_id: u32,
+    /// Whether a flow that is expired to make room has the flowEndReason "lack of
+    /// resources".  `--config` sets it; without it the reason is left, as in C.
+    pub report_lack_of_resources: bool,
     pub frag_packets: u64,
     pub non_ip_packets: u64,
     pub bad_packets: u64,
@@ -271,6 +274,7 @@ impl Default for FlowTrackParameters {
             non_sampled_packets: 0,
             unselected_packets: 0,
             observation_domain_id: 0,
+            report_lack_of_resources: false,
             frag_packets: 0,
             non_ip_packets: 0,
             bad_packets: 0,
