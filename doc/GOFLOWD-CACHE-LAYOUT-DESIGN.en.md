@@ -214,8 +214,61 @@ The pairs of directional Key Fields (8 and 12, 27 and 28, 7 and 11, 180 and 181,
   (of each direction in `Bi`).
 - A counter of reduced size makes the flow expire before it overflows.
 - Expiry follows the settings of step 3 (`activeTimeout`, `idleTimeout`, `maxFlows`,
-  `timeoutCache` and `naturalCache`) and shares the present mechanism of expiry.  The TCP flags
-  are kept even when they are not a field, so FIN and RST of a `naturalCache` work as now.
+  `timeoutCache` and `naturalCache`).  What is shared, and what a Layout changes, is in 4.7.1.
+  The TCP flags are kept even when they are not a field, so FIN and RST of a `naturalCache`
+  work.
+
+### 4.7.1 What expiry shares
+
+The present mechanism of expiry (`src/expire.rs`, `src/capture.rs`, `src/stats.rs`) was read to
+see which parts depend on a type.
+
+Confirmed:
+
+| Part | Content | Dependence on `Flow` / `FlowKey` |
+|---|---|---|
+| Order | `BTreeMap<ExpiryKey, Arc<FlowKey>>`.  An `ExpiryKey` is the second of the expiry and `flow_seq`.  `expires_at` 0 is "expire at once" | The type of the key only |
+| Next expiry (`next_expire`) | Rounded by `expiry_interval`, and the wait of `poll()` | None (the queue only) |
+| Scan (`scan_expiries`) | Takes the expired entries from the front.  The modes (Normal, All, Forced), the current time with `-a`, resetting the boot time of `-I` | What follows depends on it: removing from `flows`, `update_statistics`, `send_flows(&[&Flow])`, `Vec<Flow>` to the thread of `-M` |
+| Forcing (`force_expire`, `expire_over_limit`) | Sets `expires_at` of the first N entries to 0 and scans again; used when `maxFlows` is exceeded | Writes `expiry_key`, `expiry_reason` and `flow_end_reason` in the `Flow` of `flows` |
+| Computing the expiry (`update_flow_expiry`) | `maximum_lifetime`, `octets > 2^31`, TCP RST (either direction) and FIN (both directions), UDP, ICMP, the general timeout | `octets[2]`, `tcp_flags[2]`, `key.protocol`, times |
+| Statistics (`update_statistics`) | Counts by reason of expiry, and statistics by protocol | `key.protocol`, `octets[2]`, `packets[2]` |
+| Timeout settings | `tcp_timeout`, `maximum_lifetime`, `max_flows` and the like of `FlowTrackParameters` | None (numbers only) |
+
+`tracker.expiries` is touched directly in 3 places of `capture.rs`, 1 of `stats.rs` and 1 of
+`bin/rsoftflowd.rs` (`clear`).
+
+Proposal: share the queue only.
+
+- Shared: `ExpiryKey`, `ExpiryReason`, `ExpireMode`, the timeouts and `max_flows` of
+  `FlowTrackParameters`, and the constants of flowEndReason.
+- New for the Layout: an `ExpiryQueue<K>` that does not depend on a type (the order, the scan,
+  forcing and the next expiry, written with the same rules as `expire.rs`), and for the flows of
+  a Layout the computation of the expiry, the statistics and the export.
+- The present path is not changed.  It moves to `ExpiryQueue` in 4h, or goes away in 4i.
+- Reason: making the present functions generic over the type would touch the tuned path of
+  `flow_cb` (for example `move_expiry` is `inline(never)`) and the behavior that 4g compares.  It
+  is less risky to write a new queue with the same rules, and to show with a differential test
+  (the same operations given to the present `BTreeMap` and to the new queue) that the order and
+  the reasons of what is taken out are the same.
+
+What a Layout changes from the present behavior (proposal):
+
+1. **FIN**: the present rule is both FINs.  A `Uni` flow sees one direction only, so its own FIN
+   starts the wait of `tcp.fin`.  `Bi` keeps both directions.  RST in either direction.
+2. **A counter that is too large**: the present rule is `octets > 2^31`, which expires the flow
+   at once (reason OverBytes, flowEndReason 5).  A Layout does the same when a counter exceeds
+   half of the range of its field (`2^(8L-1)`, L the length).  With 8 octets it does not happen.
+3. **Timeouts by protocol**: the present code uses `key.protocol`.  A Layout keeps the protocol
+   and the TCP flags of the first packet of the flow inside, even when protocolIdentifier is not
+   a key, and chooses the `-t` timeouts in the same way.
+4. **Statistics**: the statistics by protocol only when the Layout has a protocolIdentifier
+   field.  The counts by reason and the like are the same.
+5. **The thread of `-M`** takes a `Vec<Flow>`.  Sending the flows of a Layout is 4g; 4f makes
+   `--config` with `-M` an error.
+6. **`flow_lookup=hash`** (the C behavior in which a collision expires the earlier flow) depends
+   on the hash of `FlowKey`.  4g checks whether the same hash can be made from the key values
+   of the Preset.  If not, only this mode is left out of 4h.
 
 ### 4.8 Export (F6)
 
@@ -249,7 +302,7 @@ the existing tests are the means to check it.
 | 4a | The generating script and `src/ie` (table and lookup) | Number of entries, round trip of name and number, the 39 IEs of `filterMatch` are in the table |
 | 4b | Taking values, and the pairs of directional Key Fields | For each item, the value of a packet and the expected one |
 | 4c | Checking `cacheLayout` (with the rules of Reverse IEs and `Bi`) | An error for each rule of 4.3 and 4.6 |
-| 4d | Flow table and aggregation (`Uni`, `Bi`), expiry | The rules of aggregation, `maxFlows`, timeouts |
+| 4d | Flow table and aggregation (`Uni`, `Bi`), `ExpiryQueue`, expiry | The rules of aggregation, `maxFlows`, timeouts, a differential test of `ExpiryQueue` against the present `BTreeMap` |
 | 4e | Template and Data Record (`Split`, `Single`, Reverse PEN) | The bytes |
 | 4f | Connecting `--config`, warnings, statistics | Read a pcap and check the output |
 | 4g | The Layouts of the Preset, and the test of equality with the present path | Same output on the same pcap |
@@ -270,4 +323,9 @@ the existing tests are the means to check it.
 
 ## 7. To be decided
 
-Nothing now.  How to handle 4h and 4i is decided from the result of the equality test of 4g.
+1. Whether sharing the queue only (4.7.1) is right.  Making the present functions generic can be
+   considered again in 4h, when the present path moves to `ExpiryQueue`.
+2. Whether the FIN of a `Uni` flow, its own FIN starting the wait of `tcp.fin` (1 of 4.7.1), is
+   right.
+
+How to handle 4h and 4i is decided from the result of the equality test of 4g.

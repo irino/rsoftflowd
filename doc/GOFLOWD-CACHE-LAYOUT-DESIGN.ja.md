@@ -143,7 +143,41 @@ goflowd の README の IE は、すべて含まれる。
 - フローの値は、カウンタ、最初と最後の時刻、TCP フラグの OR、最初のパケットの値。`Bi` では、カウンタなどを方向ごとに持つ。
 - 集計: deltaCounter は足す。tcpControlBits は OR (フラグの累積)。時刻は最小と最大。そのほかのパケット由来の IE は、最初のパケットの値 (`Bi` では方向ごとの最初のパケット)。
 - Reduced-size のカウンタは、あふれる前にフローを期限切れにする。
-- 期限切れは、段階 3 の設定 (`activeTimeout`、`idleTimeout`、`maxFlows`、`timeoutCache` / `naturalCache`) と同じ規則で、今の期限切れの仕組みを共有する。TCP フラグはフィールドになくても持つので、`naturalCache` の FIN と RST は今のとおり働く。
+- 期限切れは、段階 3 の設定 (`activeTimeout`、`idleTimeout`、`maxFlows`、`timeoutCache` / `naturalCache`) と同じ規則で行う。共有の範囲と、既存と変える点は 4.7.1。TCP フラグはフィールドになくても持つので、`naturalCache` の FIN と RST は働く。
+
+### 4.7.1 期限切れの共有範囲
+
+今の期限切れの仕組み (`src/expire.rs`、`src/capture.rs`、`src/stats.rs`) を読んで、型に依存する部分を調べた。
+
+【確認】
+
+| 部分 | 内容 | `Flow` / `FlowKey` への依存 |
+|---|---|---|
+| 順序の構造 | `BTreeMap<ExpiryKey, Arc<FlowKey>>`。`ExpiryKey` は期限の秒と `flow_seq`。`expires_at` が 0 なら、すぐに期限切れ | キーの型だけ |
+| 次の期限 (`next_expire`) | `expiry_interval` で丸め、`poll()` の待ち時間にする | なし (キューだけ) |
+| 走査 (`scan_expiries`) | 先頭から期限切れを取り出す。モード (Normal、All、Forced)、`-a` のときの現在時刻、`-I` の起動時刻の再設定 | 取り出したあとの処理が依存する: `flows` から削除、`update_statistics`、`send_flows(&[&Flow])`、`-M` のスレッドへの `Vec<Flow>` |
+| 強制 (`force_expire`、`expire_over_limit`) | 先頭から N 件の `expires_at` を 0 にして、走査し直す。`maxFlows` を超えたときに使う | `flows` の `Flow` に `expiry_key`、`expiry_reason`、`flow_end_reason` を書く |
+| 期限の計算 (`update_flow_expiry`) | `maximum_lifetime`、`octets > 2^31`、TCP の RST (どちらかの方向) と FIN (両方向)、UDP、ICMP、一般のタイムアウト | `octets[2]`、`tcp_flags[2]`、`key.protocol`、時刻 |
+| 統計 (`update_statistics`) | 期限切れの理由別の数と、プロトコル別の統計 | `key.protocol`、`octets[2]`、`packets[2]` |
+| タイムアウトの設定 | `FlowTrackParameters` の `tcp_timeout`、`maximum_lifetime`、`max_flows` など | なし (数値だけ) |
+
+`tracker.expiries` を直接触るのは、`capture.rs` が 3 か所、`stats.rs` が 1 か所、`bin/rsoftflowd.rs` が 1 か所 (`clear`)。
+
+【案】キューだけを共有する。
+
+- 共有する: `ExpiryKey`、`ExpiryReason`、`ExpireMode`、`FlowTrackParameters` のタイムアウトと `max_flows`、flowEndReason の定数。
+- Layout のために新しく作る: 型に依存しない `ExpiryQueue<K>` (順序の構造、走査、強制、次の期限。`expire.rs` と同じ規則で書く)。Layout のフローの期限の計算、統計、エクスポート。
+- 既存の経路は変えない。4h で `ExpiryQueue` に移すか、4i で消す。
+- 理由: 既存の関数を型について総称化すると、測定して調整した `flow_cb` の経路 (`move_expiry` を `inline(never)` にしているなど) と、4g の一致の対象になる動作に手を入れることになる。同じ規則で書いた新しいキューに、既存の `BTreeMap` と同じ操作列を与えて、取り出す順序と理由が一致することを差分テストで確かめるほうが、危険が小さい。
+
+Layout で既存と変える点 【案】:
+
+1. **FIN**: 既存は両方向の FIN がそろったとき。`Uni` は 1 方向しか見ないので、自分の向きの FIN で `tcp.fin` の待ちに入る。`Bi` は今のとおり両方向。RST はどちらの向きでも。
+2. **大きすぎるカウンタ**: 既存は `octets > 2^31` で、すぐ期限切れ (reason は OverBytes、flowEndReason は 5)。Layout は、カウンタがフィールドの長さの範囲の半分 (`2^(8L-1)`、L は長さ) を超えたら、同じように期限切れにする。8 オクテットでは起こらない。
+3. **プロトコル別のタイムアウト**: 既存は `key.protocol` で選ぶ。Layout は、protocolIdentifier がキーでなくても、フローの最初のパケットのプロトコルと TCP フラグを内部に持ち、`-t` のタイムアウトを同じように選ぶ。
+4. **統計**: プロトコル別の統計は、Layout に protocolIdentifier のフィールドがあるときだけ。理由別の数などは同じ。
+5. **`-M` のスレッド**: `Vec<Flow>` を受け取る。Layout のフローを送れるようにするのは 4g で、4f では `--config` と `-M` の併用をエラーにする。
+6. **`flow_lookup=hash`** (衝突で先のフローを期限切れにする C の動作): `FlowKey` のハッシュに依存する。Preset の一致 (4g) で、同じハッシュを Preset のキーの値から作れるかを確認する。作れなければ、このモードだけ 4h の対象から外す。
 
 ### 4.8 エクスポート (F6)
 
@@ -167,7 +201,7 @@ goflowd の README の IE は、すべて含まれる。
 | 4a | 生成スクリプトと `src/ie` (表と検索) | 件数、名前と番号の往復、`filterMatch` の 39 件が表にあること |
 | 4b | 値の取り出しと、方向のある Key Field の対 | 項目ごとに、パケットの値と期待値 |
 | 4c | `cacheLayout` の検査 (Reverse IE と `Bi` の規則を含む) | 4.3 と 4.6 の規則ごとのエラー |
-| 4d | フローテーブルと集計 (`Uni`、`Bi`)、期限切れ | 集計の規則、`maxFlows`、タイムアウト |
+| 4d | フローテーブルと集計 (`Uni`、`Bi`)、`ExpiryQueue`、期限切れ | 集計の規則、`maxFlows`、タイムアウト、`ExpiryQueue` と既存の `BTreeMap` の差分テスト |
 | 4e | Template と Data Record (`Split`、`Single`、Reverse PEN) | バイト列 |
 | 4f | `--config` の接続、警告、統計 | pcap を読んで出力を確認 |
 | 4g | Preset の Layout と、今の経路との一致テスト | 同じ pcap で出力が一致 |
@@ -184,4 +218,7 @@ goflowd の README の IE は、すべて含まれる。
 
 ## 7. 決めること
 
-今はありません。4g の一致テストの結果を見て、4h と 4i の扱いを決めます。
+1. 期限切れは、キューだけを共有する案 (4.7.1) でよいか。既存の関数を総称化する案は、4h で既存の経路を `ExpiryQueue` に移すときに再検討できる。
+2. `Uni` の FIN は、自分の向きの FIN で `tcp.fin` の待ちに入る案 (4.7.1 の 1) でよいか。
+
+4g の一致テストの結果を見て、4h と 4i の扱いを決めます。
