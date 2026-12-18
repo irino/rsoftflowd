@@ -96,8 +96,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | ID | 項目 | 現状と残り | 状態 |
 |---|---|---|---|
 | D1 | `selectAll`、`sampCountBased`、`sampTimeBased`、`sampRandOutOfN`、`sampUniProb` | `src/selector` | 済 |
-| D2 | `filterMatch` | 主な IE に対応。`ieEnterpriseNumber` が 0 でないものは未対応 | 済 (一部) |
-| D3 | `filterHash` | `digestOutput` は未対応 (PSAMP の Packet Report が必要、E1) | 済 (一部) |
+| D2 | `filterMatch` | 主要 IE に対応 (DSCP、precedence、UDP/TCP 別ポート、`post*` などの別名、`fragmentIdentification`、最外層の `vlanId`、ICMP type/code、`:` または `-` 区切りの MAC アドレス)。`ieName` と `ieId` の両方がある場合は一致すれば許容。`protocolIdentifier` は u8 またはプロトコル名 (`+6`) を許容し空白はトリムしない。`ieEnterpriseNumber` が 0 でないものは未対応 | 済 (一部) |
+| D3 | `filterHash` | IPv4 フラグとフラグメントオフセットをワイヤ上の 2 バイトのままハッシュ入力に使用 (RFC 5475 IPSX 32〜63ビット)、`ipPayloadSize` より短いパケットは不採用、VLAN の有無にかかわらず一致させ MPLS フレームも選択対象に含める。`digestOutput` は未対応 (PSAMP の Packet Report が必要、E1) | 済 (一部) |
 | D4 | Selector の直列適用 (設定順) | `SelectionProcess::select` | 済 |
 | D5 | Selector の統計 (`packetsObserved`、`packetsDropped`) | 数えているが、出力していない | 部品あり |
 

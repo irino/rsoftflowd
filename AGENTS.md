@@ -52,6 +52,7 @@
   Types follow Rust style (`struct FLOW` becomes `Flow`).
   The name of the C/C++ original is to be kept in the rustdoc comment (an `Original:` section).
 - `unsafe` is prohibited (R7 in `doc/DIFFERENCES-FROM-C.en.md`). As a general rule, the use of `unsafe` code is prohibited. If it must be used due to a lack of alternatives, it should be localized (e.g., in a file named `unsafe.rs`).
+- Dead code: Remove unimplemented items instead of leaving them.
 - 
 ## Git
 - Commit message: English, Follow Conventional Commits format. The subject line must follow the format `<type>: rsoftflowd: <subject>` (e.g., `fix: rsoftflowd: fix clippy warnings`), followed by a blank line and a concise body describing the changes if useful.

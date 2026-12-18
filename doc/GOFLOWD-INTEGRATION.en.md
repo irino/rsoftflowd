@@ -98,8 +98,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | ID | Item | Present state and remaining work | State |
 |---|---|---|---|
 | D1 | `selectAll`, `sampCountBased`, `sampTimeBased`, `sampRandOutOfN`, `sampUniProb` | `src/selector` | done |
-| D2 | `filterMatch` | The main IEs; a non-zero `ieEnterpriseNumber` is not supported | done (partly) |
-| D3 | `filterHash` | `digestOutput` is not supported (it needs PSAMP Packet Reports, E1) | done (partly) |
+| D2 | `filterMatch` | Main IEs supported (aliases like DSCP, precedence, separate UDP/TCP ports, `post*`; `fragmentIdentification`; `vlanId` as outermost tag; ICMP type/code; MAC addresses with `:` or `-`). If both `ieName` and `ieId` are present, allow if they match. `protocolIdentifier` supports u8 or protocol names (`+6`), no whitespace trimming. Non-zero `ieEnterpriseNumber` not supported | done (partly) |
+| D3 | `filterHash` | Uses raw 2 bytes of IPv4 flags and fragment offset (RFC 5475 IPSX bits 32-63), checks packet payload length against `ipPayloadSize`, matches regardless of VLAN presence including MPLS frames. `digestOutput` not supported (needs PSAMP Packet Reports, E1) | done (partly) |
 | D4 | Selectors in series, in the order of the configuration | `SelectionProcess::select` | done |
 | D5 | Selector statistics (`packetsObserved`, `packetsDropped`) | Counted, not shown | part |
 
