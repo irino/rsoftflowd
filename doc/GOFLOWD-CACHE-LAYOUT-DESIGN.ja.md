@@ -114,6 +114,18 @@ Preset の順方向を今のままにするのは、出力を変えないため�
 
 goflowd の README の IE は、すべて含まれる。
 
+値が取れない条件 (`src/layout/extract.rs`。値が取れないパケットは、キーのフィールドなら測らない):
+
+- アドレスは、IPv4 のもの (8、12) は IPv4 のパケットだけ、IPv6 のもの (27、28、31、193) は IPv6 のパケットだけ。
+- ポート (7、11) は、TCP、UDP、DCCP、SCTP のヘッダを読んだパケットだけ。180、181 は UDP、182、183 は TCP だけ。ヘッダのない断片や、ヘッダが途中で切れたパケットにはない。
+- ICMP の type と code (32、139、176〜179) は、ICMP か ICMPv6 のヘッダを読んだパケットだけ。
+- fragmentIdentification (54) は、IPv4 の Identification か、IPv6 の Fragment ヘッダの Identification。Fragment ヘッダのない IPv6 は 0 (`ParsedPacket::frag_id` のとおり)。
+- MAC アドレス (56、57) は常にあるが、リンク層が Ethernet でないときは 0。`ParsedPacket` では区別できない。
+- vlanId (58) は、一番内側のタグの VLAN ID。タグのないフレームは 0 (今のオプションのフローと同じ)。
+- tcpControlBits (6) は、TCP パケットのフラグ。フローの OR は Cache が作る。
+
+方向のある Key Field の対 (8 と 12、27 と 28、7 と 11、180 と 181、182 と 183、56 と 57) は `src/layout/pairs.rs` にある。
+
 ### 4.6 Layout の検査 (F2、F3、F4)
 
 - `ieName` と `ieId` の両方があるときは、表で一致すること。どちらもなければエラー。

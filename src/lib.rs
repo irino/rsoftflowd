@@ -17,6 +17,7 @@ pub mod exporter;
 pub mod flow;
 pub mod format;
 pub mod ie;
+pub mod layout;
 pub mod netsock;
 pub mod opts;
 pub mod packet_parser;

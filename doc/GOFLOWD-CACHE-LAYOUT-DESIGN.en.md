@@ -164,6 +164,26 @@ supported".
 
 All the IEs in the README of goflowd are included.
 
+When a value is missing (`src/layout/extract.rs`; a packet without the value of a key field is
+not measured):
+
+- An IPv4 address (8, 12) is of an IPv4 packet only, and an IPv6 one (27, 28, 31, 193) of an IPv6
+  packet only.
+- A port (7, 11) is of a packet whose TCP, UDP, DCCP or SCTP header was read; 180 and 181 are of
+  UDP only, 182 and 183 of TCP only.  A fragment without the header or a cut header has none.
+- The type and code of ICMP (32, 139, 176 to 179) are of a packet whose ICMP or ICMPv6 header
+  was read.
+- fragmentIdentification (54) is the Identification of IPv4, or that of the IPv6 Fragment
+  header; 0 for IPv6 without the header (as `ParsedPacket::frag_id` says).
+- The MAC addresses (56, 57) are always there, and 0 when the link layer is not Ethernet;
+  `ParsedPacket` cannot tell the two cases apart.
+- vlanId (58) is the VLAN id of the innermost tag, 0 for an untagged frame (as the flows of the
+  options have it).
+- tcpControlBits (6) is the flags of a TCP packet; the OR over a flow is made by the Cache.
+
+The pairs of directional Key Fields (8 and 12, 27 and 28, 7 and 11, 180 and 181, 182 and 183,
+56 and 57) are in `src/layout/pairs.rs`.
+
 ### 4.6 Checking a Layout (F2, F3, F4)
 
 - When both `ieName` and `ieId` are given, they have to be the same entry of the table; when
