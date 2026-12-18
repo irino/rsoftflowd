@@ -4,5 +4,6 @@
 //! The Cache Layout of a configuration file: which Information Elements a Cache has, and which
 //! of them are the flow key (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`).
 
+pub mod compile;
 pub mod extract;
 pub mod pairs;

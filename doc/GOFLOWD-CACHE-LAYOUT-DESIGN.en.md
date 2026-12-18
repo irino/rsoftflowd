@@ -26,7 +26,7 @@ Caches (step 5), `immediateCache` and `permanentCache` (step 7).
 | Reduced-size encoding | Not for a field with `isFlowKey`; allowed for non-key fields |
 | Non-key IEs taken from packets | Except times and counters, the value of the first packet is exported |
 | Table of IEs | Generated before the build; updated by hand |
-| Bidirectional flows | The Preset is bidirectional.  `ieEnterpriseNumber` is 0 in RFC 6728, but the Reverse PEN (29305) is allowed and is how bidirectional flows are expressed (an extension) |
+| Bidirectional flows | The Preset is bidirectional.  RFC 6728 defines a field with `ieEnterpriseNumber` 29305 as a Reverse IE, and says that the Cache MUST follow RFC 5103.  This is how bidirectional flows are expressed |
 | Direction of a Biflow | In the cache the direction is decided by comparing values (one lookup).  The Initiator (the side of the first packet) is kept in the flow, and the forward direction is decided at export |
 | Moving to the new path and removing the present one | Decided after the result of the equality test of 4g |
 
@@ -120,22 +120,25 @@ the reversed key.
 - A flow whose sides cannot be told apart (the same address and port at both ends) treats every
   packet as side 0.  The reverse values stay 0.
 
-### 4.3 The Reverse IE extension (F8)
+### 4.3 Reverse IEs (F8)
+
+The YANG model of RFC 6728 says that a field with `ieEnterpriseNumber` 29305 is a Reverse IE, and
+that `isFlowKey` is not available for it (confirmed).
 
 A `cacheField` with `ieEnterpriseNumber` 29305 and the `ieId` of the forward IE (or the name of
 the forward IE in `ieName`) is the IE of the reverse direction (RFC 5103).
 
 - Only non-key IEs have a reverse: counters (1, 2), tcpControlBits (6), and the IEs that export
   the value of the first packet (5 and so on).  A time IE and flowEndReason (136) are one for the
-  whole Biflow, so they have no reverse.
+  whole Biflow, so they have no reverse.  The IEs of the pairs of directional Key Fields (below) have none either, as they overlap the keys.
 - With `isFlowKey` it is an error.
 - A Layout with one Reverse IE or more is `Bi` / `Single`.
 - The keys of `Bi` are given as pairs of directional Key Fields: (8, 12), (27, 28), (7, 11),
   (180, 181), (182, 183), (56, 57).  One side alone is an error.  A key that has the same value
-  in the reverse direction (4, 60 and so on) can be used as it is.  A key whose value changes in
+  in the reverse direction (4, 58, 60) can be used as it is.  A key whose value changes in
   the reverse direction (the type and code of ICMP, ipClassOfService, flowLabelIPv6,
-  fragmentIdentification and so on) is an error in `Bi`.  This list is fixed in 4c against the
-  text of RFC 5103.
+  fragmentIdentification and so on) is an error in `Bi`.  This list is in `src/layout/compile.rs`; it has not been compared with the text of RFC 5103 yet
+  (section 6).
 - The template carries the Enterprise bit and 29305, as the present `-b` does (`REVERSE_PEN`).
 - Later, `biflowDirection` (section 6.3 of RFC 5103) can be exported as a non-key.  It is not
   part of this work.
@@ -256,7 +259,7 @@ the existing tests are the means to check it.
 ## 6. Not checked yet
 
 - The details of the text of RFC 5103: the assignment of directions in section 5, and which IEs
-  have a Reverse in section 6.  They are checked in 4c, and 4.3 is corrected.
+  have a Reverse in section 6.  They are compared with the lists implemented in 4c (the IEs that can have a Reverse, the keys of `Bi`), and 4.3 is corrected.
 - Whether the new IANA registry has IEs whose type or name differs from the 2019 version.  The
   generating script will show it.
 - The details of the rule that expires a flow before a reduced-size counter overflows (RFC 7011

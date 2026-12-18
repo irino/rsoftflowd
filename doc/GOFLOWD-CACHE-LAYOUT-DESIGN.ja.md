@@ -22,7 +22,7 @@ English: [GOFLOWD-CACHE-LAYOUT-DESIGN.en.md](GOFLOWD-CACHE-LAYOUT-DESIGN.en.md)
 | Reduced-size encoding | `isFlowKey` のあるフィールドには使わない。キーでないフィールドには使える |
 | キー以外のパケット由来の IE | 時間とカウンタ以外は、最初のパケットの値を出す |
 | IE の表 | ビルド前に生成し、更新は手動 |
-| 双方向 | Preset は双方向で扱う。RFC 6728 では `ieEnterpriseNumber` は 0 だが、Reverse PEN (29305) は許し、これで双方向を表現する (拡張) |
+| 双方向 | Preset は双方向で扱う。RFC 6728 は `ieEnterpriseNumber` が 29305 のフィールドを Reverse IE と定め、Cache は RFC 5103 に従うこと (MUST) としている。これで双方向を表現する |
 | Biflow の向き | キャッシュの中では、値の大小で向きを決める (検索は 1 回)。Initiator (最初のパケットの側) はフローに持ち、エクスポートのときに順方向を決める |
 | 今の経路の切り替えと削除 | 4g の一致テストの結果を見てから決める |
 
@@ -85,14 +85,16 @@ Preset の順方向を今のままにするのは、出力を変えないため�
 - Preset は、今のとおり側 0 (小さい側) を順方向にして、`initiator` は使わない。
 - すべて同じ値で側が決まらないフロー (同じアドレスとポートの間) は、すべてのパケットを側 0 として扱う。逆方向の値は 0 のまま。
 
-### 4.3 Reverse IE の拡張 (F8)
+### 4.3 Reverse IE (F8)
+
+RFC 6728 の YANG は、`ieEnterpriseNumber` が 29305 のフィールドを Reverse IE とし、`isFlowKey` を使えないとしている 【確認】。
 
 `cacheField` に、`ieEnterpriseNumber` = 29305 と、順方向の IE と同じ `ieId` (または `ieName` に順方向の名前) を指定すると、逆方向の IE になる (RFC 5103)。
 
-- 逆方向にできるのは、キーでない IE: カウンタ (1、2)、tcpControlBits (6)、最初のパケットの値を出す IE (5 など)。時間の IE と flowEndReason (136) は、Biflow 全体で 1 つなので、逆方向を作れない。
+- 逆方向にできるのは、キーでない IE: カウンタ (1、2)、tcpControlBits (6)、最初のパケットの値を出す IE (5 など)。時間の IE と flowEndReason (136) は、Biflow 全体で 1 つなので、逆方向を作れない。方向のある Key Field の対 (下記) の IE も、キーと重なるので作れない。
 - `isFlowKey` と併用するとエラー。
 - Reverse IE が 1 つでもあると、その Layout は `Bi` / `Single` になる。
-- `Bi` のキーは、方向のある Key Field を対にして指定する: (8, 12)、(27, 28)、(7, 11)、(180, 181)、(182, 183)、(56, 57)。片側だけはエラー。逆方向のパケットでも同じ値になるキー (4、60 など) は、そのまま使える。逆方向で値が変わるキー (ICMP の type と code、ipClassOfService、flowLabelIPv6、fragmentIdentification など) は、`Bi` ではエラー。この一覧は、4c で RFC 5103 の本文と合わせて確定する。
+- `Bi` のキーは、方向のある Key Field を対にして指定する: (8, 12)、(27, 28)、(7, 11)、(180, 181)、(182, 183)、(56, 57)。片側だけはエラー。逆方向のパケットでも同じ値になるキー (4、58、60) は、そのまま使える。逆方向で値が変わるキー (ICMP の type と code、ipClassOfService、flowLabelIPv6、fragmentIdentification など) は、`Bi` ではエラー。この一覧は `src/layout/compile.rs` にあり、RFC 5103 の本文との照合はまだである (6 章)。
 - テンプレートでは、Enterprise ビットと 29305 を付ける。今の `-b` の符号化 (`REVERSE_PEN`) と同じ。
 - 将来、`biflowDirection` (RFC 5103 の 6.3 節) を非キーとして出せるようにする。今回は含めない。
 
@@ -174,7 +176,7 @@ goflowd の README の IE は、すべて含まれる。
 
 ## 6. 未確認の点
 
-- RFC 5103 の本文の細部: 5 章の方向の割り当て、6 章のどの IE に Reverse があり、どの IE にないか。4c で確認して、4.3 を直す。
+- RFC 5103 の本文の細部: 5 章の方向の割り当て、6 章のどの IE に Reverse があり、どの IE にないか。4c で実装した一覧 (Reverse にできる IE、`Bi` のキー) と照合して、4.3 を直す。
 - 新しい IANA のレジストリで、型や名前が 2019 年版から変わった IE があるかどうか。生成スクリプトで確認する。
 - Reduced-size のカウンタをあふれる前に期限切れにする規則の細部 (RFC 7011 6.2 節)。
 - 時刻の IE の NetFlow v9 での符号化。v9 の時刻は、相対の 21 と 22 に限る案だが、確認していない。
