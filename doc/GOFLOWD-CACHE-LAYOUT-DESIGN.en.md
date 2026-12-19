@@ -137,7 +137,7 @@ the forward IE in `ieName`) is the IE of the reverse direction (RFC 5103).
   (180, 181), (182, 183), (56, 57).  One side alone is an error.  A key that has the same value
   in the reverse direction (4, 58, 60) can be used as it is.  A key whose value changes in
   the reverse direction (the type and code of ICMP, ipClassOfService, flowLabelIPv6,
-  fragmentIdentification and so on) is an error in `Bi`.  This list is in `src/layout/compile.rs`; it has not been compared with the text of RFC 5103 yet
+  fragmentIdentification and so on) is an error in `Bi`.  This list is in `src/cache/compile.rs`; it has not been compared with the text of RFC 5103 yet
   (section 6).
 - The template carries the Enterprise bit and 29305, as the present `-b` does (`REVERSE_PEN`).
 - Later, `biflowDirection` (section 6.3 of RFC 5103) can be exported as a non-key.  It is not
@@ -167,7 +167,7 @@ supported".
 
 All the IEs in the README of goflowd are included.
 
-When a value is missing (`src/layout/extract.rs`; a packet without the value of a key field is
+When a value is missing (`src/cache/extract.rs`; a packet without the value of a key field is
 not measured):
 
 - An IPv4 address (8, 12) is of an IPv4 packet only, and an IPv6 one (27, 28, 31, 193) of an IPv6
@@ -185,7 +185,7 @@ not measured):
 - tcpControlBits (6) is the flags of a TCP packet; the OR over a flow is made by the Cache.
 
 The pairs of directional Key Fields (8 and 12, 27 and 28, 7 and 11, 180 and 181, 182 and 183,
-56 and 57) are in `src/layout/pairs.rs`.
+56 and 57) are in `src/cache/pairs.rs`.
 
 ### 4.6 Checking a Layout (F2, F3, F4)
 

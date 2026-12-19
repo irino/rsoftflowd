@@ -4,9 +4,9 @@
 //! Flow table and aggregation for Cache Layouts (`Uni` and `Bi`), including reduced-size
 //! counter overflow checks and expiry management.
 
+use crate::cache::compile::TableMode;
+use crate::cache::queue::ExpiryQueue;
 use crate::common::{ExpiryKey, ExpiryReason, FlowTrackParameters, TimeVal};
-use crate::layout::compile::TableMode;
-use crate::layout::queue::ExpiryQueue;
 use std::collections::HashMap;
 
 /// A flow tracked under a Cache Layout.

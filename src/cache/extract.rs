@@ -129,8 +129,8 @@ pub fn extract(id: u16, packet: &ParsedPacket) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::pairs::PAIRS;
     use crate::ie;
-    use crate::layout::pairs::PAIRS;
 
     fn ipv4_tcp() -> ParsedPacket {
         ParsedPacket {

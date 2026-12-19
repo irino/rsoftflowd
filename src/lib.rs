@@ -5,6 +5,7 @@
 extern crate libc;
 extern crate nix;
 
+pub mod cache;
 pub mod capture;
 pub mod cli_errors;
 pub mod collector;
@@ -17,7 +18,6 @@ pub mod exporter;
 pub mod flow;
 pub mod format;
 pub mod ie;
-pub mod layout;
 pub mod netsock;
 pub mod opts;
 pub mod packet_parser;

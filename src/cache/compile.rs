@@ -4,10 +4,10 @@
 //! Checks a `cacheLayout` of a configuration file and makes the [`Layout`] of it
 //! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.3 and 4.6).
 
+use crate::cache::extract::PACKET_IES;
+use crate::cache::pairs::{counterpart, pair_of};
 use crate::config::generated::IpfixCache;
 use crate::ie::{self, Ie};
-use crate::layout::extract::PACKET_IES;
-use crate::layout::pairs::{counterpart, pair_of};
 
 /// The enterprise number of the Reverse Information Elements (RFC 5103).
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;

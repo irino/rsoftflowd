@@ -94,7 +94,7 @@ RFC 6728 の YANG は、`ieEnterpriseNumber` が 29305 のフィールドを Rev
 - 逆方向にできるのは、キーでない IE: カウンタ (1、2)、tcpControlBits (6)、最初のパケットの値を出す IE (5 など)。時間の IE と flowEndReason (136) は、Biflow 全体で 1 つなので、逆方向を作れない。方向のある Key Field の対 (下記) の IE も、キーと重なるので作れない。
 - `isFlowKey` と併用するとエラー。
 - Reverse IE が 1 つでもあると、その Layout は `Bi` / `Single` になる。
-- `Bi` のキーは、方向のある Key Field を対にして指定する: (8, 12)、(27, 28)、(7, 11)、(180, 181)、(182, 183)、(56, 57)。片側だけはエラー。逆方向のパケットでも同じ値になるキー (4、58、60) は、そのまま使える。逆方向で値が変わるキー (ICMP の type と code、ipClassOfService、flowLabelIPv6、fragmentIdentification など) は、`Bi` ではエラー。この一覧は `src/layout/compile.rs` にあり、RFC 5103 の本文との照合はまだである (6 章)。
+- `Bi` のキーは、方向のある Key Field を対にして指定する: (8, 12)、(27, 28)、(7, 11)、(180, 181)、(182, 183)、(56, 57)。片側だけはエラー。逆方向のパケットでも同じ値になるキー (4、58、60) は、そのまま使える。逆方向で値が変わるキー (ICMP の type と code、ipClassOfService、flowLabelIPv6、fragmentIdentification など) は、`Bi` ではエラー。この一覧は `src/cache/compile.rs` にあり、RFC 5103 の本文との照合はまだである (6 章)。
 - テンプレートでは、Enterprise ビットと 29305 を付ける。今の `-b` の符号化 (`REVERSE_PEN`) と同じ。
 - 将来、`biflowDirection` (RFC 5103 の 6.3 節) を非キーとして出せるようにする。今回は含めない。
 
@@ -116,7 +116,7 @@ RFC 6728 の YANG は、`ieEnterpriseNumber` が 29305 のフィールドを Rev
 
 goflowd の README の IE は、すべて含まれる。
 
-値が取れない条件 (`src/layout/extract.rs`。値が取れないパケットは、キーのフィールドなら測らない):
+値が取れない条件 (`src/cache/extract.rs`。値が取れないパケットは、キーのフィールドなら測らない):
 
 - アドレスは、IPv4 のもの (8、12) は IPv4 のパケットだけ、IPv6 のもの (27、28、31、193) は IPv6 のパケットだけ。
 - ポート (7、11) は、TCP、UDP、DCCP、SCTP のヘッダを読んだパケットだけ。180、181 は UDP、182、183 は TCP だけ。ヘッダのない断片や、ヘッダが途中で切れたパケットにはない。
@@ -126,7 +126,7 @@ goflowd の README の IE は、すべて含まれる。
 - vlanId (58) は、一番内側のタグの VLAN ID。タグのないフレームは 0 (今のオプションのフローと同じ)。
 - tcpControlBits (6) は、TCP パケットのフラグ。フローの OR は Cache が作る。
 
-方向のある Key Field の対 (8 と 12、27 と 28、7 と 11、180 と 181、182 と 183、56 と 57) は `src/layout/pairs.rs` にある。
+方向のある Key Field の対 (8 と 12、27 と 28、7 と 11、180 と 181、182 と 183、56 と 57) は `src/cache/pairs.rs` にある。
 
 ### 4.6 Layout の検査 (F2、F3、F4)
 
