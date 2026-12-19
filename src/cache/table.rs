@@ -16,6 +16,7 @@ use crate::common::{
     ExpiryKey, ExpiryReason, FLOW_END_REASON_ACTIVE_TIMEOUT, FLOW_END_REASON_END_OF_FLOW,
     FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, FlowTrackParameters, TimeVal,
 };
+use crate::expire::ExpireMode;
 use crate::packet_parser::ParsedPacket;
 
 const IPPROTO_ICMP: u8 = 1;
@@ -70,6 +71,8 @@ pub struct LayoutStats {
     pub too_large: u64,
     pub flows_created: u64,
     pub flows_expired: u64,
+    /// The flows that were made due at once because the table was over its limit.
+    pub flows_force_expired: u64,
     /// The flows by the reason of the expiry (`ExpiryReason as usize`).
     pub expired: [u64; 11],
 }
@@ -99,6 +102,21 @@ pub fn largest(length: u16) -> u128 {
         u128::MAX
     } else {
         (1u128 << (8 * u32::from(length))) - 1
+    }
+}
+
+/// The time that the expiry is judged by: the time of the last packet with `-a` (adjust_time),
+/// otherwise the clock.
+///
+/// Original: `scan_expiries()` in `expire.rs`
+pub fn current_sec(param: &FlowTrackParameters) -> u32 {
+    if param.adjust_time && param.last_packet_time.tv_sec > 0 {
+        param.last_packet_time.tv_sec as u32
+    } else {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as u32)
+            .unwrap_or(0)
     }
 }
 
@@ -310,6 +328,90 @@ impl LayoutFlowTable {
         self.stats.packets += 1;
         self.update_expiry(&key, param);
         Outcome::Counted
+    }
+
+    /// Takes the flows that are expired at `now_sec` in `mode` out of the table.
+    ///
+    /// The flows that were expired while a packet was counted come first, then the flows of the
+    /// queue in the order of their events.  A flow that has lived as long as the maximum
+    /// lifetime is counted as such (its flowEndReason is not changed), and with
+    /// `ExpireMode::All` every flow is counted as flushed.
+    ///
+    /// Original: `scan_expiries()` in `expire.rs`
+    pub fn scan(
+        &mut self,
+        mode: ExpireMode,
+        now_sec: u32,
+        param: &FlowTrackParameters,
+    ) -> Vec<LayoutFlow> {
+        let mut out = std::mem::take(&mut self.pending);
+        while let Some((_, key)) = self.expiries.pop_expired(mode, now_sec) {
+            let Some(mut flow) = self.flows.remove(&*key) else {
+                continue;
+            };
+            flow.expiry_key = None;
+            let lifetime = flow.flow_last.tv_sec - flow.flow_start.tv_sec;
+            if param.maximum_lifetime != 0 && lifetime as i32 >= param.maximum_lifetime {
+                flow.expiry_reason = ExpiryReason::MaxLife;
+            }
+            if mode == ExpireMode::All {
+                flow.expiry_reason = ExpiryReason::Flush;
+            }
+            self.stats.flows_expired += 1;
+            self.stats.expired[flow.expiry_reason as usize] += 1;
+            out.push(flow);
+        }
+        out
+    }
+
+    /// Makes the `count` flows that expire first due at once, so that the next scan takes
+    /// them.  Returns how many were made due (fewer than `count` when there are fewer flows).
+    ///
+    /// As `force_expire()` of `expire.rs`, flowEndReason becomes 5 (lack of resources) only with
+    /// `report_lack_of_resources` (`--config` sets it).
+    ///
+    /// Original: `force_expire()` in `expire.rs`
+    pub fn force_expire(&mut self, count: usize, param: &FlowTrackParameters) -> usize {
+        let moved = self.expiries.force_first(count);
+        for (_, new, key) in &moved {
+            if let Some(flow) = self.flows.get_mut(&**key) {
+                flow.expiry_key = Some(*new);
+                flow.expiry_reason = ExpiryReason::Overflows;
+                if param.report_lack_of_resources {
+                    flow.flow_end_reason = FLOW_END_REASON_LACK_OF_RESOURCE;
+                }
+            }
+        }
+        self.stats.flows_force_expired += moved.len() as u64;
+        moved.len()
+    }
+
+    /// Takes the expired flows out, and forces the oldest flows over `max_flows` out too:
+    /// scan, force, and scan again until the table is within the limit.
+    ///
+    /// Original: `expire_over_limit()` in `expire.rs`
+    pub fn expire_over_limit(
+        &mut self,
+        mode: ExpireMode,
+        now_sec: u32,
+        param: &FlowTrackParameters,
+    ) -> Vec<LayoutFlow> {
+        let mut out = Vec::new();
+        loop {
+            out.extend(self.scan(mode, now_sec, param));
+            let max = param.max_flows as usize;
+            if self.flows.len() <= max || self.force_expire(self.flows.len() - max, param) == 0 {
+                break;
+            }
+        }
+        out
+    }
+
+    /// The time in milliseconds until the first flow is due (see `ExpiryQueue::next_expire`).
+    ///
+    /// Original: `next_expire()` in `expire.rs`
+    pub fn next_expire(&self, now_sec: u32, param: &FlowTrackParameters) -> Option<u64> {
+        self.expiries.next_expire(now_sec, param.expiry_interval)
     }
 
     /// Works out when the flow expires, as `update_flow_expiry()` of `expire.rs` does, and moves
@@ -839,5 +941,205 @@ mod tests {
         assert_eq!(flow.expiry_reason, ExpiryReason::MaxLife);
         assert_eq!(flow.flow_end_reason, FLOW_END_REASON_ACTIVE_TIMEOUT);
         consistent(&t);
+    }
+
+    const C: (&str, u16) = ("10.0.0.3", 5555);
+
+    /// Three UDP flows from A, B and C to the same peer, started at 100, 110 and 120.
+    fn three_udp_flows(p: &FlowTrackParameters) -> LayoutFlowTable {
+        let mut t = table(&uni_specs());
+        for (src, secs) in [(A, 100), (B, 110), (C, 120)] {
+            t.process(&packet(17, src, ("10.0.0.9", 53), 0, secs), 60, p);
+        }
+        consistent(&t);
+        t
+    }
+
+    #[test]
+    fn a_scan_takes_the_expired_flows_in_the_order_of_their_events() {
+        let p = param();
+        let mut t = three_udp_flows(&p);
+        // The UDP timeout is 300 s: the first flow is due after 400, the second after 410.
+        assert!(t.scan(ExpireMode::Normal, 400, &p).is_empty());
+        let out = t.scan(ExpireMode::Normal, 411, &p);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].flow_start.tv_sec, 100);
+        assert_eq!(out[1].flow_start.tv_sec, 110);
+        assert!(out.iter().all(|f| f.expiry_key.is_none()));
+        assert_eq!(t.stats.flows_expired, 2);
+        assert_eq!(t.stats.expired[ExpiryReason::Udp as usize], 2);
+        consistent(&t);
+        assert_eq!(t.flows.len(), 1);
+    }
+
+    #[test]
+    fn a_flush_takes_every_flow_and_counts_them_as_flushed() {
+        let p = param();
+        let mut t = three_udp_flows(&p);
+        let out = t.scan(ExpireMode::All, 0, &p);
+        assert_eq!(out.len(), 3);
+        assert!(out.iter().all(|f| f.expiry_reason == ExpiryReason::Flush));
+        assert_eq!(t.stats.expired[ExpiryReason::Flush as usize], 3);
+        assert!(t.flows.is_empty() && t.expiries.is_empty());
+    }
+
+    #[test]
+    fn a_flow_of_the_maximum_lifetime_is_counted_as_such() {
+        let p = FlowTrackParameters {
+            maximum_lifetime: 60,
+            ..param()
+        };
+        let mut t = table(&uni_specs());
+        t.process(&tcp(A, B, 0x10, 100), 60, &p);
+        t.process(&tcp(A, B, 0x10, 160), 60, &p);
+        let out = t.scan(ExpireMode::Normal, 1000, &p);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].expiry_reason, ExpiryReason::MaxLife);
+        // The flowEndReason is the one that the packet left.
+        assert_eq!(out[0].flow_end_reason, FLOW_END_REASON_IDLE_TIMEOUT);
+        assert_eq!(t.stats.expired[ExpiryReason::MaxLife as usize], 1);
+    }
+
+    #[test]
+    fn the_forced_flows_are_scanned_in_every_mode_but_the_others_only_in_normal() {
+        let p = param();
+        let mut t = three_udp_flows(&p);
+        assert_eq!(t.force_expire(1, &p), 1);
+        assert_eq!(t.stats.flows_force_expired, 1);
+        consistent(&t);
+        let out = t.scan(ExpireMode::Forced, 10_000, &p);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].flow_start.tv_sec, 100);
+        assert_eq!(out[0].expiry_reason, ExpiryReason::Overflows);
+        assert_eq!(out[0].flow_end_reason, FLOW_END_REASON_IDLE_TIMEOUT);
+        assert_eq!(t.flows.len(), 2);
+    }
+
+    #[test]
+    fn a_forced_flow_reports_the_lack_of_resources_only_when_asked() {
+        let p = FlowTrackParameters {
+            report_lack_of_resources: true,
+            ..param()
+        };
+        let mut t = three_udp_flows(&p);
+        t.force_expire(1, &p);
+        let out = t.scan(ExpireMode::Forced, 10_000, &p);
+        assert_eq!(out[0].flow_end_reason, FLOW_END_REASON_LACK_OF_RESOURCE);
+    }
+
+    #[test]
+    fn forcing_more_flows_than_there_are_moves_all_of_them() {
+        let p = param();
+        let mut t = three_udp_flows(&p);
+        assert_eq!(t.force_expire(10, &p), 3);
+        assert_eq!(t.next_expire(0, &p), Some(0));
+        consistent(&t);
+    }
+
+    #[test]
+    fn a_packet_of_a_forced_flow_works_out_its_event_again() {
+        let p = param();
+        let mut t = three_udp_flows(&p);
+        t.force_expire(1, &p);
+        t.process(&packet(17, A, ("10.0.0.9", 53), 0, 130), 60, &p);
+        consistent(&t);
+        let flow = t
+            .flows
+            .values()
+            .find(|f| f.flow_start.tv_sec == 100)
+            .unwrap();
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 130 + 300);
+        assert_eq!(flow.expiry_reason, ExpiryReason::Udp);
+        assert_eq!(flow.flow_end_reason, FLOW_END_REASON_IDLE_TIMEOUT);
+        assert!(t.scan(ExpireMode::Forced, 10_000, &p).is_empty());
+    }
+
+    #[test]
+    fn the_flows_over_the_limit_are_forced_out_oldest_first() {
+        let p = FlowTrackParameters {
+            max_flows: 1,
+            ..param()
+        };
+        let mut t = three_udp_flows(&p);
+        let out = t.expire_over_limit(ExpireMode::Normal, 200, &p);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].flow_start.tv_sec, 100);
+        assert_eq!(out[1].flow_start.tv_sec, 110);
+        assert!(
+            out.iter()
+                .all(|f| f.expiry_reason == ExpiryReason::Overflows)
+        );
+        assert_eq!(t.flows.len(), 1);
+        assert_eq!(t.stats.flows_force_expired, 2);
+        assert_eq!(t.stats.expired[ExpiryReason::Overflows as usize], 2);
+        consistent(&t);
+    }
+
+    #[test]
+    fn a_table_within_its_limit_is_not_forced() {
+        let p = param();
+        let mut t = three_udp_flows(&p);
+        assert!(t.expire_over_limit(ExpireMode::Normal, 200, &p).is_empty());
+        assert_eq!(t.stats.flows_force_expired, 0);
+    }
+
+    #[test]
+    fn the_flows_that_overflowed_a_counter_leave_with_the_next_scan_first() {
+        let p = param();
+        let mut t = table(&sized_packets_specs());
+        t.process(&packet(17, A, B, 0, 100), 60, &p);
+        t.process(&packet(17, C, B, 0, 101), 60, &p);
+        // A second packet of the first flow does not fit its one-octet counter.
+        let mut spec_ok = true;
+        for _ in 0..255 {
+            spec_ok &= t.process(&packet(17, A, B, 0, 102), 60, &p) == Outcome::Counted;
+        }
+        assert!(spec_ok);
+        assert_eq!(t.pending.len(), 1);
+        let out = t.scan(ExpireMode::Forced, 0, &p);
+        assert_eq!(out[0].expiry_reason, ExpiryReason::OverBytes);
+        assert_eq!(out[0].packets[0], 255);
+        assert!(t.pending.is_empty());
+        // It was counted when it was made, and is not counted again by the scan.
+        assert_eq!(t.stats.expired[ExpiryReason::OverBytes as usize], 1);
+        assert_eq!(t.stats.flows_expired, 1);
+        consistent(&t);
+    }
+
+    fn sized_packets_specs() -> Vec<FieldSpec> {
+        let mut specs = uni_specs();
+        for spec in &mut specs {
+            if spec.name == "packets" {
+                spec.length = Some(1);
+            }
+        }
+        specs
+    }
+
+    #[test]
+    fn the_next_expiry_is_rounded_up_to_the_interval() {
+        let p = FlowTrackParameters {
+            expiry_interval: 60,
+            ..param()
+        };
+        let mut t = table(&uni_specs());
+        assert_eq!(t.next_expire(0, &p), None);
+        t.process(&packet(17, A, B, 0, 100), 60, &p);
+        // Due at 400, which is rounded up to 420; 999 ms are added as `expire.rs` does.
+        assert_eq!(t.next_expire(300, &p), Some(999 + 120 * 1000));
+        assert_eq!(t.next_expire(500, &p), Some(0));
+    }
+
+    #[test]
+    fn the_time_of_the_expiry_is_the_last_packet_with_adjust_time() {
+        let mut p = param();
+        p.last_packet_time = TimeVal {
+            tv_sec: 12345,
+            tv_usec: 0,
+        };
+        p.adjust_time = true;
+        assert_eq!(current_sec(&p), 12345);
+        p.adjust_time = false;
+        assert!(current_sec(&p) > 1_700_000_000);
     }
 }

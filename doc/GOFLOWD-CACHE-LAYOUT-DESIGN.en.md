@@ -230,7 +230,7 @@ Confirmed:
 | Order | `BTreeMap<ExpiryKey, Arc<FlowKey>>`.  An `ExpiryKey` is the second of the expiry and `flow_seq`.  `expires_at` 0 is "expire at once" | The type of the key only |
 | Next expiry (`next_expire`) | Rounded by `expiry_interval`, and the wait of `poll()` | None (the queue only) |
 | Scan (`scan_expiries`) | Takes the expired entries from the front.  The modes (Normal, All, Forced), the current time with `-a`, resetting the boot time of `-I` | What follows depends on it: removing from `flows`, `update_statistics`, `send_flows(&[&Flow])`, `Vec<Flow>` to the thread of `-M` |
-| Forcing (`force_expire`, `expire_over_limit`) | Sets `expires_at` of the first N entries to 0 and scans again; used when `maxFlows` is exceeded | Writes `expiry_key`, `expiry_reason` and `flow_end_reason` in the `Flow` of `flows` |
+| Forcing (`force_expire`, `expire_over_limit`) | Sets `expires_at` of the first N entries to 0 and scans again; used when `maxFlows` is exceeded | Writes `expiry_key` and `expiry_reason` in the `Flow` of `flows`, and `flow_end_reason` (5) only with `report_lack_of_resources`, which `--config` sets |
 | Computing the expiry (`update_flow_expiry`) | `maximum_lifetime`, `octets > 2^31`, TCP RST (either direction) and FIN (both directions), UDP, ICMP, the general timeout | `octets[2]`, `tcp_flags[2]`, `key.protocol`, times |
 | Statistics (`update_statistics`) | Counts by reason of expiry, and statistics by protocol | `key.protocol`, `octets[2]`, `packets[2]` |
 | Timeout settings | `tcp_timeout`, `maximum_lifetime`, `max_flows` and the like of `FlowTrackParameters` | None (numbers only) |

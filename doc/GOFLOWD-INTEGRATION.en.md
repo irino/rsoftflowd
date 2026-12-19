@@ -111,7 +111,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | E2 | `timeoutCache` | TCP FIN and RST do not end a flow (`-t tcp.rst=0`, `tcp.fin=0`) | done |
 | E3 | `naturalCache` | The end of a TCP connection follows `-t tcp.rst` and `tcp.fin`, with their delay | done |
 | E4 | `permanentCache`, `exportInterval` | No periodic export of flows that stay.  When the cache is full, a new flow is dropped and this is logged (decided).  Not a log line per packet: one when the cache becomes full, and the number dropped in the statistics (proposed) | todo |
-| E5 | `maxFlows` | Overrides `-m`.  As softflowd: when it is exceeded, flows are expired and exported to make room (decided).  With `--config` their flowEndReason is 5 (lack of resources).  It differs from RFC 6728 section 4.3.2 | done |
+| E5 | `maxFlows` | Overrides `-m`.  As softflowd: when it is exceeded, flows are expired and exported to make room (decided).  With `--config` (it sets `report_lack_of_resources`, as `force_expire()` of `expire.rs` needs) their flowEndReason is 5 (lack of resources).  It differs from RFC 6728 section 4.3.2 | done |
 | E6 | `activeTimeout`, `idleTimeout` (seconds, 0 is infinity) | `activeTimeout` is `maxlife`; `idleTimeout` is `tcp`, `udp`, `icmp` and `general`.  When not given, the command line or the softflowd default | done |
 | E7 | State values of a Cache (`activeFlows` and so on) | Goes with the statistics of E8 | out? |
 | E8 | Statistics and control socket output per Cache | One table is assumed now | todo |

@@ -156,7 +156,7 @@ goflowd の README の IE は、すべて含まれる。
 | 順序の構造 | `BTreeMap<ExpiryKey, Arc<FlowKey>>`。`ExpiryKey` は期限の秒と `flow_seq`。`expires_at` が 0 なら、すぐに期限切れ | キーの型だけ |
 | 次の期限 (`next_expire`) | `expiry_interval` で丸め、`poll()` の待ち時間にする | なし (キューだけ) |
 | 走査 (`scan_expiries`) | 先頭から期限切れを取り出す。モード (Normal、All、Forced)、`-a` のときの現在時刻、`-I` の起動時刻の再設定 | 取り出したあとの処理が依存する: `flows` から削除、`update_statistics`、`send_flows(&[&Flow])`、`-M` のスレッドへの `Vec<Flow>` |
-| 強制 (`force_expire`、`expire_over_limit`) | 先頭から N 件の `expires_at` を 0 にして、走査し直す。`maxFlows` を超えたときに使う | `flows` の `Flow` に `expiry_key`、`expiry_reason`、`flow_end_reason` を書く |
+| 強制 (`force_expire`、`expire_over_limit`) | 先頭から N 件の `expires_at` を 0 にして、走査し直す。`maxFlows` を超えたときに使う | `flows` の `Flow` に `expiry_key`、`expiry_reason` を書く。`flow_end_reason` (5) は `report_lack_of_resources` のときだけ書く (`--config` が設定する) |
 | 期限の計算 (`update_flow_expiry`) | `maximum_lifetime`、`octets > 2^31`、TCP の RST (どちらかの方向) と FIN (両方向)、UDP、ICMP、一般のタイムアウト | `octets[2]`、`tcp_flags[2]`、`key.protocol`、時刻 |
 | 統計 (`update_statistics`) | 期限切れの理由別の数と、プロトコル別の統計 | `key.protocol`、`octets[2]`、`packets[2]` |
 | タイムアウトの設定 | `FlowTrackParameters` の `tcp_timeout`、`maximum_lifetime`、`max_flows` など | なし (数値だけ) |
