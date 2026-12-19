@@ -94,12 +94,25 @@ struct Plan {
 }
 
 /// The largest value of an unsigned integer of `length` octets.
-fn largest(length: u16) -> u128 {
+pub fn largest(length: u16) -> u128 {
     if length >= 16 {
         u128::MAX
     } else {
         (1u128 << (8 * u32::from(length))) - 1
     }
+}
+
+/// The non-key fields of `layout` that export the value of the first packet of a side, in
+/// their order in `LayoutFlow::first`.
+pub fn firsts(layout: &Layout) -> Vec<u16> {
+    let mut out = Vec::new();
+    for field in layout.fields.iter().filter(|f| !f.key) {
+        let id = field.ie.id;
+        if !AGGREGATES.contains(&id) && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 impl Plan {
@@ -127,16 +140,13 @@ impl Plan {
         pairs.sort();
         let order = pairs.iter().map(|&(_, a, b)| (a, b)).collect();
 
-        let mut firsts: Vec<u16> = Vec::new();
+        let firsts = firsts(layout);
         let mut octet_limit = u128::MAX;
         let mut packet_limit = u128::MAX;
         for field in layout.fields.iter().filter(|f| !f.key) {
-            let id = field.ie.id;
-            match id {
+            match field.ie.id {
                 1 => octet_limit = octet_limit.min(largest(field.length)),
                 2 => packet_limit = packet_limit.min(largest(field.length)),
-                _ if AGGREGATES.contains(&id) => {}
-                _ if !firsts.contains(&id) => firsts.push(id),
                 _ => {}
             }
         }

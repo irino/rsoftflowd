@@ -5,6 +5,7 @@
 //! of them are the flow key (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`).
 
 pub mod compile;
+pub mod export;
 pub mod extract;
 pub mod pairs;
 pub mod queue;

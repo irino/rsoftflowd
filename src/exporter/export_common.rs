@@ -72,10 +72,18 @@ pub fn ipfix_set_template_refresh(packets: Option<u32>, timeout: Option<u32>) {
 }
 
 /// Whether `timeout` seconds have passed since the templates were sent.
-fn template_timeout_passed() -> bool {
+pub fn template_timeout_passed() -> bool {
     let timeout = IPFIX_TEMPLATE_TIMEOUT.load(Ordering::Relaxed);
     let sent = IPFIX_TEMPLATE_SENT.lock().ok().and_then(|sent| *sent);
     timeout > 0 && sent.is_some_and(|at| at.elapsed().as_secs() >= u64::from(timeout))
+}
+
+/// Records that templates were just sent, resetting the packet countdown and timestamp.
+pub fn templates_were_sent() {
+    set_pkts_until_template(IPFIX_TEMPLATE_INTERVAL.load(Ordering::Relaxed));
+    if let Ok(mut sent) = IPFIX_TEMPLATE_SENT.lock() {
+        *sent = Some(Instant::now());
+    }
 }
 
 pub fn ipfix_resend_template() {
@@ -247,10 +255,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
 
         if get_pkts_until_template() <= 0 || template_timeout_passed() {
             put_templates(&mut packet, &tmpls, bi_flag, version, sp);
-            set_pkts_until_template(IPFIX_TEMPLATE_INTERVAL.load(Ordering::Relaxed));
-            if let Ok(mut sent) = IPFIX_TEMPLATE_SENT.lock() {
-                *sent = Some(Instant::now());
-            }
+            templates_were_sent();
 
             if sp.target.is_loadbalance && sp.target.destinations.len() > 1 {
                 let total_len = packet.len() as u16;
