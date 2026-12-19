@@ -13,7 +13,7 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-const AGGREGATES: [u16; 10] = [1, 2, 6, 21, 22, 136, 150, 151, 152, 153];
+pub(crate) const AGGREGATES: [u16; 10] = [1, 2, 6, 21, 22, 136, 150, 151, 152, 153];
 
 /// The elements of a flow as a whole.  They have no reverse.
 const WHOLE_FLOW: [u16; 7] = [21, 22, 136, 150, 151, 152, 153];

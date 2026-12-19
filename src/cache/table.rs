@@ -1,102 +1,833 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! Flow table and aggregation for Cache Layouts (`Uni` and `Bi`), including reduced-size
-//! counter overflow checks and expiry management.
+//! The flow table of a Cache with a Layout: the key of a flow, the aggregation of its packets
+//! in `Uni` and `Bi` tables, the counters that must not overflow, and the expiry of a flow
+//! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.2.1, 4.7 and 4.7.1).
 
-use crate::cache::compile::TableMode;
-use crate::cache::queue::ExpiryQueue;
-use crate::common::{ExpiryKey, ExpiryReason, FlowTrackParameters, TimeVal};
 use std::collections::HashMap;
+use std::sync::Arc;
 
-/// A flow tracked under a Cache Layout.
+use crate::cache::compile::{AGGREGATES, Layout, TableMode};
+use crate::cache::extract::{Value, extract};
+use crate::cache::pairs::{PAIRS, PairClass};
+use crate::cache::queue::ExpiryQueue;
+use crate::common::{
+    ExpiryKey, ExpiryReason, FLOW_END_REASON_ACTIVE_TIMEOUT, FLOW_END_REASON_END_OF_FLOW,
+    FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, FlowTrackParameters, TimeVal,
+};
+use crate::packet_parser::ParsedPacket;
+
+const IPPROTO_ICMP: u8 = 1;
+const IPPROTO_TCP: u8 = 6;
+const IPPROTO_UDP: u8 = 17;
+const IPPROTO_ICMPV6: u8 = 58;
+const TCP_FIN: u16 = 0x01;
+const TCP_RST: u16 = 0x04;
+
+/// A flow of a Cache with a Layout.
+///
+/// The counters and the values of the first packet are kept for the side 0 and the side 1 of a
+/// `Bi` table (see [`LayoutFlowTable`]); a `Uni` flow has the side 0 only.
 #[derive(Clone, Debug)]
 pub struct LayoutFlow {
+    /// The values of the key fields, in the order of the Layout, in the standard length.  In a
+    /// `Bi` table the directional values are those of the side 0 and then the side 1.
+    pub key: Arc<[u8]>,
     pub flow_seq: u64,
     pub flow_start: TimeVal,
     pub flow_last: TimeVal,
-    /// Counters for side 0 and side 1 (side 1 is 0 for Uni).
-    pub octets: [u64; 2],
-    pub packets: [u64; 2],
-    pub tcp_flags: [u8; 2],
-    pub initiator: u8, // 0 or 1 for Bi, 0 for Uni
+    pub octets: [u128; 2],
+    pub packets: [u128; 2],
+    /// The OR of the TCP flags of the packets of each side.
+    pub tcp_flags: [u16; 2],
+    /// For each side, the values of the first packet of that side, for the non-key fields that
+    /// export it (`LayoutFlowTable::firsts()` gives the Information Element of each place).
+    pub first: [Vec<Option<Value>>; 2],
+    /// The side of the first packet (RFC 5103, Initiator); 0 in a `Uni` table.
+    pub initiator: u8,
     pub expiry_key: Option<ExpiryKey>,
     pub expiry_reason: ExpiryReason,
     pub flow_end_reason: u8,
 }
 
-/// A flow table for a Cache Layout, supporting `Uni` and `Bi` modes, aggregation,
-/// counter overflow check, and `ExpiryQueue`.
+/// What happened to a packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The packet is counted in a flow.
+    Counted,
+    /// The packet has no value for a key field of the Layout, so it is not measured.
+    NotMatching,
+    /// The packet is larger than the counter of the Layout can hold, so it is not measured.
+    TooLarge,
+}
+
+/// The counts of a table.
+#[derive(Clone, Debug, Default)]
+pub struct LayoutStats {
+    pub packets: u64,
+    pub not_matching: u64,
+    pub too_large: u64,
+    pub flows_created: u64,
+    pub flows_expired: u64,
+    /// The flows by the reason of the expiry (`ExpiryReason as usize`).
+    pub expired: [u64; 11],
+}
+
+/// What a Layout says about the table, worked out once.
+#[derive(Debug)]
+struct Plan {
+    mode: TableMode,
+    /// The Information Element of each key field.
+    keys: Vec<u16>,
+    /// The places in `keys` of the two ends of each pair of directional Key Fields.
+    swaps: Vec<(usize, usize)>,
+    /// The same pairs in the order of comparison: addresses, ports, MAC addresses.
+    order: Vec<(usize, usize)>,
+    /// The non-key fields that export the value of the first packet.
+    firsts: Vec<u16>,
+    /// The offset of protocolIdentifier in the key, when it is a key field.
+    protocol_offset: Option<usize>,
+    /// The largest value that the counters of octets and of packets can hold.
+    octet_limit: u128,
+    packet_limit: u128,
+}
+
+/// The largest value of an unsigned integer of `length` octets.
+fn largest(length: u16) -> u128 {
+    if length >= 16 {
+        u128::MAX
+    } else {
+        (1u128 << (8 * u32::from(length))) - 1
+    }
+}
+
+impl Plan {
+    fn new(layout: &Layout) -> Plan {
+        let mut keys = Vec::new();
+        let mut protocol_offset = None;
+        let mut offset = 0;
+        for field in layout.fields.iter().filter(|f| f.key) {
+            if field.ie.id == 4 {
+                protocol_offset = Some(offset);
+            }
+            offset += usize::from(field.ie.ty.standard_length().unwrap_or(0));
+            keys.push(field.ie.id);
+        }
+        let mut pairs: Vec<(PairClass, usize, usize)> = Vec::new();
+        if layout.mode == TableMode::Bi {
+            for pair in &PAIRS {
+                let place = |id| keys.iter().position(|&k| k == id);
+                if let (Some(a), Some(b)) = (place(pair.source), place(pair.destination)) {
+                    pairs.push((pair.class, a, b));
+                }
+            }
+        }
+        let swaps = pairs.iter().map(|&(_, a, b)| (a, b)).collect();
+        pairs.sort();
+        let order = pairs.iter().map(|&(_, a, b)| (a, b)).collect();
+
+        let mut firsts: Vec<u16> = Vec::new();
+        let mut octet_limit = u128::MAX;
+        let mut packet_limit = u128::MAX;
+        for field in layout.fields.iter().filter(|f| !f.key) {
+            let id = field.ie.id;
+            match id {
+                1 => octet_limit = octet_limit.min(largest(field.length)),
+                2 => packet_limit = packet_limit.min(largest(field.length)),
+                _ if AGGREGATES.contains(&id) => {}
+                _ if !firsts.contains(&id) => firsts.push(id),
+                _ => {}
+            }
+        }
+        Plan {
+            mode: layout.mode,
+            keys,
+            swaps,
+            order,
+            firsts,
+            protocol_offset,
+            octet_limit,
+            packet_limit,
+        }
+    }
+}
+
+/// The flow table of a Cache with a Layout.
+///
+/// A `Bi` table keeps both directions of a conversation in one flow.  The side of a packet is
+/// decided by comparing the values of the directional Key Fields, so one lookup is enough: the
+/// side 0 is the one with the lower value (design 4.2.1).  The flow remembers which side the
+/// first packet was on, and the export orients the record by it.
 #[derive(Debug)]
 pub struct LayoutFlowTable {
-    pub mode: TableMode,
-    pub flows: HashMap<Vec<u8>, LayoutFlow>,
-    pub expiries: ExpiryQueue<Vec<u8>>,
-    pub next_flow_seq: u64,
+    plan: Plan,
+    pub flows: HashMap<Arc<[u8]>, LayoutFlow>,
+    pub expiries: ExpiryQueue<Arc<[u8]>>,
+    /// The flows that were expired while a packet was counted, and wait for the next scan.
+    pub pending: Vec<LayoutFlow>,
+    pub stats: LayoutStats,
+    next_flow_seq: u64,
 }
 
 impl LayoutFlowTable {
-    /// Creates a new `LayoutFlowTable` for the given table mode (`Uni` or `Bi`).
-    pub fn new(mode: TableMode) -> Self {
+    pub fn new(layout: &Layout) -> Self {
         LayoutFlowTable {
-            mode,
+            plan: Plan::new(layout),
             flows: HashMap::new(),
             expiries: ExpiryQueue::new(),
+            pending: Vec::new(),
+            stats: LayoutStats::default(),
             next_flow_seq: 1,
         }
     }
 
-    /// Checks if a counter exceeds the reduced-size encoding limit (`2^(8L-1)`),
-    /// using `uint128` comparison to prevent overflow.
-    pub fn check_counter_overflow(val: u64, field_len: usize) -> bool {
-        if field_len == 0 || field_len >= 8 {
-            return false;
-        }
-        let limit = 1u128 << (8 * field_len - 1);
-        u128::from(val) > limit
+    pub fn mode(&self) -> TableMode {
+        self.plan.mode
     }
 
-    /// Updates flow expiry and moves it in the expiry queue.
-    pub fn update_expiry(&mut self, key: &[u8], param: &FlowTrackParameters, now_sec: u32) {
-        if let Some(flow) = self.flows.get_mut(key) {
-            let mut expires_at = now_sec + param.general_timeout as u32;
-            let reason = ExpiryReason::General;
+    /// The Information Element of each place of `LayoutFlow::first`.
+    pub fn firsts(&self) -> &[u16] {
+        &self.plan.firsts
+    }
 
-            if param.maximum_lifetime != 0
-                && (flow.flow_last.tv_sec - flow.flow_start.tv_sec) as i32 > param.maximum_lifetime
-            {
-                expires_at = 0;
-                let _ = reason;
+    /// Which side of a `Bi` table the packet is on: 1 when the source is the higher one.
+    fn side_of(&self, values: &[Value]) -> usize {
+        for &(source, destination) in &self.plan.order {
+            match values[source].cmp(&values[destination]) {
+                std::cmp::Ordering::Less => return 0,
+                std::cmp::Ordering::Greater => return 1,
+                std::cmp::Ordering::Equal => {}
             }
-
-            let new_expiry = ExpiryKey {
-                expires_at,
-                flow_seq: flow.flow_seq,
-            };
-
-            if flow.expiry_key == Some(new_expiry) {
-                return;
-            }
-
-            if let Some(old_expiry) = flow.expiry_key.take() {
-                self.expiries.remove(&old_expiry);
-            }
-            flow.expiry_key = Some(new_expiry);
-            self.expiries.insert(new_expiry, key.to_vec());
         }
+        0
+    }
+
+    /// Counts a packet of `octets` octets in the flow it belongs to.
+    pub fn process(
+        &mut self,
+        packet: &ParsedPacket,
+        octets: u32,
+        param: &FlowTrackParameters,
+    ) -> Outcome {
+        let mut values = Vec::with_capacity(self.plan.keys.len());
+        for &id in &self.plan.keys {
+            let Some(value) = extract(id, packet) else {
+                self.stats.not_matching += 1;
+                return Outcome::NotMatching;
+            };
+            values.push(value);
+        }
+        let octets = u128::from(octets);
+        if octets > self.plan.octet_limit || self.plan.packet_limit == 0 {
+            self.stats.too_large += 1;
+            return Outcome::TooLarge;
+        }
+        let side = if self.plan.mode == TableMode::Bi {
+            self.side_of(&values)
+        } else {
+            0
+        };
+        if side == 1 {
+            for &(a, b) in &self.plan.swaps {
+                values.swap(a, b);
+            }
+        }
+        let mut bytes = Vec::with_capacity(32);
+        for value in &values {
+            value.write(&mut bytes);
+        }
+
+        // A counter must not overflow its field: the flow is expired as it is, and this packet
+        // starts a new one.
+        let overflows = self.flows.get(bytes.as_slice()).is_some_and(|flow| {
+            flow.octets[side] + octets > self.plan.octet_limit
+                || flow.packets[side] + 1 > self.plan.packet_limit
+        });
+        if overflows && let Some(mut flow) = self.flows.remove(bytes.as_slice()) {
+            if let Some(expiry) = flow.expiry_key.take() {
+                self.expiries.remove(&expiry);
+            }
+            flow.expiry_reason = ExpiryReason::OverBytes;
+            flow.flow_end_reason = FLOW_END_REASON_LACK_OF_RESOURCE;
+            self.stats.flows_expired += 1;
+            self.stats.expired[ExpiryReason::OverBytes as usize] += 1;
+            self.pending.push(flow);
+        }
+
+        let key: Arc<[u8]> = match self.flows.get_key_value(bytes.as_slice()) {
+            Some((key, _)) => Arc::clone(key),
+            None => {
+                let key: Arc<[u8]> = Arc::from(bytes);
+                self.flows.insert(
+                    Arc::clone(&key),
+                    LayoutFlow {
+                        key: Arc::clone(&key),
+                        flow_seq: self.next_flow_seq,
+                        flow_start: packet.timestamp,
+                        flow_last: packet.timestamp,
+                        octets: [0, 0],
+                        packets: [0, 0],
+                        tcp_flags: [0, 0],
+                        first: [
+                            vec![None; self.plan.firsts.len()],
+                            vec![None; self.plan.firsts.len()],
+                        ],
+                        initiator: side as u8,
+                        expiry_key: None,
+                        expiry_reason: ExpiryReason::General,
+                        flow_end_reason: FLOW_END_REASON_IDLE_TIMEOUT,
+                    },
+                );
+                self.next_flow_seq += 1;
+                self.stats.flows_created += 1;
+                key
+            }
+        };
+
+        let flow = self.flows.get_mut(&*key).expect("the flow was just made");
+        if flow.packets[side] == 0 {
+            for (place, &id) in self.plan.firsts.iter().enumerate() {
+                flow.first[side][place] = extract(id, packet);
+            }
+        }
+        flow.flow_last = packet.timestamp;
+        flow.octets[side] += octets;
+        flow.packets[side] += 1;
+        if let Some(Value::U16(flags)) = extract(6, packet) {
+            flow.tcp_flags[side] |= flags;
+        }
+        self.stats.packets += 1;
+        self.update_expiry(&key, param);
+        Outcome::Counted
+    }
+
+    /// Works out when the flow expires, as `update_flow_expiry()` of `expire.rs` does, and moves
+    /// its event in the queue.
+    ///
+    /// The timeouts of a protocol, and the end of a TCP connection, are used only when
+    /// protocolIdentifier is a key field: otherwise the protocol of a flow is not known, and
+    /// the general timeout and the maximum lifetime are the only ones.
+    fn update_expiry(&mut self, key: &Arc<[u8]>, param: &FlowTrackParameters) {
+        let protocol = self.plan.protocol_offset.map(|offset| key[offset]);
+        let mode = self.plan.mode;
+        let Some(flow) = self.flows.get_mut(&**key) else {
+            return;
+        };
+        let last = flow.flow_last.tv_sec as u32;
+        let start = flow.flow_start.tv_sec as u32;
+        let mut expires_at = last + param.general_timeout as u32;
+        let mut reason = ExpiryReason::General;
+        flow.flow_end_reason = FLOW_END_REASON_IDLE_TIMEOUT;
+        if param.maximum_lifetime != 0
+            && (flow.flow_last.tv_sec - flow.flow_start.tv_sec) as i32 > param.maximum_lifetime
+        {
+            expires_at = 0;
+            reason = ExpiryReason::MaxLife;
+            flow.flow_end_reason = FLOW_END_REASON_ACTIVE_TIMEOUT;
+        } else if protocol == Some(IPPROTO_TCP) {
+            let rst = (flow.tcp_flags[0] | flow.tcp_flags[1]) & TCP_RST != 0;
+            // A `Bi` flow waits for the FIN of both sides; a `Uni` flow sees one direction, so
+            // its own FIN is the end.
+            let fin = if mode == TableMode::Bi {
+                flow.tcp_flags[0] & flow.tcp_flags[1] & TCP_FIN != 0
+            } else {
+                flow.tcp_flags[0] & TCP_FIN != 0
+            };
+            if rst && param.tcp_rst_timeout > 0 {
+                expires_at = last + param.tcp_rst_timeout as u32;
+                reason = ExpiryReason::TcpRst;
+                flow.flow_end_reason = FLOW_END_REASON_END_OF_FLOW;
+            } else if fin && param.tcp_fin_timeout > 0 {
+                expires_at = last + param.tcp_fin_timeout as u32;
+                reason = ExpiryReason::TcpFin;
+                flow.flow_end_reason = FLOW_END_REASON_END_OF_FLOW;
+            } else if param.tcp_timeout > 0 {
+                expires_at = last + param.tcp_timeout as u32;
+                reason = ExpiryReason::Tcp;
+            }
+        } else if protocol == Some(IPPROTO_UDP) && param.udp_timeout > 0 {
+            expires_at = last + param.udp_timeout as u32;
+            reason = ExpiryReason::Udp;
+        } else if matches!(protocol, Some(IPPROTO_ICMP | IPPROTO_ICMPV6)) && param.icmp_timeout > 0
+        {
+            expires_at = last + param.icmp_timeout as u32;
+            reason = ExpiryReason::Icmp;
+        }
+        if param.maximum_lifetime != 0 && expires_at != 0 {
+            expires_at = expires_at.min(start + param.maximum_lifetime as u32);
+        }
+
+        let new_expiry = ExpiryKey {
+            expires_at,
+            flow_seq: flow.flow_seq,
+        };
+        flow.expiry_reason = reason;
+        // As `update_flow_expiry()`: an event that has not changed stays where it is.
+        if flow.expiry_key == Some(new_expiry) {
+            return;
+        }
+        if let Some(old) = flow.expiry_key.replace(new_expiry) {
+            self.expiries.remove(&old);
+        }
+        self.expiries.insert(new_expiry, Arc::clone(key));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::compile::{FieldSpec, REVERSE_ENTERPRISE_NUMBER, compile};
+
+    const AF_INET: u16 = 2;
+    const AF_INET6: u16 = 10;
+
+    fn field(name: &str, ie_name: &str, key: bool) -> FieldSpec {
+        FieldSpec {
+            name: name.to_string(),
+            ie_name: Some(ie_name.to_string()),
+            is_flow_key: key,
+            ..Default::default()
+        }
+    }
+
+    fn reverse(name: &str, ie_name: &str) -> FieldSpec {
+        FieldSpec {
+            enterprise_number: Some(REVERSE_ENTERPRISE_NUMBER),
+            ..field(name, ie_name, false)
+        }
+    }
+
+    fn sized(mut spec: FieldSpec, length: u16) -> FieldSpec {
+        spec.length = Some(length);
+        spec
+    }
+
+    /// The five-tuple as the key, the counters, and the type of service of the first packet.
+    fn uni_specs() -> Vec<FieldSpec> {
+        vec![
+            field("proto", "protocolIdentifier", true),
+            field("sip", "sourceIPv4Address", true),
+            field("dip", "destinationIPv4Address", true),
+            field("sport", "sourceTransportPort", true),
+            field("dport", "destinationTransportPort", true),
+            field("octets", "octetDeltaCount", false),
+            field("packets", "packetDeltaCount", false),
+            field("tos", "ipClassOfService", false),
+            field("flags", "tcpControlBits", false),
+        ]
+    }
+
+    fn bi_specs() -> Vec<FieldSpec> {
+        let mut specs = uni_specs();
+        specs.push(reverse("roctets", "octetDeltaCount"));
+        specs.push(reverse("rpackets", "packetDeltaCount"));
+        specs.push(reverse("rflags", "tcpControlBits"));
+        specs
+    }
+
+    fn table(specs: &[FieldSpec]) -> LayoutFlowTable {
+        LayoutFlowTable::new(&compile(specs).expect("the Layout is valid"))
+    }
+
+    fn param() -> FlowTrackParameters {
+        FlowTrackParameters {
+            general_timeout: 3600,
+            tcp_timeout: 3600,
+            tcp_rst_timeout: 120,
+            tcp_fin_timeout: 300,
+            udp_timeout: 300,
+            icmp_timeout: 300,
+            maximum_lifetime: 0,
+            ..Default::default()
+        }
+    }
+
+    fn packet(
+        protocol: u8,
+        src: (&str, u16),
+        dst: (&str, u16),
+        tcp_flags: u8,
+        secs: i64,
+    ) -> ParsedPacket {
+        ParsedPacket {
+            af: AF_INET,
+            protocol,
+            src_ip: src.0.parse().unwrap(),
+            dst_ip: dst.0.parse().unwrap(),
+            src_port: src.1,
+            dst_port: dst.1,
+            has_ports: true,
+            tcp_flags,
+            tos: 0,
+            timestamp: TimeVal {
+                tv_sec: secs,
+                tv_usec: 0,
+            },
+            ..Default::default()
+        }
+    }
+
+    fn tcp(src: (&str, u16), dst: (&str, u16), flags: u8, secs: i64) -> ParsedPacket {
+        packet(6, src, dst, flags, secs)
+    }
+
+    /// The table and the queue hold the same flows, and each flow knows its event.
+    fn consistent(table: &LayoutFlowTable) {
+        assert_eq!(table.flows.len(), table.expiries.len());
+        for flow in table.flows.values() {
+            let expiry = flow.expiry_key.expect("a flow has an event");
+            assert_eq!(expiry.flow_seq, flow.flow_seq);
+        }
+    }
+
+    fn only_flow(table: &LayoutFlowTable) -> &LayoutFlow {
+        assert_eq!(table.flows.len(), 1);
+        table.flows.values().next().unwrap()
+    }
+
+    const A: (&str, u16) = ("10.0.0.1", 1234);
+    const B: (&str, u16) = ("10.0.0.2", 80);
 
     #[test]
-    fn test_counter_overflow_check() {
-        assert!(!LayoutFlowTable::check_counter_overflow(
-            (1u64 << 31) - 1,
-            4
-        ));
-        assert!(LayoutFlowTable::check_counter_overflow((1u64 << 31) + 1, 4));
+    fn the_packets_of_a_flow_are_added() {
+        let mut t = table(&uni_specs());
+        let first = ParsedPacket {
+            tos: 0x10,
+            ..tcp(A, B, 0x02, 100)
+        };
+        let second = ParsedPacket {
+            tos: 0x20,
+            ..tcp(A, B, 0x10, 105)
+        };
+        assert_eq!(t.process(&first, 60, &param()), Outcome::Counted);
+        assert_eq!(t.process(&second, 1500, &param()), Outcome::Counted);
+        consistent(&t);
+        let flow = only_flow(&t);
+        assert_eq!(flow.octets, [1560, 0]);
+        assert_eq!(flow.packets, [2, 0]);
+        assert_eq!(flow.tcp_flags, [0x12, 0]);
+        assert_eq!((flow.flow_start.tv_sec, flow.flow_last.tv_sec), (100, 105));
+        // The value of the first packet, not of the last.
+        assert_eq!(t.firsts(), [5]);
+        assert_eq!(flow.first[0], [Some(Value::U8(0x10))]);
+        assert_eq!(flow.initiator, 0);
+        assert_eq!((t.stats.packets, t.stats.flows_created), (2, 1));
+    }
+
+    #[test]
+    fn a_different_key_is_a_different_flow() {
+        let mut t = table(&uni_specs());
+        t.process(&tcp(A, B, 0, 1), 60, &param());
+        t.process(&tcp(("10.0.0.1", 1235), B, 0, 1), 60, &param());
+        t.process(&packet(17, A, B, 0, 1), 60, &param());
+        // The other direction is another flow in a `Uni` table.
+        t.process(&tcp(B, A, 0, 1), 60, &param());
+        assert_eq!(t.flows.len(), 4);
+        consistent(&t);
+    }
+
+    #[test]
+    fn a_packet_without_a_value_of_a_key_is_not_measured() {
+        let mut t = table(&uni_specs());
+        let v6 = ParsedPacket {
+            af: AF_INET6,
+            ..tcp(A, B, 0, 1)
+        };
+        assert_eq!(t.process(&v6, 60, &param()), Outcome::NotMatching);
+        let no_ports = ParsedPacket {
+            has_ports: false,
+            ..tcp(A, B, 0, 1)
+        };
+        assert_eq!(t.process(&no_ports, 60, &param()), Outcome::NotMatching);
+        assert!(t.flows.is_empty() && t.expiries.is_empty());
+        assert_eq!((t.stats.not_matching, t.stats.packets), (2, 0));
+    }
+
+    #[test]
+    fn a_layout_without_a_key_is_one_flow() {
+        let mut t = table(&[field("octets", "octetDeltaCount", false)]);
+        t.process(&tcp(A, B, 0, 1), 100, &param());
+        t.process(&packet(17, B, A, 0, 2), 200, &param());
+        assert_eq!(only_flow(&t).octets, [300, 0]);
+        assert!(only_flow(&t).key.is_empty());
+    }
+
+    #[test]
+    fn both_directions_are_one_flow_in_a_bi_table() {
+        let mut t = table(&bi_specs());
+        assert_eq!(t.mode(), TableMode::Bi);
+        // The side 0 is the lower address, whichever sends first.
+        t.process(&tcp(A, B, 0x02, 1), 60, &param());
+        t.process(&tcp(B, A, 0x12, 2), 100, &param());
+        t.process(&tcp(A, B, 0x10, 3), 40, &param());
+        consistent(&t);
+        let flow = only_flow(&t);
+        assert_eq!(flow.octets, [100, 100]);
+        assert_eq!(flow.packets, [2, 1]);
+        assert_eq!(flow.tcp_flags, [0x12, 0x12]);
+        assert_eq!(flow.initiator, 0);
+        // The key holds the side 0 first: 10.0.0.1:1234 and then 10.0.0.2:80.
+        let mut expected = vec![6, 10, 0, 0, 1, 10, 0, 0, 2];
+        expected.extend(1234u16.to_be_bytes());
+        expected.extend(80u16.to_be_bytes());
+        assert_eq!(&*flow.key, expected.as_slice());
+    }
+
+    #[test]
+    fn the_initiator_is_the_side_of_the_first_packet() {
+        let mut t = table(&bi_specs());
+        t.process(&tcp(B, A, 0x02, 1), 60, &param());
+        t.process(&tcp(A, B, 0x12, 2), 100, &param());
+        let flow = only_flow(&t);
+        // The packets of B, the higher side, are on the side 1, and B sent first.
+        assert_eq!(flow.initiator, 1);
+        assert_eq!(flow.octets, [100, 60]);
+        assert_eq!(flow.first[1].len(), 1);
+    }
+
+    #[test]
+    fn the_ports_decide_when_the_addresses_are_equal() {
+        let mut t = table(&bi_specs());
+        let low = ("10.0.0.1", 1000);
+        let high = ("10.0.0.1", 2000);
+        t.process(&tcp(high, low, 0, 1), 10, &param());
+        t.process(&tcp(low, high, 0, 2), 20, &param());
+        let flow = only_flow(&t);
+        // The lower port is the side 0.
+        assert_eq!(flow.octets, [20, 10]);
+        assert_eq!(flow.initiator, 1);
+        // Equal at both ends: the source is the side 0 for every packet.
+        let mut t = table(&bi_specs());
+        t.process(&tcp(low, low, 0, 1), 10, &param());
+        t.process(&tcp(low, low, 0, 2), 20, &param());
+        assert_eq!(only_flow(&t).octets, [30, 0]);
+    }
+
+    #[test]
+    fn a_non_key_value_is_the_one_of_the_first_packet_of_each_side() {
+        let mut specs = bi_specs();
+        specs.push(reverse("rtos", "ipClassOfService"));
+        let mut t = table(&specs);
+        let a = |tos, secs| ParsedPacket {
+            tos,
+            ..tcp(A, B, 0, secs)
+        };
+        let b = |tos, secs| ParsedPacket {
+            tos,
+            ..tcp(B, A, 0, secs)
+        };
+        t.process(&a(1, 1), 10, &param());
+        t.process(&a(2, 2), 10, &param());
+        t.process(&b(7, 3), 10, &param());
+        t.process(&b(8, 4), 10, &param());
+        let flow = only_flow(&t);
+        assert_eq!(flow.first[0], [Some(Value::U8(1))]);
+        assert_eq!(flow.first[1], [Some(Value::U8(7))]);
+    }
+
+    #[test]
+    fn a_counter_that_would_overflow_expires_the_flow_before_the_packet() {
+        // The octets are in one octet: 255 is the largest.
+        let mut specs = uni_specs();
+        specs[5] = sized(field("octets", "octetDeltaCount", false), 1);
+        let mut t = table(&specs);
+        t.process(&tcp(A, B, 0, 1), 100, &param());
+        t.process(&tcp(A, B, 0, 2), 155, &param());
+        // 255 exactly fits.
+        assert!(t.pending.is_empty());
+        assert_eq!(only_flow(&t).octets, [255, 0]);
+        let seq = only_flow(&t).flow_seq;
+        t.process(&tcp(A, B, 0, 3), 1, &param());
+        consistent(&t);
+        // The flow as it was is expired, and the packet is in a new flow.
+        assert_eq!(t.pending.len(), 1);
+        let old = &t.pending[0];
+        assert_eq!((old.octets, old.packets), ([255, 0], [2, 0]));
+        assert_eq!(old.expiry_reason, ExpiryReason::OverBytes);
+        assert_eq!(old.flow_end_reason, FLOW_END_REASON_LACK_OF_RESOURCE);
+        assert_eq!(old.flow_seq, seq);
+        let new = only_flow(&t);
+        assert_eq!((new.octets, new.packets), ([1, 0], [1, 0]));
+        assert_ne!(new.flow_seq, seq);
+        assert_eq!(new.flow_start.tv_sec, 3);
+        assert_eq!(t.stats.expired[ExpiryReason::OverBytes as usize], 1);
+    }
+
+    #[test]
+    fn a_packet_that_cannot_be_held_is_not_measured() {
+        let mut specs = uni_specs();
+        specs[5] = sized(field("octets", "octetDeltaCount", false), 1);
+        let mut t = table(&specs);
+        assert_eq!(
+            t.process(&tcp(A, B, 0, 1), 256, &param()),
+            Outcome::TooLarge
+        );
+        assert!(t.flows.is_empty());
+        assert_eq!(t.stats.too_large, 1);
+        assert_eq!(t.process(&tcp(A, B, 0, 1), 255, &param()), Outcome::Counted);
+    }
+
+    #[test]
+    fn the_packets_are_counted_up_to_the_limit_of_their_field() {
+        let mut specs = uni_specs();
+        specs[6] = sized(field("packets", "packetDeltaCount", false), 1);
+        let mut t = table(&specs);
+        for secs in 0..255 {
+            t.process(&tcp(A, B, 0, secs), 1, &param());
+        }
+        assert!(t.pending.is_empty());
+        assert_eq!(only_flow(&t).packets, [255, 0]);
+        t.process(&tcp(A, B, 0, 255), 1, &param());
+        assert_eq!(t.pending.len(), 1);
+        assert_eq!(only_flow(&t).packets, [1, 0]);
+    }
+
+    #[test]
+    fn a_counter_does_not_wrap_at_the_size_of_the_largest_field() {
+        let mut t = table(&uni_specs());
+        t.process(&tcp(A, B, 0, 1), 10, &param());
+        let key = Arc::clone(&only_flow(&t).key);
+        // The largest value that eight octets hold, less 5.
+        t.flows.get_mut(&*key).unwrap().octets[0] = u128::from(u64::MAX) - 5;
+        t.process(&tcp(A, B, 0, 2), 5, &param());
+        assert!(t.pending.is_empty());
+        assert_eq!(only_flow(&t).octets[0], u128::from(u64::MAX));
+        t.process(&tcp(A, B, 0, 3), 1, &param());
+        assert_eq!(t.pending.len(), 1);
+        assert_eq!(t.pending[0].octets[0], u128::from(u64::MAX));
+    }
+
+    #[test]
+    fn the_limit_is_the_smaller_of_the_forward_and_the_reverse_field() {
+        let mut specs = bi_specs();
+        let reverse_octets = specs.iter().position(|s| s.name == "roctets").unwrap();
+        specs[reverse_octets] = sized(reverse("roctets", "octetDeltaCount"), 1);
+        let mut t = table(&specs);
+        // Either side may be the forward one at the export, so both are held to 255.
+        assert_eq!(t.process(&tcp(A, B, 0, 1), 255, &param()), Outcome::Counted);
+        t.process(&tcp(A, B, 0, 2), 1, &param());
+        assert_eq!(t.pending.len(), 1);
+    }
+
+    #[test]
+    fn the_end_of_a_tcp_connection_in_a_uni_table() {
+        let mut t = table(&uni_specs());
+        t.process(&tcp(A, B, 0x10, 100), 60, &param());
+        assert_eq!(only_flow(&t).expiry_reason, ExpiryReason::Tcp);
+        assert_eq!(only_flow(&t).expiry_key.unwrap().expires_at, 100 + 3600);
+        // Its own FIN is the end.
+        t.process(&tcp(A, B, 0x11, 101), 60, &param());
+        let flow = only_flow(&t);
+        assert_eq!(flow.expiry_reason, ExpiryReason::TcpFin);
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 101 + 300);
+        assert_eq!(flow.flow_end_reason, FLOW_END_REASON_END_OF_FLOW);
+        // RST wins over FIN.
+        t.process(&tcp(A, B, 0x04, 102), 60, &param());
+        let flow = only_flow(&t);
+        assert_eq!(flow.expiry_reason, ExpiryReason::TcpRst);
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 102 + 120);
+        consistent(&t);
+    }
+
+    #[test]
+    fn the_end_of_a_tcp_connection_in_a_bi_table_needs_both_fins() {
+        let mut t = table(&bi_specs());
+        t.process(&tcp(A, B, 0x11, 100), 60, &param());
+        assert_eq!(only_flow(&t).expiry_reason, ExpiryReason::Tcp);
+        t.process(&tcp(B, A, 0x11, 101), 60, &param());
+        let flow = only_flow(&t);
+        assert_eq!(flow.expiry_reason, ExpiryReason::TcpFin);
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 101 + 300);
+        // RST of either side.
+        let mut t = table(&bi_specs());
+        t.process(&tcp(A, B, 0x10, 100), 60, &param());
+        t.process(&tcp(B, A, 0x04, 101), 60, &param());
+        assert_eq!(only_flow(&t).expiry_reason, ExpiryReason::TcpRst);
+    }
+
+    #[test]
+    fn a_timeout_cache_does_not_end_a_flow_at_the_end_of_a_connection() {
+        // `-t tcp.rst=0` and `tcp.fin=0`, as a timeoutCache sets them.
+        let timeout_cache = FlowTrackParameters {
+            tcp_rst_timeout: 0,
+            tcp_fin_timeout: 0,
+            ..param()
+        };
+        let mut t = table(&uni_specs());
+        t.process(&tcp(A, B, 0x05, 100), 60, &timeout_cache);
+        let flow = only_flow(&t);
+        assert_eq!(flow.expiry_reason, ExpiryReason::Tcp);
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 100 + 3600);
+    }
+
+    #[test]
+    fn the_timeouts_of_a_protocol_are_used_with_a_protocol_key() {
+        let mut t = table(&uni_specs());
+        t.process(&packet(17, A, B, 0, 100), 60, &param());
+        let flow = only_flow(&t);
+        assert_eq!(flow.expiry_reason, ExpiryReason::Udp);
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 100 + 300);
+        let icmp = ParsedPacket {
+            has_ports: false,
+            has_icmp: true,
+            dst_port: 0x0800,
+            ..packet(1, A, B, 0, 100)
+        };
+        let mut specs = uni_specs();
+        specs.retain(|s| !s.name.ends_with("port"));
+        let mut t = table(&specs);
+        t.process(&icmp, 60, &param());
+        assert_eq!(only_flow(&t).expiry_reason, ExpiryReason::Icmp);
+    }
+
+    #[test]
+    fn without_a_protocol_key_only_the_general_timeout_and_the_lifetime_are_used() {
+        let mut specs = uni_specs();
+        specs.retain(|s| s.name != "proto");
+        let mut t = table(&specs);
+        let p = FlowTrackParameters {
+            general_timeout: 77,
+            ..param()
+        };
+        t.process(&tcp(A, B, 0x04, 100), 60, &p);
+        t.process(&packet(17, A, B, 0, 100), 60, &p);
+        for flow in t.flows.values() {
+            assert_eq!(flow.expiry_reason, ExpiryReason::General);
+            assert_eq!(flow.expiry_key.unwrap().expires_at, 100 + 77);
+            assert_eq!(flow.flow_end_reason, FLOW_END_REASON_IDLE_TIMEOUT);
+        }
+        // The maximum lifetime still applies.
+        let p = FlowTrackParameters {
+            maximum_lifetime: 10,
+            ..p
+        };
+        t.process(&tcp(A, B, 0, 105), 60, &p);
+        let flow = t
+            .flows
+            .values()
+            .find(|f| f.flow_last.tv_sec == 105)
+            .unwrap();
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 100 + 10);
+    }
+
+    #[test]
+    fn the_maximum_lifetime_ends_a_flow_at_once_after_it_is_exceeded() {
+        let p = FlowTrackParameters {
+            maximum_lifetime: 60,
+            ..param()
+        };
+        let mut t = table(&uni_specs());
+        t.process(&tcp(A, B, 0x10, 100), 60, &p);
+        // The idle time of 3600 is cut at the end of the lifetime.
+        assert_eq!(only_flow(&t).expiry_key.unwrap().expires_at, 100 + 60);
+        t.process(&tcp(A, B, 0x10, 160), 60, &p);
+        assert_eq!(only_flow(&t).expiry_key.unwrap().expires_at, 160);
+        t.process(&tcp(A, B, 0x10, 161), 60, &p);
+        let flow = only_flow(&t);
+        assert_eq!(flow.expiry_key.unwrap().expires_at, 0);
+        assert_eq!(flow.expiry_reason, ExpiryReason::MaxLife);
+        assert_eq!(flow.flow_end_reason, FLOW_END_REASON_ACTIVE_TIMEOUT);
+        consistent(&t);
     }
 }

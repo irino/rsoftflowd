@@ -27,7 +27,7 @@ pub const PACKET_IES: [u16; 28] = [
 ];
 
 /// The value of an Information Element, in the standard length of its type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
     U8(u8),
     U16(u16),
