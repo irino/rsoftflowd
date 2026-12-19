@@ -6,7 +6,7 @@ use crate::exporter::SendParameter;
 use crate::exporter::export::{ExportCtx, emit_group};
 use crate::exporter::export_template::{build_templates, put_templates};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 pub const IPFIX_SOFTFLOWD_V4_TEMPLATE_ID: u16 = 1024;
@@ -42,6 +42,8 @@ static IPFIX_TEMPLATE_INTERVAL: AtomicI32 = AtomicI32::new(IPFIX_DEFAULT_TEMPLAT
 /// Seconds; 0 means that the templates are not sent again because of time.
 static IPFIX_TEMPLATE_TIMEOUT: AtomicU32 = AtomicU32::new(0);
 static IPFIX_TEMPLATE_SENT: Mutex<Option<Instant>> = Mutex::new(None);
+/// Counts the requests to send the templates again (`ipfix_resend_template()`).
+static IPFIX_RESEND_GENERATION: AtomicU64 = AtomicU64::new(0);
 static IPFIX_MAX_L4_PAYLOAD_SIZE: AtomicUsize =
     AtomicUsize::new(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE);
 
@@ -86,7 +88,23 @@ pub fn templates_were_sent() {
     }
 }
 
+/// The packets between two sends of the templates (see `ipfix_set_template_refresh()`).
+pub fn template_refresh_packets() -> i32 {
+    IPFIX_TEMPLATE_INTERVAL.load(Ordering::Relaxed)
+}
+
+/// The seconds between two sends of the templates, 0 when time does not matter.
+pub fn template_refresh_seconds() -> u32 {
+    IPFIX_TEMPLATE_TIMEOUT.load(Ordering::Relaxed)
+}
+
+/// How many times `ipfix_resend_template()` was called, for a sender that keeps its own state.
+pub fn template_resend_generation() -> u64 {
+    IPFIX_RESEND_GENERATION.load(Ordering::Relaxed)
+}
+
 pub fn ipfix_resend_template() {
+    IPFIX_RESEND_GENERATION.fetch_add(1, Ordering::Relaxed);
     let current = IPFIX_PKTS_UNTIL_TEMPLATE.load(Ordering::Relaxed);
     if current > 0 {
         IPFIX_PKTS_UNTIL_TEMPLATE.store(0, Ordering::Relaxed);

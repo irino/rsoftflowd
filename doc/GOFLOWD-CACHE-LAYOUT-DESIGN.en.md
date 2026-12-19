@@ -265,8 +265,9 @@ What a Layout changes from the present behavior (proposal):
 
 - One Template for each Layout (Template IDs from 256).  A Data Record is encoded in the order
   of the Layout.  `Split` writes a record for each direction.
-- The header, the resending of the Template (`templateRefresh*` of step 2), the Observation
-  Domain ID and the sending are the existing ones.
+- The header, the Observation Domain ID and the sending are the existing ones.  The
+  resending of the Template follows `templateRefresh*` of step 2, but each Layout keeps its own
+  count and time, because each has its own Template.
 - The IE type decides the form of a time IE (`-A` is not used with a configured Layout).
 - NetFlow v1 and v5, and ntopng, take the values of IEs from the flows of the Preset.  They do
   not need a Layout.

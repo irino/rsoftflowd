@@ -16,9 +16,9 @@ use crate::cache::table::{LayoutFlow, firsts, largest};
 use crate::common::FlowTrackParameters;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
-    IPFIX_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID, decrement_pkts_until_template,
-    export_build_flow_header, ipfix_get_max_l4_payload_size, template_timeout_passed,
-    templates_were_sent,
+    IPFIX_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID, export_build_flow_header,
+    ipfix_get_max_l4_payload_size, template_refresh_packets, template_refresh_seconds,
+    template_resend_generation,
 };
 
 /// The first Template ID that a Layout can have (RFC 7011: 256 and up are Data Sets).
@@ -361,7 +361,7 @@ pub struct Message {
     pub to_every_destination: bool,
 }
 
-/// When the Template is sent again (the state is that of `send_ipfix_flows()`).
+/// When the Template is sent again (the rule is that of `send_ipfix_flows()`).
 pub trait TemplateClock {
     /// Whether the next message has the Template.
     fn due(&mut self) -> bool;
@@ -371,28 +371,63 @@ pub trait TemplateClock {
     fn packet_done(&mut self);
 }
 
-/// The clock of the program: `templateRefreshPacket` and `templateRefreshTimeout`.
-pub struct ProgramClock;
+/// The state of the Template of one Layout: `templateRefreshPacket` and
+/// `templateRefreshTimeout`, and a request of `ipfix_resend_template()`.
+///
+/// Each Layout has its own, as each has its own Template: the state of `send_ipfix_flows()`
+/// is that of the one Template set of the command line, so it cannot be shared.  The first
+/// message always has the Template.
+pub struct LayoutClock {
+    /// Messages until the Template is due; at 0 or below it is due.
+    left: i32,
+    sent_at: Option<std::time::Instant>,
+    resend_seen: u64,
+}
 
-impl TemplateClock for ProgramClock {
-    fn due(&mut self) -> bool {
-        template_timeout_passed()
-    }
-    fn sent(&mut self) {
-        templates_were_sent();
-    }
-    fn packet_done(&mut self) {
-        decrement_pkts_until_template();
+impl LayoutClock {
+    pub fn new() -> Self {
+        LayoutClock {
+            left: 0,
+            sent_at: None,
+            resend_seen: template_resend_generation(),
+        }
     }
 }
 
-/// Exports `flows` to the destinations.  Returns the number of messages sent, or -1 when a
+impl Default for LayoutClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TemplateClock for LayoutClock {
+    fn due(&mut self) -> bool {
+        let seconds = template_refresh_seconds();
+        let timed_out = seconds > 0
+            && self
+                .sent_at
+                .is_some_and(|at| at.elapsed().as_secs() >= u64::from(seconds));
+        self.left <= 0 || timed_out || self.resend_seen != template_resend_generation()
+    }
+    fn sent(&mut self) {
+        self.left = template_refresh_packets();
+        self.sent_at = Some(std::time::Instant::now());
+        self.resend_seen = template_resend_generation();
+    }
+    fn packet_done(&mut self) {
+        self.left = self.left.saturating_sub(1);
+    }
+}
+
+/// Exports `flows` to the destinations; `clock` is the state of the Template of this Layout.
+/// Returns the number of messages sent, or -1 when a
 /// message could not be sent.
 pub fn send_layout_flows(
     encoder: &LayoutEncoder,
     flows: &[&LayoutFlow],
     target: &NetflowTarget,
     param: &mut FlowTrackParameters,
+    clock: &mut LayoutClock,
 ) -> i32 {
     static V9_SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     let mut sequence = V9_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
@@ -400,7 +435,7 @@ pub fn send_layout_flows(
     let messages = encoder.build_packets(
         flows,
         param,
-        &mut ProgramClock,
+        clock,
         ipfix_get_max_l4_payload_size(),
         to_every,
         &mut sequence,
@@ -985,5 +1020,38 @@ mod tests {
         let large = LayoutEncoder::new(&layout(&uni_specs()), 256, 9);
         // flowStartMilliseconds is 152.
         assert!(large.is_err());
+    }
+
+    #[test]
+    fn the_first_message_has_the_template_and_the_count_of_messages_decides_the_rest() {
+        let mut clock = LayoutClock::new();
+        assert!(clock.due());
+        clock.sent();
+        for _ in 0..template_refresh_packets() - 1 {
+            clock.packet_done();
+            assert!(!clock.due());
+        }
+        clock.packet_done();
+        assert!(clock.due());
+    }
+
+    #[test]
+    fn a_layout_keeps_its_own_state() {
+        let mut first = LayoutClock::new();
+        let mut second = LayoutClock::new();
+        first.sent();
+        assert!(!first.due());
+        assert!(second.due());
+    }
+
+    #[test]
+    fn a_request_to_send_again_makes_every_template_due() {
+        let mut clock = LayoutClock::new();
+        clock.sent();
+        assert!(!clock.due());
+        clock.resend_seen = clock.resend_seen.wrapping_sub(1);
+        assert!(clock.due());
+        clock.sent();
+        assert!(!clock.due());
     }
 }
