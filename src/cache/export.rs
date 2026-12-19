@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! The Template and the Data Records of a Cache with a Layout
+//! The Template and the Data Records of a Cache that has a `cacheLayout`
 //! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.8).
 //!
-//! [`LayoutEncoder`] makes the Template Record of a Layout and the Data Records of its flows.
-//! [`LayoutEncoder::build_packets`] puts them into IPFIX Messages (or NetFlow v9 Export
-//! Packets) and does not send anything, so that the bytes can be tested; [`send_layout_flows`]
+//! [`CacheEncoder`] makes the Template Record of a Cache and the Data Records of its flows.
+//! [`CacheEncoder::build_packets`] puts them into IPFIX Messages (or NetFlow v9 Export
+//! Packets) and does not send anything, so that the bytes can be tested; [`send_cache_flows`]
 //! sends them.
 
-use crate::cache::compile::{AGGREGATES, Field, Layout, REVERSE_ENTERPRISE_NUMBER, TableMode};
+use crate::cache::compile::{AGGREGATES, Cache, Field, REVERSE_ENTERPRISE_NUMBER, TableMode};
 use crate::cache::extract::Value;
 use crate::cache::pairs::counterpart;
-use crate::cache::table::{LayoutFlow, firsts, largest};
+use crate::cache::table::{CacheFlow, firsts, largest};
 use crate::common::FlowTrackParameters;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
@@ -21,7 +21,7 @@ use crate::exporter::export_common::{
     template_resend_generation,
 };
 
-/// The first Template ID that a Layout can have (RFC 7011: 256 and up are Data Sets).
+/// The first Template ID that a Cache can have (RFC 7011: 256 and up are Data Sets).
 pub const FIRST_TEMPLATE_ID: u16 = 256;
 
 /// The bit of the Information Element identifier that says that an enterprise number follows.
@@ -61,7 +61,7 @@ enum Source {
     Octets,
     Packets,
     TcpFlags,
-    /// The value of the first packet; the place in `LayoutFlow::first`.
+    /// The value of the first packet; the place in `CacheFlow::first`.
     First(usize),
     StartSysUpTime,
     EndSysUpTime,
@@ -80,9 +80,9 @@ struct EncodedField {
     source: Source,
 }
 
-/// The Template and the encoder of the records of one Layout.
+/// The Template and the encoder of the records of one Cache.
 #[derive(Clone, Debug)]
-pub struct LayoutEncoder {
+pub struct CacheEncoder {
     pub template_id: u16,
     /// 9 (NetFlow v9) or 10 (IPFIX).
     pub version: u16,
@@ -92,10 +92,10 @@ pub struct LayoutEncoder {
     record_len: usize,
 }
 
-impl LayoutEncoder {
-    /// Makes the encoder.  NetFlow v9 has no enterprise numbers, so a Layout with a Reverse
+impl CacheEncoder {
+    /// Makes the encoder.  NetFlow v9 has no enterprise numbers, so a Cache with a Reverse
     /// Information Element, or with an element above 127, cannot be exported with it.
-    pub fn new(layout: &Layout, template_id: u16, version: u16) -> Result<Self, String> {
+    pub fn new(cache: &Cache, template_id: u16, version: u16) -> Result<Self, String> {
         if version != 9 && version != 10 {
             return Err(format!("version {version} has no templates"));
         }
@@ -103,7 +103,7 @@ impl LayoutEncoder {
             return Err(format!("template ID {template_id} is below 256"));
         }
         if version == 9
-            && let Some(field) = layout
+            && let Some(field) = cache
                 .fields
                 .iter()
                 .find(|f| f.reverse || f.ie.id > NETFLOW9_LAST_ELEMENT)
@@ -113,15 +113,15 @@ impl LayoutEncoder {
                 field.name, field.ie.name
             ));
         }
-        let firsts = firsts(layout);
+        let firsts = firsts(cache);
         let mut offset = 0;
         let mut key_places: Vec<(u16, usize)> = Vec::new();
-        for field in layout.fields.iter().filter(|f| f.key) {
+        for field in cache.fields.iter().filter(|f| f.key) {
             key_places.push((field.ie.id, offset));
             offset += usize::from(field.ie.ty.standard_length().unwrap_or(0));
         }
         let place_of = |id: u16| key_places.iter().find(|&&(k, _)| k == id).map(|&(_, o)| o);
-        let fields: Vec<EncodedField> = layout
+        let fields: Vec<EncodedField> = cache
             .fields
             .iter()
             .map(|field| EncodedField {
@@ -132,10 +132,10 @@ impl LayoutEncoder {
             })
             .collect();
         let record_len = fields.iter().map(|f| usize::from(f.length)).sum();
-        Ok(LayoutEncoder {
+        Ok(CacheEncoder {
             template_id,
             version,
-            record_mode: if layout.mode == TableMode::Bi {
+            record_mode: if cache.mode == TableMode::Bi {
                 RecordMode::Single
             } else {
                 RecordMode::Split
@@ -173,7 +173,7 @@ impl LayoutEncoder {
     }
 
     /// The sides that are the forward direction of the records of `flow`.
-    fn forward_sides(&self, flow: &LayoutFlow) -> Vec<usize> {
+    fn forward_sides(&self, flow: &CacheFlow) -> Vec<usize> {
         match self.record_mode {
             RecordMode::Single => vec![match self.orientation {
                 Orientation::Initiator => usize::from(flow.initiator),
@@ -186,7 +186,7 @@ impl LayoutEncoder {
     /// Appends the Data Record of `flow` that has `forward` as its forward direction.
     pub fn encode_record(
         &self,
-        flow: &LayoutFlow,
+        flow: &CacheFlow,
         forward: usize,
         param: &FlowTrackParameters,
         out: &mut Vec<u8>,
@@ -233,7 +233,7 @@ impl LayoutEncoder {
     /// Appends the Data Records of `flow`; returns how many.
     pub fn encode_flow(
         &self,
-        flow: &LayoutFlow,
+        flow: &CacheFlow,
         param: &FlowTrackParameters,
         out: &mut Vec<u8>,
     ) -> usize {
@@ -255,7 +255,7 @@ impl LayoutEncoder {
     /// dropped, and is not one of them).
     pub fn build_packets(
         &self,
-        flows: &[&LayoutFlow],
+        flows: &[&CacheFlow],
         param: &mut FlowTrackParameters,
         clock: &mut dyn TemplateClock,
         max_payload: usize,
@@ -357,7 +357,7 @@ impl LayoutEncoder {
     }
 }
 
-/// A message that [`LayoutEncoder::build_packets`] made.
+/// A message that [`CacheEncoder::build_packets`] made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub bytes: Vec<u8>,
@@ -375,22 +375,22 @@ pub trait TemplateClock {
     fn packet_done(&mut self);
 }
 
-/// The state of the Template of one Layout: `templateRefreshPacket` and
+/// The state of the Template of one Cache: `templateRefreshPacket` and
 /// `templateRefreshTimeout`, and a request of `ipfix_resend_template()`.
 ///
-/// Each Layout has its own, as each has its own Template: the state of `send_ipfix_flows()`
+/// Each Cache has its own, as each has its own Template: the state of `send_ipfix_flows()`
 /// is that of the one Template set of the command line, so it cannot be shared.  The first
 /// message always has the Template.
-pub struct LayoutClock {
+pub struct CacheClock {
     /// Messages until the Template is due; at 0 or below it is due.
     left: i32,
     sent_at: Option<std::time::Instant>,
     resend_seen: u64,
 }
 
-impl LayoutClock {
+impl CacheClock {
     pub fn new() -> Self {
-        LayoutClock {
+        CacheClock {
             left: 0,
             sent_at: None,
             resend_seen: template_resend_generation(),
@@ -398,13 +398,13 @@ impl LayoutClock {
     }
 }
 
-impl Default for LayoutClock {
+impl Default for CacheClock {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl TemplateClock for LayoutClock {
+impl TemplateClock for CacheClock {
     fn due(&mut self) -> bool {
         let seconds = template_refresh_seconds();
         let timed_out = seconds > 0
@@ -423,15 +423,15 @@ impl TemplateClock for LayoutClock {
     }
 }
 
-/// Exports `flows` to the destinations; `clock` is the state of the Template of this Layout.
+/// Exports `flows` to the destinations; `clock` is the state of the Template of this Cache.
 /// Returns the number of messages sent, or -1 when a
 /// message could not be sent.
-pub fn send_layout_flows(
-    encoder: &LayoutEncoder,
-    flows: &[&LayoutFlow],
+pub fn send_cache_flows(
+    encoder: &CacheEncoder,
+    flows: &[&CacheFlow],
     target: &NetflowTarget,
     param: &mut FlowTrackParameters,
-    clock: &mut LayoutClock,
+    clock: &mut CacheClock,
 ) -> i32 {
     static V9_SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     let mut sequence = V9_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
@@ -518,7 +518,7 @@ fn write_first(value: Option<Value>, length: u16, out: &mut Vec<u8>) {
         Value::U8(v) => write_uint(u128::from(v), length, out),
         Value::U16(v) => write_uint(u128::from(v), length, out),
         Value::U32(v) => write_uint(u128::from(v), length, out),
-        // The Layout check allows another length for an integer only.
+        // The Cache check allows another length for an integer only.
         _ => out.resize(out.len() + usize::from(length), 0),
     }
 }
@@ -534,7 +534,7 @@ fn pad_and_close_set(packet: &mut Vec<u8>, set_start: usize) {
 mod tests {
     use super::*;
     use crate::cache::compile::{FieldSpec, compile};
-    use crate::cache::table::LayoutFlowTable;
+    use crate::cache::table::CacheFlowTable;
     use crate::common::TimeVal;
     use crate::packet_parser::ParsedPacket;
 
@@ -589,12 +589,12 @@ mod tests {
         specs
     }
 
-    fn layout(specs: &[FieldSpec]) -> Layout {
-        compile(specs).expect("the Layout is valid")
+    fn cache(specs: &[FieldSpec]) -> Cache {
+        compile(specs).expect("the Cache is valid")
     }
 
-    fn encoder(specs: &[FieldSpec], version: u16) -> LayoutEncoder {
-        LayoutEncoder::new(&layout(specs), 256, version).unwrap()
+    fn encoder(specs: &[FieldSpec], version: u16) -> CacheEncoder {
+        CacheEncoder::new(&cache(specs), 256, version).unwrap()
     }
 
     fn param() -> FlowTrackParameters {
@@ -631,13 +631,13 @@ mod tests {
     const A: (&str, u16) = ("10.0.0.1", 1234);
     const B: (&str, u16) = ("10.0.0.2", 80);
 
-    /// The flows that the packets make in a table of the Layout.
-    fn flows_of(specs: &[FieldSpec], packets: &[(ParsedPacket, u32)]) -> Vec<LayoutFlow> {
-        let mut table = LayoutFlowTable::new(&layout(specs));
+    /// The flows that the packets make in a table of the Cache.
+    fn flows_of(specs: &[FieldSpec], packets: &[(ParsedPacket, u32)]) -> Vec<CacheFlow> {
+        let mut table = CacheFlowTable::new(&cache(specs));
         for (packet, octets) in packets {
             table.process(packet, *octets, &param());
         }
-        let mut flows: Vec<LayoutFlow> = table.flows.into_values().collect();
+        let mut flows: Vec<CacheFlow> = table.flows.into_values().collect();
         flows.sort_by_key(|f| f.flow_seq);
         flows
     }
@@ -688,14 +688,14 @@ mod tests {
     }
 
     fn build_counted(
-        encoder: &LayoutEncoder,
-        flows: &[LayoutFlow],
+        encoder: &CacheEncoder,
+        flows: &[CacheFlow],
         max_payload: usize,
         clock: &mut TestClock,
         to_every: bool,
     ) -> (Vec<Message>, FlowTrackParameters, usize) {
         let mut param = param();
-        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let refs: Vec<&CacheFlow> = flows.iter().collect();
         let mut sequence = 1;
         let (messages, exported) = encoder.build_packets(
             &refs,
@@ -709,8 +709,8 @@ mod tests {
     }
 
     fn build(
-        encoder: &LayoutEncoder,
-        flows: &[LayoutFlow],
+        encoder: &CacheEncoder,
+        flows: &[CacheFlow],
         max_payload: usize,
         clock: &mut TestClock,
         to_every: bool,
@@ -739,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn the_template_of_a_layout() {
+    fn the_template_of_a_cache() {
         let e = encoder(&uni_specs(), 10);
         let mut packet = Vec::new();
         e.put_template(&mut packet);
@@ -778,7 +778,7 @@ mod tests {
         );
         let mut p = param();
         p.observation_domain_id = 77;
-        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let refs: Vec<&CacheFlow> = flows.iter().collect();
         let mut sequence = 1;
         let (messages, _) =
             e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
@@ -912,7 +912,7 @@ mod tests {
             tv_sec: 400,
             tv_usec: 0,
         };
-        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let refs: Vec<&CacheFlow> = flows.iter().collect();
         let mut sequence = 1;
         let (messages, _) =
             e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
@@ -1016,7 +1016,7 @@ mod tests {
         let e = encoder(&specs, 9);
         let flows = flows_of(&specs, &[(tcp(A, B, 0x10, 1, 0), 60)]);
         let mut p = param();
-        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let refs: Vec<&CacheFlow> = flows.iter().collect();
         let mut sequence = 7;
         let (messages, _) =
             e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
@@ -1035,14 +1035,14 @@ mod tests {
 
     #[test]
     fn what_netflow_v9_cannot_export() {
-        let large = LayoutEncoder::new(&layout(&uni_specs()), 256, 9);
+        let large = CacheEncoder::new(&cache(&uni_specs()), 256, 9);
         // flowStartMilliseconds is 152.
         assert!(large.is_err());
     }
 
     #[test]
     fn the_first_message_has_the_template_and_the_count_of_messages_decides_the_rest() {
-        let mut clock = LayoutClock::new();
+        let mut clock = CacheClock::new();
         assert!(clock.due());
         clock.sent();
         for _ in 0..template_refresh_packets() - 1 {
@@ -1054,9 +1054,9 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_keeps_its_own_state() {
-        let mut first = LayoutClock::new();
-        let mut second = LayoutClock::new();
+    fn a_cache_keeps_its_own_state() {
+        let mut first = CacheClock::new();
+        let mut second = CacheClock::new();
         first.sent();
         assert!(!first.due());
         assert!(second.due());
@@ -1064,7 +1064,7 @@ mod tests {
 
     #[test]
     fn a_request_to_send_again_makes_every_template_due() {
-        let mut clock = LayoutClock::new();
+        let mut clock = CacheClock::new();
         clock.sent();
         assert!(!clock.due());
         clock.resend_seen = clock.resend_seen.wrapping_sub(1);

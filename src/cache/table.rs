@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! The flow table of a Cache with a Layout: the key of a flow, the aggregation of its packets
+//! The flow table of a Cache that has a `cacheLayout`: the key of a flow, the aggregation of its packets
 //! in `Uni` and `Bi` tables, the counters that must not overflow, and the expiry of a flow
 //! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.2.1, 4.7 and 4.7.1).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::cache::compile::{AGGREGATES, Layout, TableMode};
+use crate::cache::compile::{AGGREGATES, Cache, TableMode};
 use crate::cache::extract::{Value, extract};
 use crate::cache::pairs::{PAIRS, PairClass};
 use crate::cache::queue::ExpiryQueue;
@@ -26,13 +26,13 @@ const IPPROTO_ICMPV6: u8 = 58;
 const TCP_FIN: u16 = 0x01;
 const TCP_RST: u16 = 0x04;
 
-/// A flow of a Cache with a Layout.
+/// A flow of a Cache that has a `cacheLayout`.
 ///
 /// The counters and the values of the first packet are kept for the side 0 and the side 1 of a
-/// `Bi` table (see [`LayoutFlowTable`]); a `Uni` flow has the side 0 only.
+/// `Bi` table (see [`CacheFlowTable`]); a `Uni` flow has the side 0 only.
 #[derive(Clone, Debug)]
-pub struct LayoutFlow {
-    /// The values of the key fields, in the order of the Layout, in the standard length.  In a
+pub struct CacheFlow {
+    /// The values of the key fields, in the order of the Cache, in the standard length.  In a
     /// `Bi` table the directional values are those of the side 0 and then the side 1.
     pub key: Arc<[u8]>,
     pub flow_seq: u64,
@@ -43,7 +43,7 @@ pub struct LayoutFlow {
     /// The OR of the TCP flags of the packets of each side.
     pub tcp_flags: [u16; 2],
     /// For each side, the values of the first packet of that side, for the non-key fields that
-    /// export it (`LayoutFlowTable::firsts()` gives the Information Element of each place).
+    /// export it (`CacheFlowTable::firsts()` gives the Information Element of each place).
     pub first: [Vec<Option<Value>>; 2],
     /// The side of the first packet (RFC 5103, Initiator); 0 in a `Uni` table.
     pub initiator: u8,
@@ -57,15 +57,15 @@ pub struct LayoutFlow {
 pub enum Outcome {
     /// The packet is counted in a flow.
     Counted,
-    /// The packet has no value for a key field of the Layout, so it is not measured.
+    /// The packet has no value for a key field of the Cache, so it is not measured.
     NotMatching,
-    /// The packet is larger than the counter of the Layout can hold, so it is not measured.
+    /// The packet is larger than the counter of the Cache can hold, so it is not measured.
     TooLarge,
 }
 
 /// The counts of a table.
 #[derive(Clone, Debug, Default)]
-pub struct LayoutStats {
+pub struct CacheStats {
     pub packets: u64,
     pub not_matching: u64,
     pub too_large: u64,
@@ -77,7 +77,7 @@ pub struct LayoutStats {
     pub expired: [u64; 11],
 }
 
-/// What a Layout says about the table, worked out once.
+/// What a Cache says about the table, worked out once.
 #[derive(Debug)]
 struct Plan {
     mode: TableMode,
@@ -120,11 +120,11 @@ pub fn current_sec(param: &FlowTrackParameters) -> u32 {
     }
 }
 
-/// The non-key fields of `layout` that export the value of the first packet of a side, in
-/// their order in `LayoutFlow::first`.
-pub fn firsts(layout: &Layout) -> Vec<u16> {
+/// The non-key fields of `cache` that export the value of the first packet of a side, in
+/// their order in `CacheFlow::first`.
+pub fn firsts(cache: &Cache) -> Vec<u16> {
     let mut out = Vec::new();
-    for field in layout.fields.iter().filter(|f| !f.key) {
+    for field in cache.fields.iter().filter(|f| !f.key) {
         let id = field.ie.id;
         if !AGGREGATES.contains(&id) && !out.contains(&id) {
             out.push(id);
@@ -134,11 +134,11 @@ pub fn firsts(layout: &Layout) -> Vec<u16> {
 }
 
 impl Plan {
-    fn new(layout: &Layout) -> Plan {
+    fn new(cache: &Cache) -> Plan {
         let mut keys = Vec::new();
         let mut protocol_offset = None;
         let mut offset = 0;
-        for field in layout.fields.iter().filter(|f| f.key) {
+        for field in cache.fields.iter().filter(|f| f.key) {
             if field.ie.id == 4 {
                 protocol_offset = Some(offset);
             }
@@ -146,7 +146,7 @@ impl Plan {
             keys.push(field.ie.id);
         }
         let mut pairs: Vec<(PairClass, usize, usize)> = Vec::new();
-        if layout.mode == TableMode::Bi {
+        if cache.mode == TableMode::Bi {
             for pair in &PAIRS {
                 let place = |id| keys.iter().position(|&k| k == id);
                 if let (Some(a), Some(b)) = (place(pair.source), place(pair.destination)) {
@@ -158,10 +158,10 @@ impl Plan {
         pairs.sort();
         let order = pairs.iter().map(|&(_, a, b)| (a, b)).collect();
 
-        let firsts = firsts(layout);
+        let firsts = firsts(cache);
         let mut octet_limit = u128::MAX;
         let mut packet_limit = u128::MAX;
-        for field in layout.fields.iter().filter(|f| !f.key) {
+        for field in cache.fields.iter().filter(|f| !f.key) {
             match field.ie.id {
                 1 => octet_limit = octet_limit.min(largest(field.length)),
                 2 => packet_limit = packet_limit.min(largest(field.length)),
@@ -169,7 +169,7 @@ impl Plan {
             }
         }
         Plan {
-            mode: layout.mode,
+            mode: cache.mode,
             keys,
             swaps,
             order,
@@ -181,31 +181,31 @@ impl Plan {
     }
 }
 
-/// The flow table of a Cache with a Layout.
+/// The flow table of a Cache that has a `cacheLayout`.
 ///
 /// A `Bi` table keeps both directions of a conversation in one flow.  The side of a packet is
 /// decided by comparing the values of the directional Key Fields, so one lookup is enough: the
 /// side 0 is the one with the lower value (design 4.2.1).  The flow remembers which side the
 /// first packet was on, and the export orients the record by it.
 #[derive(Debug)]
-pub struct LayoutFlowTable {
+pub struct CacheFlowTable {
     plan: Plan,
-    pub flows: HashMap<Arc<[u8]>, LayoutFlow>,
+    pub flows: HashMap<Arc<[u8]>, CacheFlow>,
     pub expiries: ExpiryQueue<Arc<[u8]>>,
     /// The flows that were expired while a packet was counted, and wait for the next scan.
-    pub pending: Vec<LayoutFlow>,
-    pub stats: LayoutStats,
+    pub pending: Vec<CacheFlow>,
+    pub stats: CacheStats,
     next_flow_seq: u64,
 }
 
-impl LayoutFlowTable {
-    pub fn new(layout: &Layout) -> Self {
-        LayoutFlowTable {
-            plan: Plan::new(layout),
+impl CacheFlowTable {
+    pub fn new(cache: &Cache) -> Self {
+        CacheFlowTable {
+            plan: Plan::new(cache),
             flows: HashMap::new(),
             expiries: ExpiryQueue::new(),
             pending: Vec::new(),
-            stats: LayoutStats::default(),
+            stats: CacheStats::default(),
             next_flow_seq: 1,
         }
     }
@@ -214,7 +214,7 @@ impl LayoutFlowTable {
         self.plan.mode
     }
 
-    /// The Information Element of each place of `LayoutFlow::first`.
+    /// The Information Element of each place of `CacheFlow::first`.
     pub fn firsts(&self) -> &[u16] {
         &self.plan.firsts
     }
@@ -289,7 +289,7 @@ impl LayoutFlowTable {
                 let key: Arc<[u8]> = Arc::from(bytes);
                 self.flows.insert(
                     Arc::clone(&key),
-                    LayoutFlow {
+                    CacheFlow {
                         key: Arc::clone(&key),
                         flow_seq: self.next_flow_seq,
                         flow_start: packet.timestamp,
@@ -343,7 +343,7 @@ impl LayoutFlowTable {
         mode: ExpireMode,
         now_sec: u32,
         param: &FlowTrackParameters,
-    ) -> Vec<LayoutFlow> {
+    ) -> Vec<CacheFlow> {
         let mut out = std::mem::take(&mut self.pending);
         while let Some((_, key)) = self.expiries.pop_expired(mode, now_sec) {
             let Some(mut flow) = self.flows.remove(&*key) else {
@@ -395,7 +395,7 @@ impl LayoutFlowTable {
         mode: ExpireMode,
         now_sec: u32,
         param: &FlowTrackParameters,
-    ) -> Vec<LayoutFlow> {
+    ) -> Vec<CacheFlow> {
         let mut out = Vec::new();
         loop {
             out.extend(self.scan(mode, now_sec, param));
@@ -538,8 +538,8 @@ mod tests {
         specs
     }
 
-    fn table(specs: &[FieldSpec]) -> LayoutFlowTable {
-        LayoutFlowTable::new(&compile(specs).expect("the Layout is valid"))
+    fn table(specs: &[FieldSpec]) -> CacheFlowTable {
+        CacheFlowTable::new(&compile(specs).expect("the Cache is valid"))
     }
 
     fn param() -> FlowTrackParameters {
@@ -585,7 +585,7 @@ mod tests {
     }
 
     /// The table and the queue hold the same flows, and each flow knows its event.
-    fn consistent(table: &LayoutFlowTable) {
+    fn consistent(table: &CacheFlowTable) {
         assert_eq!(table.flows.len(), table.expiries.len());
         for flow in table.flows.values() {
             let expiry = flow.expiry_key.expect("a flow has an event");
@@ -593,7 +593,7 @@ mod tests {
         }
     }
 
-    fn only_flow(table: &LayoutFlowTable) -> &LayoutFlow {
+    fn only_flow(table: &CacheFlowTable) -> &CacheFlow {
         assert_eq!(table.flows.len(), 1);
         table.flows.values().next().unwrap()
     }
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_without_a_key_is_one_flow() {
+    fn a_cache_without_a_key_is_one_flow() {
         let mut t = table(&[field("octets", "octetDeltaCount", false)]);
         t.process(&tcp(A, B, 0, 1), 100, &param());
         t.process(&packet(17, B, A, 0, 2), 200, &param());
@@ -946,7 +946,7 @@ mod tests {
     const C: (&str, u16) = ("10.0.0.3", 5555);
 
     /// Three UDP flows from A, B and C to the same peer, started at 100, 110 and 120.
-    fn three_udp_flows(p: &FlowTrackParameters) -> LayoutFlowTable {
+    fn three_udp_flows(p: &FlowTrackParameters) -> CacheFlowTable {
         let mut t = table(&uni_specs());
         for (src, secs) in [(A, 100), (B, 110), (C, 120)] {
             t.process(&packet(17, src, ("10.0.0.9", 53), 0, secs), 60, p);

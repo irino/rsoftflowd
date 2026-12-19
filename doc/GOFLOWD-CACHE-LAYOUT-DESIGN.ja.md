@@ -6,6 +6,8 @@ English: [GOFLOWD-CACHE-LAYOUT-DESIGN.en.md](GOFLOWD-CACHE-LAYOUT-DESIGN.en.md)
 
 状態の表記: 【確認】はソースや RFC で確認した事実、【決定】は利用者の決定、【案】は提案です。
 
+コード上の名前: モジュールは `src/cache/`、型は `Cache` (検査済みの `cacheLayout`)、`CacheFlowTable`、`CacheFlow`、`CacheStats`、`CacheEncoder`、`CacheClock`。この文書の「Layout」は、設定ファイルの `cacheLayout` (YANG モデルの名前で、生成コードでもそのまま) を指す。
+
 ## 1. 範囲
 
 含む: IE の定義表 (F1)、`ieName` / `ieId` の解決 (F2)、`ieLength` (F3)、`isFlowKey` (F4)、キー以外のフィールド (F5)、テンプレートと Data Record の動的な生成 (F6)、単方向と双方向のフロー (F7)、Reverse IE (F8)、既存の経路の統合。

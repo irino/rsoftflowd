@@ -7,6 +7,11 @@ The design of F1 to F8 (step 4) of [GOFLOWD-INTEGRATION.en.md](GOFLOWD-INTEGRATI
 "Confirmed" is a fact that was checked in the source or the RFCs, "Decided" is a decision of the
 user, and "Proposal" is a suggestion.
 
+Names in the code: the module is `src/cache/`, and the types are `Cache` (a checked
+`cacheLayout`), `CacheFlowTable`, `CacheFlow`, `CacheStats`, `CacheEncoder` and `CacheClock`.
+This document keeps the word "Layout" for the `cacheLayout` of the configuration file (the name
+in the YANG model, which the generated code keeps too).
+
 ## 1. Scope
 
 Included: the table of Information Elements (F1), resolving `ieName` / `ieId` (F2), `ieLength`
