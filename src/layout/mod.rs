@@ -7,3 +7,5 @@
 pub mod compile;
 pub mod extract;
 pub mod pairs;
+pub mod queue;
+pub mod table;
