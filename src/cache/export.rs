@@ -250,7 +250,9 @@ impl LayoutEncoder {
     /// `send_ipfix_flows()` does.
     ///
     /// `param.records_sent` and `param.flows_dropped` are updated; `flows_exported` and
-    /// `packets_sent` are left to the caller, which knows what was sent.
+    /// `packets_sent` are left to the caller, which knows what was sent.  Returns the messages
+    /// and the number of flows that are in them (a flow that does not fit in a message is
+    /// dropped, and is not one of them).
     pub fn build_packets(
         &self,
         flows: &[&LayoutFlow],
@@ -259,8 +261,9 @@ impl LayoutEncoder {
         max_payload: usize,
         templates_to_every_destination: bool,
         v9_sequence: &mut u32,
-    ) -> Vec<Message> {
+    ) -> (Vec<Message>, usize) {
         let mut messages = Vec::new();
+        let mut exported = 0;
         let mut j = 0;
         let mut record = Vec::with_capacity(self.record_len.max(1) * 2);
         while j < flows.len() {
@@ -322,8 +325,9 @@ impl LayoutEncoder {
             });
             clock.packet_done();
             j += taken;
+            exported += taken;
         }
-        messages
+        (messages, exported)
     }
 
     /// Writes the length and the sequence number (or the count) in the header.
@@ -432,7 +436,7 @@ pub fn send_layout_flows(
     static V9_SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     let mut sequence = V9_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
     let to_every = target.is_loadbalance && target.destinations.len() > 1;
-    let messages = encoder.build_packets(
+    let (messages, exported) = encoder.build_packets(
         flows,
         param,
         clock,
@@ -453,7 +457,7 @@ pub fn send_layout_flows(
         }
         sent += 1;
     }
-    param.flows_exported += flows.len() as u64;
+    param.flows_exported += exported as u64;
     param.packets_sent += u64::from(sent);
     sent as i32
 }
@@ -683,17 +687,17 @@ mod tests {
         result
     }
 
-    fn build(
+    fn build_counted(
         encoder: &LayoutEncoder,
         flows: &[LayoutFlow],
         max_payload: usize,
         clock: &mut TestClock,
         to_every: bool,
-    ) -> (Vec<Message>, FlowTrackParameters) {
+    ) -> (Vec<Message>, FlowTrackParameters, usize) {
         let mut param = param();
         let refs: Vec<&LayoutFlow> = flows.iter().collect();
         let mut sequence = 1;
-        let messages = encoder.build_packets(
+        let (messages, exported) = encoder.build_packets(
             &refs,
             &mut param,
             clock,
@@ -701,6 +705,17 @@ mod tests {
             to_every,
             &mut sequence,
         );
+        (messages, param, exported)
+    }
+
+    fn build(
+        encoder: &LayoutEncoder,
+        flows: &[LayoutFlow],
+        max_payload: usize,
+        clock: &mut TestClock,
+        to_every: bool,
+    ) -> (Vec<Message>, FlowTrackParameters) {
+        let (messages, param, _) = build_counted(encoder, flows, max_payload, clock, to_every);
         (messages, param)
     }
 
@@ -765,7 +780,8 @@ mod tests {
         p.observation_domain_id = 77;
         let refs: Vec<&LayoutFlow> = flows.iter().collect();
         let mut sequence = 1;
-        let messages = e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
+        let (messages, _) =
+            e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
         assert_eq!(messages.len(), 1);
         let m = &messages[0].bytes;
         assert!(!messages[0].to_every_destination);
@@ -898,7 +914,8 @@ mod tests {
         };
         let refs: Vec<&LayoutFlow> = flows.iter().collect();
         let mut sequence = 1;
-        let messages = e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
+        let (messages, _) =
+            e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
         let body = &sets(&messages[0].bytes, 16)[1].1;
         let mut expected = vec![6, 10, 0, 0, 1, 10, 0, 0, 2];
         expected.extend(600_500u32.to_be_bytes());
@@ -1001,7 +1018,8 @@ mod tests {
         let mut p = param();
         let refs: Vec<&LayoutFlow> = flows.iter().collect();
         let mut sequence = 7;
-        let messages = e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
+        let (messages, _) =
+            e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
         let m = &messages[0].bytes;
         assert_eq!(be16(m, 0), 9);
         // The count is of the Template Record and the Data Record.
@@ -1053,5 +1071,19 @@ mod tests {
         assert!(clock.due());
         clock.sent();
         assert!(!clock.due());
+    }
+
+    #[test]
+    fn only_the_flows_that_are_in_a_message_are_counted_as_exported() {
+        let e = encoder(&uni_specs(), 10);
+        let flows = flows_of(
+            &uni_specs(),
+            &[(tcp(A, B, 0x10, 100, 0), 60), (tcp(B, A, 0x10, 101, 0), 60)],
+        );
+        let (_, p, exported) = build_counted(&e, &flows, 1400, &mut clock(16), false);
+        assert_eq!((exported, p.flows_dropped), (2, 0));
+        // A record does not fit in a message of this size: the flows are dropped.
+        let (_, p, exported) = build_counted(&e, &flows, 40, &mut clock(16), false);
+        assert_eq!((exported, p.flows_dropped), (0, 2));
     }
 }
