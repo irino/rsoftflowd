@@ -74,6 +74,21 @@ struct Run {
 }
 
 fn run(name: &str, version: &str, extra: &[&str]) -> Run {
+    let packets = vec![
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 100),
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 60),
+        packet(6, [10, 0, 0, 3], [10, 0, 0, 2], 52),
+    ];
+    run_with(name, |port| config(port, version), &packets, extra)
+}
+
+/// Reads `packets` with the configuration file that `config` makes for the port of the receiver.
+fn run_with(
+    name: &str,
+    config: impl FnOnce(u16) -> String,
+    packets: &[Vec<u8>],
+    extra: &[&str],
+) -> Run {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     receiver
         .set_read_timeout(Some(Duration::from_millis(500)))
@@ -83,13 +98,8 @@ fn run(name: &str, version: &str, extra: &[&str]) -> Run {
     let id = std::process::id();
     let pcap_path = dir.join(format!("rsoftflowd-cache-{id}-{name}.pcap"));
     let config_path = dir.join(format!("rsoftflowd-cache-{id}-{name}.json"));
-    let packets = vec![
-        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 100),
-        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 60),
-        packet(6, [10, 0, 0, 3], [10, 0, 0, 2], 52),
-    ];
-    std::fs::write(&pcap_path, pcap(&packets)).unwrap();
-    std::fs::write(&config_path, config(port, version)).unwrap();
+    std::fs::write(&pcap_path, pcap(packets)).unwrap();
+    std::fs::write(&config_path, config(port)).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
         .args(["-r", pcap_path.to_str().unwrap(), "--config"])
         .arg(&config_path)
@@ -195,4 +205,133 @@ fn the_options_that_the_cache_layout_replaces_are_warned_about() {
     assert!(text.contains("-b is ignored with a cacheLayout"), "{text}");
     assert!(text.contains("-T is ignored with a cacheLayout"), "{text}");
     assert!(!run.messages.is_empty());
+}
+
+/// An Ethernet, IPv6 and UDP packet with `payload` octets of data.
+fn packet6(src: [u8; 16], dst: [u8; 16], payload: usize) -> Vec<u8> {
+    let mut p = vec![0u8; 14];
+    p[12] = 0x86;
+    p[13] = 0xdd;
+    let mut ip = vec![0u8; 40];
+    ip[0] = 0x60;
+    BigEndian::write_u16(&mut ip[4..6], (8 + payload) as u16);
+    ip[6] = 17;
+    ip[7] = 64;
+    ip[8..24].copy_from_slice(&src);
+    ip[24..40].copy_from_slice(&dst);
+    p.extend_from_slice(&ip);
+    let mut udp = vec![0u8; 8 + payload];
+    BigEndian::write_u16(&mut udp[0..2], 1234);
+    BigEndian::write_u16(&mut udp[2..4], 53);
+    BigEndian::write_u16(&mut udp[4..6], (8 + payload) as u16);
+    p.extend_from_slice(&udp);
+    p
+}
+
+/// A Layout of the IPv6 address elements, with the leaves of `cacheLayout` in `leaves`.
+fn config_ipv6(port: u16, leaves: &str) -> String {
+    format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 7, "selectionProcess": ["S"]}}],
+  "selectionProcess": [{{"name": "S", "selector": [{{"name": "all", "selectAll": [null]}}],
+     "cache": "C"}}],
+  "cache": [{{"name": "C", "timeoutCache": {{"maxFlows": 100, "idleTimeout": 60,
+      "cacheLayout": {{{leaves}"cacheField": [
+        {{"name": "src", "ieName": "sourceIPv6Address", "isFlowKey": [null]}},
+        {{"name": "dst", "ieName": "destinationIPv6Address", "isFlowKey": [null]}},
+        {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
+     "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+     "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#
+    )
+}
+
+/// The octets of the Data Records of Template 256: (source, destination, octets).
+fn ipv6_records(run: &Run) -> Vec<([u8; 16], [u8; 16], u64)> {
+    let mut records = Vec::new();
+    for message in &run.messages {
+        for (id, body) in sets(message) {
+            if id == 256 {
+                for r in body.chunks_exact(16 + 16 + 8) {
+                    records.push((
+                        r[..16].try_into().unwrap(),
+                        r[16..32].try_into().unwrap(),
+                        BigEndian::read_u64(&r[32..]),
+                    ));
+                }
+            }
+        }
+    }
+    records.sort();
+    records
+}
+
+fn mixed_packets() -> Vec<Vec<u8>> {
+    let mut v6 = [0u8; 16];
+    v6[0] = 0x20;
+    v6[1] = 0x01;
+    v6[2] = 0x0d;
+    v6[3] = 0xb8;
+    let (mut a, mut b) = (v6, v6);
+    a[15] = 1;
+    b[15] = 2;
+    vec![
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 100),
+        packet6(a, b, 10),
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 60),
+    ]
+}
+
+#[test]
+fn ipv4_packets_are_measured_by_the_ipv6_address_elements_as_mapped_addresses_by_default() {
+    let run = run_with(
+        "map-default",
+        |port| config_ipv6(port, ""),
+        &mixed_packets(),
+        &[],
+    );
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let text = String::from_utf8_lossy(&run.output.stdout).into_owned();
+    assert!(
+        text.contains("Packets not matching the cacheLayout: 0"),
+        "{text}"
+    );
+    let records = ipv6_records(&run);
+    // Two flows: the IPv6 conversation, and the IPv4 one with the mapped addresses.  The
+    // conversation is bidirectional (the default), so one flow has one record for each direction
+    // that was seen: here only one.
+    assert_eq!(records.len(), 2, "{records:?}");
+    let mapped = |last: u8| {
+        let mut a = [0u8; 16];
+        a[10] = 0xff;
+        a[11] = 0xff;
+        a[12..].copy_from_slice(&[10, 0, 0, last]);
+        a
+    };
+    let ipv4 = records
+        .iter()
+        .find(|r| r.0 == mapped(1))
+        .expect("a mapped record");
+    assert_eq!(ipv4.1, mapped(2));
+    assert_eq!(ipv4.2, 160);
+}
+
+#[test]
+fn ipv6_only_is_measured_when_ipv4_map_ipv6_is_false() {
+    let run = run_with(
+        "map-false",
+        |port| config_ipv6(port, r#""ipv4MapIPv6": false, "#),
+        &mixed_packets(),
+        &[],
+    );
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let text = String::from_utf8_lossy(&run.output.stdout).into_owned();
+    assert!(
+        text.contains("Packets not matching the cacheLayout: 2"),
+        "{text}"
+    );
+    let records = ipv6_records(&run);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].0[15], 1);
 }

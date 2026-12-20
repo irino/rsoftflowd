@@ -34,7 +34,6 @@ pub fn check(config: &Ipfix) -> Vec<String> {
         macro_rules! layout_leaves {
             ($cache:expr) => {
                 if let Some(layout) = $cache.as_ref().and_then(|c| c.cache_layout.as_ref()) {
-                    refuse_yet(layout.ipv4_map_ipv6.is_some(), "cacheLayout", "ipv4MapIPv6");
                     refuse_yet(
                         layout
                             .icmp_type_code_as_destination_transport_port
@@ -96,14 +95,12 @@ mod tests {
     fn the_leaves_of_rsoftflowd_yang_that_are_not_done_yet_are_refused() {
         assert!(errors(&config("", "")).is_empty());
         let text = config(
-            r#""ipv4MapIPv6": false,
-               "icmpTypeCodeAsDestinationTransportPort": false,"#,
+            r#""icmpTypeCodeAsDestinationTransportPort": false,"#,
             r#""splitSharedInformationElements": false,"#,
         );
         assert_eq!(
             errors(&text),
             [
-                "cacheLayout: ipv4MapIPv6 is not supported yet",
                 "cacheLayout: icmpTypeCodeAsDestinationTransportPort is not supported yet",
                 "exportingProcess: splitSharedInformationElements is not supported yet",
             ]

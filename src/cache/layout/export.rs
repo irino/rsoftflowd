@@ -1131,4 +1131,31 @@ mod tests {
         assert_eq!(u64::from_be_bytes(tail[8..16].try_into().unwrap()), 0);
         assert_eq!(tail[17], 0);
     }
+
+    #[test]
+    fn an_ipv4_flow_is_exported_in_the_ipv6_elements_with_the_mapped_addresses() {
+        use crate::cache::layout::compile::{Settings, TableMode};
+        let specs = vec![
+            field("proto", "protocolIdentifier", true),
+            field("sip", "sourceIPv6Address", true),
+            field("dip", "destinationIPv6Address", true),
+            field("octets", "octetDeltaCount", false),
+        ];
+        let settings = Settings {
+            mode: TableMode::Uni,
+            ipv4_map_ipv6: true,
+        };
+        let layout = compile(&specs, settings).unwrap();
+        let e = LayoutEncoder::new(&layout, 256, 10).unwrap();
+        // The address family that the table adds to the key is not a field of the record.
+        assert_eq!(e.record_len, 1 + 16 + 16 + 8);
+        let mut table = LayoutFlowTable::new(&layout);
+        table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
+        let flows: Vec<LayoutFlow> = table.flows.into_values().collect();
+        let (messages, p) = build(&e, &flows, 1400, &mut clock(16), false);
+        assert_eq!(p.records_sent, 1);
+        let mapped: std::net::Ipv6Addr = "::ffff:10.0.0.1".parse().unwrap();
+        let bytes = &messages[0].bytes;
+        assert!(bytes.windows(16).any(|w| w == mapped.octets()));
+    }
 }

@@ -63,6 +63,23 @@ impl Value {
     }
 }
 
+/// What a Layout changes in the values (the leaves of `cacheLayout` in `rsoftflowd.yang`).  The
+/// default is the strict one, as the IANA registry defines the Information Elements.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExtractOptions {
+    /// `ipv4MapIPv6`: an IPv4 packet has the IPv6 address Information Elements (27 and 28), with
+    /// the IPv4-mapped address (`::ffff:a.b.c.d`).  The IANA registry defines these elements as
+    /// the addresses in the IPv6 header, so this is not defined by the IPFIX information model.
+    pub ipv4_map_ipv6: bool,
+}
+
+/// The value of the Information Element `id` in `packet`, as the registry defines it.
+///
+/// Original: none (`extract_with()` with the default options).
+pub fn extract(id: u16, packet: &ParsedPacket) -> Option<Value> {
+    extract_with(id, packet, ExtractOptions::default())
+}
+
 /// The value of the Information Element `id` in `packet`.
 ///
 /// - The ports of 7 and 11 are those of a TCP, UDP, DCCP or SCTP header; 180 and 181 are those
@@ -70,6 +87,8 @@ impl Value {
 ///   the first, a cut header, another protocol) has none.
 /// - The type and the code of ICMP (32, 139, 176 to 179) are those of the ICMP or ICMPv6 header
 ///   that was read.
+/// - 27 and 28 are the addresses of an IPv6 packet, and with `options.ipv4_map_ipv6` those of an
+///   IPv4 packet as IPv4-mapped addresses.
 /// - 54 is the Identification of the IPv4 header or of the IPv6 Fragment header, and 0 for an
 ///   IPv6 packet without one, as `ParsedPacket::frag_id` says.
 /// - The MAC addresses (56, 57) are those of the frame; they are 0 when the link layer is not
@@ -77,7 +96,7 @@ impl Value {
 /// - 58 is the VLAN id of the innermost tag, 0 for an untagged frame, as the flows of the
 ///   command line have it.
 /// - 6 is the TCP flags of the packet; the OR over the packets of a flow is made by the Cache.
-pub fn extract(id: u16, packet: &ParsedPacket) -> Option<Value> {
+pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> Option<Value> {
     let p = packet;
     let v4 = p.af == AF_INET;
     let v6 = p.af == AF_INET6;
@@ -93,6 +112,13 @@ pub fn extract(id: u16, packet: &ParsedPacket) -> Option<Value> {
         (IpAddr::V6(a), false) => Some(Value::Ipv6(a)),
         _ => None,
     };
+    // The IPv6 address Information Elements: an IPv4 packet has the mapped address with
+    // `ipv4MapIPv6`.
+    let address6 = |ip: IpAddr| match ip {
+        IpAddr::V6(a) => Some(Value::Ipv6(a)),
+        IpAddr::V4(a) if options.ipv4_map_ipv6 => Some(Value::Ipv6(a.to_ipv6_mapped())),
+        IpAddr::V4(_) => None,
+    };
     match id {
         4 => Some(Value::U8(p.protocol)),
         5 => Some(Value::U8(p.tos)),
@@ -101,8 +127,8 @@ pub fn extract(id: u16, packet: &ParsedPacket) -> Option<Value> {
         11 => p.has_ports.then_some(Value::U16(p.dst_port)),
         8 => v4.then(|| address(p.src_ip, true)).flatten(),
         12 => v4.then(|| address(p.dst_ip, true)).flatten(),
-        27 => v6.then(|| address(p.src_ip, false)).flatten(),
-        28 => v6.then(|| address(p.dst_ip, false)).flatten(),
+        27 => (v4 || v6).then(|| address6(p.src_ip)).flatten(),
+        28 => (v4 || v6).then(|| address6(p.dst_ip)).flatten(),
         31 => v6.then_some(Value::U32(p.ip6_flowlabel)),
         32 => icmp4.then_some(Value::U16(p.dst_port)),
         139 => icmp6.then_some(Value::U16(p.dst_port)),
@@ -325,5 +351,23 @@ mod tests {
         Value::Ipv4(Ipv4Addr::new(10, 0, 0, 1)).write(&mut out);
         Value::Mac([1, 2, 3, 4, 5, 6]).write(&mut out);
         assert_eq!(out, [1, 2, 3, 4, 5, 6, 10, 0, 0, 1, 1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn an_ipv4_packet_has_the_mapped_ipv6_addresses_only_with_ipv4_map_ipv6() {
+        let p = ipv4_tcp();
+        let on = ExtractOptions {
+            ipv4_map_ipv6: true,
+        };
+        assert_eq!(extract(27, &p), None);
+        assert_eq!(extract(28, &p), None);
+        let mapped = |text: &str| Some(Value::Ipv6(text.parse().unwrap()));
+        assert_eq!(extract_with(27, &p, on), mapped("::ffff:10.0.0.1"));
+        assert_eq!(extract_with(28, &p, on), mapped("::ffff:10.0.0.2"));
+        // Nothing else changes: the IPv4 elements of an IPv4 packet, and the IPv6 packets.
+        assert_eq!(extract_with(8, &p, on), extract(8, &p));
+        let q = ipv6_udp();
+        assert_eq!(extract_with(27, &q, on), extract(27, &q));
+        assert_eq!(extract_with(8, &q, on), None);
     }
 }

@@ -65,11 +65,36 @@ pub struct Field {
     pub key: bool,
 }
 
+/// What the file says about a Layout besides its fields: the leaves of `cacheLayout` in
+/// `rsoftflowd.yang`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// `direction`.
+    pub mode: TableMode,
+    /// `ipv4MapIPv6`: a Layout that has the IPv6 address elements measures IPv4 packets too, with
+    /// the IPv4-mapped addresses (not defined by the IPFIX information model).
+    pub ipv4_map_ipv6: bool,
+}
+
+/// A mode alone is the settings of the strict Layout.
+impl From<TableMode> for Settings {
+    fn from(mode: TableMode) -> Self {
+        Settings {
+            mode,
+            ipv4_map_ipv6: false,
+        }
+    }
+}
+
 /// A checked `cacheLayout`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Layout {
     pub fields: Vec<Field>,
     pub mode: TableMode,
+    /// IPv4 packets are measured with the mapped addresses.  It is true only when the leaf is true
+    /// and the Layout has an IPv6 address element as a flow key; then the address family is a
+    /// part of the flow key too.
+    pub ipv4_map_ipv6: bool,
     /// What is accepted and is not as it should be, for the log at the start.
     pub warnings: Vec<String>,
 }
@@ -116,8 +141,11 @@ fn resolve(spec: &FieldSpec) -> Result<&'static Ie, String> {
     Ok(found)
 }
 
-/// Checks `specs` and makes the Layout of `mode`.  Every error is returned, not only the first.
-pub fn compile(specs: &[FieldSpec], mode: TableMode) -> Result<Layout, Vec<String>> {
+/// Checks `specs` and makes the Layout of `settings` (a `TableMode` alone is the strict
+/// settings).  Every error is returned, not only the first.
+pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Layout, Vec<String>> {
+    let settings = settings.into();
+    let mode = settings.mode;
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
@@ -216,10 +244,22 @@ pub fn compile(specs: &[FieldSpec], mode: TableMode) -> Result<Layout, Vec<Strin
             }
         }
     }
+    // `ipv4MapIPv6` has a meaning only for a Layout that has the IPv6 address elements as keys.
+    // The IPv4 address elements as keys too would never match a packet: no packet has both.
+    let key_of = |ids: [u16; 2]| fields.iter().any(|f| f.key && ids.contains(&f.ie.id));
+    let (has_v4_keys, has_v6_keys) = (key_of([8, 12]), key_of([27, 28]));
+    if settings.ipv4_map_ipv6 && has_v4_keys && has_v6_keys {
+        errors.push(
+            "ipv4MapIPv6 is true, so the IPv4 address elements (8, 12) and the IPv6 address \
+             elements (27, 28) cannot both be flow keys: no packet has both"
+                .to_string(),
+        );
+    }
     if errors.is_empty() {
         Ok(Layout {
             fields,
             mode,
+            ipv4_map_ipv6: settings.ipv4_map_ipv6 && has_v6_keys,
             warnings,
         })
     } else {
@@ -227,10 +267,10 @@ pub fn compile(specs: &[FieldSpec], mode: TableMode) -> Result<Layout, Vec<Strin
     }
 }
 
-/// The fields and the direction of the `cacheLayout` of `cache`, or `None` when the Cache has no
-/// Layout (an `immediateCache` and a `permanentCache` are not in the model).  The direction is
-/// the `direction` of the file or its default in `rsoftflowd.yang`.
-pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, TableMode)> {
+/// The fields and the settings (`direction` and `ipv4MapIPv6`) of the `cacheLayout` of `cache`, or `None` when the Cache has no
+/// Layout (an `immediateCache` and a `permanentCache` are not in the model).  A setting is the
+/// one of the file or its default in `rsoftflowd.yang`.
+pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
     macro_rules! specs {
         ($layout:expr) => {
             $layout.as_ref().map(|layout| {
@@ -246,7 +286,11 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, TableMode)> {
                         is_flow_key: f.is_flow_key.is_some(),
                     })
                     .collect();
-                (fields, TableMode::from(&layout.direction_or_default()))
+                let settings = Settings {
+                    mode: TableMode::from(&layout.direction_or_default()),
+                    ipv4_map_ipv6: layout.ipv4_map_ipv6_or_default(),
+                };
+                (fields, settings)
             })
         };
     }
@@ -261,7 +305,7 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, TableMode)> {
 
 /// Checks the `cacheLayout` of `cache`; `None` when there is none.
 pub fn compile_cache(cache: &IpfixCache) -> Option<Result<Layout, Vec<String>>> {
-    specs_of(cache).map(|(specs, mode)| compile(&specs, mode))
+    specs_of(cache).map(|(specs, settings)| compile(&specs, settings))
 }
 
 /// For the tests: the direction that the Reverse fields of `specs` mean, bidirectional when there
@@ -610,5 +654,66 @@ mod tests {
             errors[0].contains("its value differs in the reverse direction"),
             "{errors:?}"
         );
+    }
+
+    fn mapping(mode: TableMode, ipv4_map_ipv6: bool) -> Settings {
+        Settings {
+            mode,
+            ipv4_map_ipv6,
+        }
+    }
+
+    #[test]
+    fn ipv4_map_ipv6_has_a_meaning_only_for_a_layout_of_the_ipv6_address_elements() {
+        let v6 = [
+            field("s", "sourceIPv6Address", true),
+            field("d", "destinationIPv6Address", true),
+        ];
+        let v4 = [
+            field("s", "sourceIPv4Address", true),
+            field("d", "destinationIPv4Address", true),
+        ];
+        let settings = mapping(TableMode::Bi, true);
+        assert!(compile(&v6, settings).unwrap().ipv4_map_ipv6);
+        assert!(
+            !compile(&v6, mapping(TableMode::Bi, false))
+                .unwrap()
+                .ipv4_map_ipv6
+        );
+        // The IPv4 address elements only: the leaf is ignored.
+        assert!(!compile(&v4, settings).unwrap().ipv4_map_ipv6);
+        // A TableMode alone is the strict settings.
+        assert!(!compile(&v6, TableMode::Bi).unwrap().ipv4_map_ipv6);
+    }
+
+    #[test]
+    fn both_the_ipv4_and_the_ipv6_address_elements_as_keys_are_an_error_with_ipv4_map_ipv6() {
+        let both = [
+            field("s4", "sourceIPv4Address", true),
+            field("d4", "destinationIPv4Address", true),
+            field("s6", "sourceIPv6Address", true),
+            field("d6", "destinationIPv6Address", true),
+        ];
+        let errors = compile(&both, mapping(TableMode::Bi, true)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("no packet has both"), "{errors:?}");
+        // As before the leaf: such a Layout is accepted, and measures no packet.
+        assert!(compile(&both, mapping(TableMode::Bi, false)).is_ok());
+    }
+
+    #[test]
+    fn ipv4_map_ipv6_of_the_file_is_true_when_it_is_not_in_the_file() {
+        let layout = |leaves: &str| {
+            let text = format!(
+                r#"{{"name": "C", "timeoutCache": {{"cacheLayout": {{{leaves}"cacheField": [
+                {{"name": "s", "ieName": "sourceIPv6Address", "isFlowKey": [null]}},
+                {{"name": "d", "ieName": "destinationIPv6Address", "isFlowKey": [null]}}]}}}}}}"#
+            );
+            let cache: IpfixCache = serde_json::from_str(&text).unwrap();
+            compile_cache(&cache).unwrap().unwrap()
+        };
+        assert!(layout("").ipv4_map_ipv6);
+        assert!(layout(r#""ipv4MapIPv6": true,"#).ipv4_map_ipv6);
+        assert!(!layout(r#""ipv4MapIPv6": false,"#).ipv4_map_ipv6);
     }
 }

@@ -356,7 +356,7 @@ suggestion.
      generated code).  Until it does, a leaf that is not in the file is `None`, and the code that
      reads it has to apply the default.  Proposal: pyang-rust gets it first (the defaults below
      are the point).
-4. **IPv4 in the IPv6 address (decided).**  The leaf `ipv4MapIPv6` (boolean, default `true`)
+4. **IPv4 in the IPv6 address (decided; done).**  The leaf `ipv4MapIPv6` (boolean, default `true`)
    in `cacheLayout` lets a Layout that has the IPv6 address IEs (`sourceIPv6Address`,
    `destinationIPv6Address`) measure IPv4 packets too: the address is kept as an IPv4-mapped
    address `::ffff:a.b.c.d` (`Ipv4Addr::to_ipv6_mapped()`).  The Layout does not name the IPv4
@@ -364,6 +364,8 @@ suggestion.
    (confirmed in the source: `extract()` gives no value for the other family, and a missing key
    value makes `process()` count the packet as not matching), so it is an error when the leaf is
    `true`.
+   - Done in `extract_with()` (`ExtractOptions`) and in `Plan::new()` of the table, which adds `ipVersion` as the
+     last key when the Layout does not name it (it is not exported).
    - The address family is a part of the key whether or not the Layout names `ipVersion`, so an
      IPv6 `::ffff:10.0.0.1` and an IPv4 `10.0.0.1` are two flows.  softflowd does the same: its
      `flow_compare()` compares `af` before the addresses.

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::layout::compile::{AGGREGATES, Layout, TableMode};
-use crate::cache::layout::extract::{Value, extract};
+use crate::cache::layout::extract::{ExtractOptions, Value, extract, extract_with};
 use crate::cache::layout::pairs::{PAIRS, PairClass};
 use crate::cache::queue::ExpiryQueue;
 use crate::common::{
@@ -19,6 +19,8 @@ use crate::common::{
 use crate::expire::ExpireMode;
 use crate::packet_parser::ParsedPacket;
 
+/// ipVersion: the address family of the packet.
+const IP_VERSION: u16 = 60;
 const IPPROTO_ICMP: u8 = 1;
 const IPPROTO_TCP: u8 = 6;
 const IPPROTO_UDP: u8 = 17;
@@ -91,6 +93,8 @@ struct Plan {
     firsts: Vec<u16>,
     /// The offset of protocolIdentifier in the key, when it is a key field.
     protocol_offset: Option<usize>,
+    /// What the Layout changes in the values of the Information Elements.
+    options: ExtractOptions,
     /// The largest value that the counters of octets and of packets can hold.
     octet_limit: u128,
     packet_limit: u128,
@@ -157,6 +161,13 @@ impl Plan {
         let swaps = pairs.iter().map(|&(_, a, b)| (a, b)).collect();
         pairs.sort();
         let order = pairs.iter().map(|&(_, a, b)| (a, b)).collect();
+        // An IPv4 packet has the mapped address in the IPv6 address elements, so the address
+        // family is a part of the key, whether or not the Layout names ipVersion: `::ffff:10.0.0.1`
+        // of IPv6 and `10.0.0.1` of IPv4 are two flows.  It is the last key, so it is after the
+        // keys of the Layout (the export finds them by their order) and is not exported.
+        if layout.ipv4_map_ipv6 && !keys.contains(&IP_VERSION) {
+            keys.push(IP_VERSION);
+        }
 
         let firsts = firsts(layout);
         let mut octet_limit = u128::MAX;
@@ -175,6 +186,9 @@ impl Plan {
             order,
             firsts,
             protocol_offset,
+            options: ExtractOptions {
+                ipv4_map_ipv6: layout.ipv4_map_ipv6,
+            },
             octet_limit,
             packet_limit,
         }
@@ -252,7 +266,7 @@ impl LayoutFlowTable {
     ) -> Outcome {
         let mut values = Vec::with_capacity(self.plan.keys.len());
         for &id in &self.plan.keys {
-            let Some(value) = extract(id, packet) else {
+            let Some(value) = extract_with(id, packet, self.plan.options) else {
                 self.stats.not_matching += 1;
                 return Outcome::NotMatching;
             };
@@ -328,7 +342,7 @@ impl LayoutFlowTable {
         let flow = self.flows.get_mut(&*key).expect("the flow was just made");
         if flow.packets[side] == 0 {
             for (place, &id) in self.plan.firsts.iter().enumerate() {
-                flow.first[side][place] = extract(id, packet);
+                flow.first[side][place] = extract_with(id, packet, self.plan.options);
             }
         }
         flow.flow_last = packet.timestamp;
@@ -1156,5 +1170,92 @@ mod tests {
         assert_eq!(current_sec(&p), 12345);
         p.adjust_time = false;
         assert!(current_sec(&p) > 1_700_000_000);
+    }
+
+    /// The addresses of IPv6 as the keys.
+    fn v6_specs() -> Vec<FieldSpec> {
+        vec![
+            field("proto", "protocolIdentifier", true),
+            field("sip", "sourceIPv6Address", true),
+            field("dip", "destinationIPv6Address", true),
+            field("octets", "octetDeltaCount", false),
+            field("packets", "packetDeltaCount", false),
+        ]
+    }
+
+    fn mapping_table(mode: TableMode, ipv4_map_ipv6: bool) -> LayoutFlowTable {
+        let settings = crate::cache::layout::compile::Settings {
+            mode,
+            ipv4_map_ipv6,
+        };
+        LayoutFlowTable::new(&compile(&v6_specs(), settings).expect("the Layout is valid"))
+    }
+
+    fn ipv6(mut packet: ParsedPacket, src: &str, dst: &str) -> ParsedPacket {
+        packet.af = AF_INET6;
+        packet.src_ip = src.parse().unwrap();
+        packet.dst_ip = dst.parse().unwrap();
+        packet
+    }
+
+    #[test]
+    fn ipv4_packets_are_measured_by_a_layout_of_the_ipv6_address_elements_with_the_mapping() {
+        let p = param();
+        let v4 = packet(17, ("10.0.0.1", 1), ("10.0.0.2", 2), 0, 100);
+        let mut strict = mapping_table(TableMode::Uni, false);
+        assert_eq!(strict.process(&v4, 60, &p), Outcome::NotMatching);
+        let mut mapped = mapping_table(TableMode::Uni, true);
+        assert_eq!(mapped.process(&v4, 60, &p), Outcome::Counted);
+        assert_eq!(mapped.process(&v4, 40, &p), Outcome::Counted);
+        let flow = only_flow(&mapped);
+        assert_eq!((flow.octets[0], flow.packets[0]), (100, 2));
+    }
+
+    #[test]
+    fn the_address_family_is_a_part_of_the_key_so_a_mapped_address_of_ipv6_is_another_flow() {
+        let p = param();
+        let mut t = mapping_table(TableMode::Uni, true);
+        let v4 = packet(17, ("10.0.0.1", 1), ("10.0.0.2", 2), 0, 100);
+        let v6 = ipv6(v4.clone(), "::ffff:10.0.0.1", "::ffff:10.0.0.2");
+        t.process(&v4, 60, &p);
+        t.process(&v6, 60, &p);
+        assert_eq!(t.flows.len(), 2);
+        // The key is the protocol, the two addresses, and the family that the Layout did not name.
+        let mut families: Vec<u8> = t.flows.keys().map(|k| k[k.len() - 1]).collect();
+        families.sort();
+        assert_eq!(families, [4, 6]);
+        assert!(t.flows.keys().all(|k| k.len() == 1 + 16 + 16 + 1));
+    }
+
+    #[test]
+    fn a_layout_that_names_ipversion_does_not_get_it_twice() {
+        let mut specs = v6_specs();
+        specs.push(field("ver", "ipVersion", true));
+        let settings = crate::cache::layout::compile::Settings {
+            mode: TableMode::Uni,
+            ipv4_map_ipv6: true,
+        };
+        let mut t = LayoutFlowTable::new(&compile(&specs, settings).unwrap());
+        let v4 = packet(17, ("10.0.0.1", 1), ("10.0.0.2", 2), 0, 100);
+        t.process(&v4, 60, &param());
+        assert_eq!(only_flow(&t).key.len(), 1 + 16 + 16 + 1);
+    }
+
+    #[test]
+    fn both_directions_of_an_ipv4_conversation_are_one_flow_with_the_mapping() {
+        let p = param();
+        let mut t = mapping_table(TableMode::Bi, true);
+        t.process(
+            &packet(17, ("10.0.0.1", 1), ("10.0.0.2", 2), 0, 100),
+            60,
+            &p,
+        );
+        t.process(
+            &packet(17, ("10.0.0.2", 2), ("10.0.0.1", 1), 0, 101),
+            40,
+            &p,
+        );
+        let flow = only_flow(&t);
+        assert_eq!((flow.packets[0], flow.packets[1]), (1, 1));
     }
 }
