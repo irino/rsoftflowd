@@ -119,13 +119,13 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | ID | 項目 | 内容 | 状態 |
 |---|---|---|---|
 | F1 | IE の定義表 | `src/ie` (IANA のレジストリから `scripts/gen_ie_table.py` で生成。2019-07-25 版)。最新のレジストリで作り直すこと | 済 |
-| F2 | `ieName` / `ieId` の解決 | `src/cache/layout/compile.rs` が表で解決し、名前と番号の不一致、表にない IE、対応していない IE をエラーにする。`Cache` への接続は 4f | 部品あり |
+| F2 | `ieName` / `ieId` の解決 | `src/cache/layout/compile.rs` が表で解決し、名前と番号の不一致、表にない IE、対応していない IE をエラーにする。`--config` で Layout を動かす (4f)。`--config` なしの Preset は 4g | 済 |
 | F3 | `ieLength` | 表の長さは既定値で、実際の長さはフィールドごとに指定できる (決定)。Reduced-size encoding (RFC 7011 6.2 節: 整数と、float64 を 4 オクテットにする場合) と、可変長 (65535)。許されない長さはエラー | 部品あり |
-| F4 | `isFlowKey` による任意のフローキー | キーの値がないパケットは、その Cache では測らず、統計に数える (決定) | 未 |
-| F5 | キーでないフィールド | カウンタ、時刻、TCP フラグ、最初のパケットの値 | 未 |
-| F6 | テンプレートと Data Record の動的な生成 | 今は固定のテンプレート | 未 |
-| F7 | 向きの扱い | Layout ごとに、単方向 (`Uni`) と双方向 (`Bi`) を持つ。Preset は今のとおり双方向 | 未 |
-| F8 | 逆方向の IE (enterprise number 29305) | RFC 6728 が定める Reverse IE。`isFlowKey` は指定できない。Reverse IE があると双方向の Layout になる。検査は `compile.rs`、エクスポートは 4e | 部品あり (一部) |
+| F4 | `isFlowKey` による任意のフローキー | キーの値がないパケットは、その Cache では測らず、統計に数える (決定。統計の `Packets not matching the cacheLayout`) | 済 (`--config`) |
+| F5 | キーでないフィールド | カウンタ、時刻、TCP フラグ、最初のパケットの値 | 済 (`--config`) |
+| F6 | テンプレートと Data Record の動的な生成 | 今は固定のテンプレート。Layout の Template は開始時に作る (IPFIX と NetFlow v9。v1、v5、ntopng、PSAMP、`-M` はエラー) | 済 (`--config`) |
+| F7 | 向きの扱い | Layout ごとに、単方向 (`Uni`) と双方向 (`Bi`) を持つ。Preset は今のとおり双方向 | 済 (`--config`) |
+| F8 | 逆方向の IE (enterprise number 29305) | RFC 6728 が定める Reverse IE。`isFlowKey` は指定できない。Reverse IE があると双方向の Layout になる。検査は `compile.rs`、エクスポートは 4e | 済 (`--config`) |
 | F9 | enterprise-specific IE | IE の定義の与え方が必要 | 対象外案 |
 
 goflowd の README にある IE の一覧を、F の最初の目標にすることを提案します。キーは 4, 5, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176〜183, 193, 195, 196、キー以外は 1, 2, 6, 21, 22, 150〜153 です。
