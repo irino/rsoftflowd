@@ -27,26 +27,6 @@ pub fn check(config: &Ipfix) -> Vec<String> {
         let place = "observationPoint";
         refuse(point.if_name.len() > 1, place, "more than one ifName");
     }
-    for cache in &config.cache {
-        // The leaves of rsoftflowd.yang that are in the model and not done yet (doc/GOFLOWD-CACHE-
-        // LAYOUT-DESIGN.en.md, section 8).  A leaf that is not in the file stays `None`, and its
-        // default is that of the model.
-        macro_rules! layout_leaves {
-            ($cache:expr) => {
-                if let Some(layout) = $cache.as_ref().and_then(|c| c.cache_layout.as_ref()) {
-                    refuse_yet(
-                        layout
-                            .icmp_type_code_as_destination_transport_port
-                            .is_some(),
-                        "cacheLayout",
-                        "icmpTypeCodeAsDestinationTransportPort",
-                    );
-                }
-            };
-        }
-        layout_leaves!(&cache.timeout_cache);
-        layout_leaves!(&cache.natural_cache);
-    }
     for exporter in &config.exporting_process {
         let place = "exportingProcess";
         refuse_yet(
@@ -94,16 +74,10 @@ mod tests {
     #[test]
     fn the_leaves_of_rsoftflowd_yang_that_are_not_done_yet_are_refused() {
         assert!(errors(&config("", "")).is_empty());
-        let text = config(
-            r#""icmpTypeCodeAsDestinationTransportPort": false,"#,
-            r#""splitSharedInformationElements": false,"#,
-        );
+        let text = config("", r#""splitSharedInformationElements": false,"#);
         assert_eq!(
             errors(&text),
-            [
-                "cacheLayout: icmpTypeCodeAsDestinationTransportPort is not supported yet",
-                "exportingProcess: splitSharedInformationElements is not supported yet",
-            ]
+            ["exportingProcess: splitSharedInformationElements is not supported yet"]
         );
     }
 

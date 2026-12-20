@@ -129,7 +129,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F7 | Direction | The leaf `direction` of `cacheLayout` (`unidirectional` or `bidirectional`, default `bidirectional`) makes each Layout `Uni` or `Bi`.  The Preset is bidirectional as now | done (`--config`) |
 | F8 | Reverse Information Elements (enterprise number 29305) | Defined by RFC 6728; `isFlowKey` is not allowed.  A Reverse IE in a unidirectional Layout is warned about (its value is 0).  The check is in `compile.rs`; the export is 4e | done (`--config`) |
 | F9 | IPv4 packets in a Layout of the IPv6 address elements | The leaf `ipv4MapIPv6` (default `true`): the IPv4 packets have IPv4-mapped addresses in `sourceIPv6Address` and `destinationIPv6Address`, and the address family is a part of the key.  Not defined by the IPFIX information model.  Splitting the export by the IETF elements is `splitSharedInformationElements` | done (`--config`); the split is todo |
-| F9 | Enterprise-specific IEs | Needs a way to define them | out? |
+| F10 | ICMP type and code as `destinationTransportPort` | The leaf `icmpTypeCodeAsDestinationTransportPort` (default `true`): ICMP and ICMPv6 packets have `destinationTransportPort` (11) as `type * 256 + code` and `sourceTransportPort` (7) as 0 (as softflowd's `packet.c`).  Not defined by the IPFIX information model.  Splitting the export by the IETF elements is `splitSharedInformationElements` | done (`--config`); the split is todo |
+| F11 | Enterprise-specific IEs | Needs a way to define them | out? |
 
 The IE list in the README of goflowd is proposed as the first goal of F: keys 4, 5, 7, 8, 11,
 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176 to 183, 193, 195, 196; non-keys 1, 2, 6, 21,

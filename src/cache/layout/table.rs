@@ -188,6 +188,8 @@ impl Plan {
             protocol_offset,
             options: ExtractOptions {
                 ipv4_map_ipv6: layout.ipv4_map_ipv6,
+                icmp_type_code_as_destination_transport_port: layout
+                    .icmp_type_code_as_destination_transport_port,
             },
             octet_limit,
             packet_limit,
@@ -1187,6 +1189,7 @@ mod tests {
         let settings = crate::cache::layout::compile::Settings {
             mode,
             ipv4_map_ipv6,
+            icmp_type_code_as_destination_transport_port: false,
         };
         LayoutFlowTable::new(&compile(&v6_specs(), settings).expect("the Layout is valid"))
     }
@@ -1234,6 +1237,7 @@ mod tests {
         let settings = crate::cache::layout::compile::Settings {
             mode: TableMode::Uni,
             ipv4_map_ipv6: true,
+            icmp_type_code_as_destination_transport_port: false,
         };
         let mut t = LayoutFlowTable::new(&compile(&specs, settings).unwrap());
         let v4 = packet(17, ("10.0.0.1", 1), ("10.0.0.2", 2), 0, 100);
@@ -1257,5 +1261,55 @@ mod tests {
         );
         let flow = only_flow(&t);
         assert_eq!((flow.packets[0], flow.packets[1]), (1, 1));
+    }
+
+    #[test]
+    fn icmp_packets_are_measured_with_destination_port_key_only_with_the_option() {
+        let p = param();
+        let icmp4 = ParsedPacket {
+            has_ports: false,
+            has_icmp: true,
+            dst_port: 0x0800,
+            ..packet(1, A, B, 0, 100)
+        };
+        let icmp6 = ipv6(
+            ParsedPacket {
+                has_ports: false,
+                has_icmp: true,
+                dst_port: 0x8700,
+                ..packet(58, A, B, 0, 101)
+            },
+            "2001:db8::1",
+            "2001:db8::2",
+        );
+
+        let table_with = |specs: &[FieldSpec], on: bool| {
+            let settings = crate::cache::layout::compile::Settings {
+                mode: TableMode::Uni,
+                ipv4_map_ipv6: false,
+                icmp_type_code_as_destination_transport_port: on,
+            };
+            LayoutFlowTable::new(&compile(specs, settings).expect("the Layout is valid"))
+        };
+
+        let specs4 = uni_specs();
+        let mut on4 = table_with(&specs4, true);
+        assert_eq!(on4.process(&icmp4, 60, &p), Outcome::Counted);
+        let flow4 = only_flow(&on4);
+        assert_eq!(&flow4.key[flow4.key.len() - 4..], &[0, 0, 0x08, 0x00]);
+        let mut off4 = table_with(&specs4, false);
+        assert_eq!(off4.process(&icmp4, 60, &p), Outcome::NotMatching);
+        assert_eq!(off4.stats.not_matching, 1);
+
+        let mut specs6 = v6_specs();
+        specs6.push(field("sport", "sourceTransportPort", true));
+        specs6.push(field("dport", "destinationTransportPort", true));
+        let mut on6 = table_with(&specs6, true);
+        assert_eq!(on6.process(&icmp6, 60, &p), Outcome::Counted);
+        let flow6 = only_flow(&on6);
+        assert_eq!(&flow6.key[flow6.key.len() - 4..], &[0, 0, 0x87, 0x00]);
+        let mut off6 = table_with(&specs6, false);
+        assert_eq!(off6.process(&icmp6, 60, &p), Outcome::NotMatching);
+        assert_eq!(off6.stats.not_matching, 1);
     }
 }

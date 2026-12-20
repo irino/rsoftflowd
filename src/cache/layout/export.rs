@@ -1144,6 +1144,7 @@ mod tests {
         let settings = Settings {
             mode: TableMode::Uni,
             ipv4_map_ipv6: true,
+            icmp_type_code_as_destination_transport_port: false,
         };
         let layout = compile(&specs, settings).unwrap();
         let e = LayoutEncoder::new(&layout, 256, 10).unwrap();

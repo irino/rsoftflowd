@@ -71,6 +71,13 @@ pub struct ExtractOptions {
     /// the IPv4-mapped address (`::ffff:a.b.c.d`).  The IANA registry defines these elements as
     /// the addresses in the IPv6 header, so this is not defined by the IPFIX information model.
     pub ipv4_map_ipv6: bool,
+    /// `icmpTypeCodeAsDestinationTransportPort`: an ICMP or ICMPv6 packet has
+    /// `destinationTransportPort` (11) with the value `type * 256 + code`, and
+    /// `sourceTransportPort` (7) with the value 0 (as softflowd's `packet.c` does).  The IANA
+    /// registry defines `destinationTransportPort` as the port of the transport protocol header
+    /// and gives ICMP `icmpTypeCodeIPv4` and `icmpTypeCodeIPv6`, so this is not defined by the
+    /// IPFIX information model.
+    pub icmp_type_code_as_destination_transport_port: bool,
 }
 
 /// The value of the Information Element `id` in `packet`, as the registry defines it.
@@ -83,8 +90,10 @@ pub fn extract(id: u16, packet: &ParsedPacket) -> Option<Value> {
 /// The value of the Information Element `id` in `packet`.
 ///
 /// - The ports of 7 and 11 are those of a TCP, UDP, DCCP or SCTP header; 180 and 181 are those
-///   of UDP, and 182 and 183 those of TCP.  A packet without the header (a fragment that is not
-///   the first, a cut header, another protocol) has none.
+///   of UDP, and 182 and 183 those of TCP.  With
+///   `options.icmp_type_code_as_destination_transport_port`, an ICMP or ICMPv6 packet whose header
+///   was read also has 11 as `type * 256 + code` and 7 as 0.  A packet without the header (a
+///   fragment that is not the first, a cut header, another protocol) has none.
 /// - The type and the code of ICMP (32, 139, 176 to 179) are those of the ICMP or ICMPv6 header
 ///   that was read.
 /// - 27 and 28 are the addresses of an IPv6 packet, and with `options.ipv4_map_ipv6` those of an
@@ -104,6 +113,7 @@ pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> 
     let udp = p.has_ports && p.protocol == IPPROTO_UDP;
     let icmp4 = p.has_icmp && v4 && p.protocol == IPPROTO_ICMP;
     let icmp6 = p.has_icmp && v6 && p.protocol == IPPROTO_ICMPV6;
+    let icmp_as_port = options.icmp_type_code_as_destination_transport_port && (icmp4 || icmp6);
     // The type and the code of ICMP are in dst_port (see ParsedPacket::has_icmp).
     let icmp_type = (p.dst_port >> 8) as u8;
     let icmp_code = (p.dst_port & 0xff) as u8;
@@ -123,8 +133,11 @@ pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> 
         4 => Some(Value::U8(p.protocol)),
         5 => Some(Value::U8(p.tos)),
         6 => tcp.then_some(Value::U16(u16::from(p.tcp_flags))),
-        7 => p.has_ports.then_some(Value::U16(p.src_port)),
-        11 => p.has_ports.then_some(Value::U16(p.dst_port)),
+        7 => p
+            .has_ports
+            .then_some(Value::U16(p.src_port))
+            .or_else(|| icmp_as_port.then_some(Value::U16(0))),
+        11 => (p.has_ports || icmp_as_port).then_some(Value::U16(p.dst_port)),
         8 => v4.then(|| address(p.src_ip, true)).flatten(),
         12 => v4.then(|| address(p.dst_ip, true)).flatten(),
         27 => (v4 || v6).then(|| address6(p.src_ip)).flatten(),
@@ -358,6 +371,7 @@ mod tests {
         let p = ipv4_tcp();
         let on = ExtractOptions {
             ipv4_map_ipv6: true,
+            ..Default::default()
         };
         assert_eq!(extract(27, &p), None);
         assert_eq!(extract(28, &p), None);
@@ -369,5 +383,36 @@ mod tests {
         let q = ipv6_udp();
         assert_eq!(extract_with(27, &q, on), extract(27, &q));
         assert_eq!(extract_with(8, &q, on), None);
+    }
+
+    #[test]
+    fn an_icmp_packet_has_the_type_and_code_as_the_destination_port_only_with_the_option() {
+        let on = ExtractOptions {
+            icmp_type_code_as_destination_transport_port: true,
+            ..Default::default()
+        };
+        // ICMPv4 echo request: type 8, code 0.
+        let p4 = icmp(AF_INET, IPPROTO_ICMP, 0x0800);
+        assert_eq!(extract(7, &p4), None);
+        assert_eq!(extract(11, &p4), None);
+        assert_eq!(extract_with(7, &p4, on), Some(Value::U16(0)));
+        assert_eq!(extract_with(11, &p4, on), Some(Value::U16(0x0800)));
+        // ICMPv6 neighbor solicitation: type 135, code 0.
+        let p6 = icmp(AF_INET6, IPPROTO_ICMPV6, 0x8700);
+        assert_eq!(extract(7, &p6), None);
+        assert_eq!(extract(11, &p6), None);
+        assert_eq!(extract_with(7, &p6, on), Some(Value::U16(0)));
+        assert_eq!(extract_with(11, &p6, on), Some(Value::U16(0x8700)));
+        // An ICMP header that was not read has no port value even with the option.
+        let unread = ParsedPacket {
+            has_icmp: false,
+            ..icmp(AF_INET, IPPROTO_ICMP, 0x0800)
+        };
+        assert_eq!(extract_with(7, &unread, on), None);
+        assert_eq!(extract_with(11, &unread, on), None);
+        // TCP and UDP ports are unchanged.
+        let tcp = ipv4_tcp();
+        assert_eq!(extract_with(7, &tcp, on), Some(Value::U16(1234)));
+        assert_eq!(extract_with(11, &tcp, on), Some(Value::U16(80)));
     }
 }

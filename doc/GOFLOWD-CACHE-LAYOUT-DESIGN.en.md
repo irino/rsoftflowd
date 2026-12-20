@@ -378,13 +378,17 @@ suggestion.
      defined by the IPFIX information model (we found no text that allows or forbids it, in the
      IANA registry or in the YANG module of RFC 6728; the text of the RFCs was not read in full).
      It is visible only in an export that is not split (item 6).
-5. **ICMP type and code as the destination port (decided).**  The leaf
+5. **ICMP type and code as the destination port (decided; done).**  The leaf
    `icmpTypeCodeAsDestinationTransportPort` (boolean, default `true`) in `cacheLayout` lets a
    Layout that has `destinationTransportPort` measure the ICMP and ICMPv6 packets too, with the
    value `type * 256 + code` as the destination port (the NetFlow v1 and v5 way, which keeps the
    Layout small; the present parser already puts them in `dst_port`).  The Layout does not name
    `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6`.  With `false`, an ICMP packet has no value for
    `destinationTransportPort` and is not measured by such a Layout.
+   - Done in `extract_with()` (`ExtractOptions`): for ICMP and ICMPv6 packets whose header was
+     read, `destinationTransportPort` (11) is `type * 256 + code` and `sourceTransportPort` (7) is
+     0 (as softflowd's `packet.c` sets `flow->port[ndx] = 0` and
+     `flow->port[ndx ^ 1] = htons((type << 8) | code)`).
    - Relation to the RFCs: the IANA registry defines `destinationTransportPort` as the port of
      the transport protocol header (UDP, TCP, SCTP, DCCP), and the type and code of ICMP have
      their own IEs, `icmpTypeCodeIPv4` and `icmpTypeCodeIPv6`, so this is not defined by the

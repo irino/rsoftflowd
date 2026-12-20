@@ -127,7 +127,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F7 | 向きの扱い | `cacheLayout` の leaf `direction` (`unidirectional` か `bidirectional`。既定は `bidirectional`) で、Layout ごとに単方向 (`Uni`) と双方向 (`Bi`) を決める。Preset は今のとおり双方向 | 済 (`--config`) |
 | F8 | 逆方向の IE (enterprise number 29305) | RFC 6728 が定める Reverse IE。`isFlowKey` は指定できない。単方向の Layout に Reverse IE を書くと警告する (値は 0)。検査は `compile.rs`、エクスポートは 4e | 済 (`--config`) |
 | F9 | IPv6 のアドレスの IE の Layout での IPv4 パケット | leaf `ipv4MapIPv6` (既定 `true`): IPv4 パケットは `sourceIPv6Address` と `destinationIPv6Address` に IPv4-mapped のアドレスを持ち、アドレスのファミリは Key の一部になる。IPFIX の情報モデルでは定義されていない。IETF の IE に分けてエクスポートするのは `splitSharedInformationElements` | 済 (`--config`)。分割は未 |
-| F9 | enterprise-specific IE | IE の定義の与え方が必要 | 対象外案 |
+| F10 | ICMP の type と code を `destinationTransportPort` として扱う | leaf `icmpTypeCodeAsDestinationTransportPort` (既定 `true`): ICMP と ICMPv6 のパケットで `destinationTransportPort` (11) を `type * 256 + code`、`sourceTransportPort` (7) を 0 にする (softflowd の `packet.c` と同じ)。IPFIX の情報モデルでは定義されていない。IETF の IE に分けてエクスポートするのは `splitSharedInformationElements` | 済 (`--config`)。分割は未 |
+| F11 | enterprise-specific IE | IE の定義の与え方が必要 | 対象外案 |
 
 goflowd の README にある IE の一覧を、F の最初の目標にすることを提案します。キーは 4, 5, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176〜183, 193, 195, 196、キー以外は 1, 2, 6, 21, 22, 150〜153 です。
 

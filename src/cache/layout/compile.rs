@@ -74,6 +74,10 @@ pub struct Settings {
     /// `ipv4MapIPv6`: a Layout that has the IPv6 address elements measures IPv4 packets too, with
     /// the IPv4-mapped addresses (not defined by the IPFIX information model).
     pub ipv4_map_ipv6: bool,
+    /// `icmpTypeCodeAsDestinationTransportPort`: an ICMP or ICMPv6 packet has
+    /// `destinationTransportPort` (11) as `type * 256 + code` and `sourceTransportPort` (7) as 0
+    /// (not defined by the IPFIX information model).
+    pub icmp_type_code_as_destination_transport_port: bool,
 }
 
 /// A mode alone is the settings of the strict Layout.
@@ -82,6 +86,7 @@ impl From<TableMode> for Settings {
         Settings {
             mode,
             ipv4_map_ipv6: false,
+            icmp_type_code_as_destination_transport_port: false,
         }
     }
 }
@@ -95,6 +100,9 @@ pub struct Layout {
     /// and the Layout has an IPv6 address element as a flow key; then the address family is a
     /// part of the flow key too.
     pub ipv4_map_ipv6: bool,
+    /// ICMP and ICMPv6 packets have `destinationTransportPort` as `type * 256 + code` and
+    /// `sourceTransportPort` as 0.
+    pub icmp_type_code_as_destination_transport_port: bool,
     /// What is accepted and is not as it should be, for the log at the start.
     pub warnings: Vec<String>,
 }
@@ -260,6 +268,8 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             fields,
             mode,
             ipv4_map_ipv6: settings.ipv4_map_ipv6 && has_v6_keys,
+            icmp_type_code_as_destination_transport_port: settings
+                .icmp_type_code_as_destination_transport_port,
             warnings,
         })
     } else {
@@ -267,9 +277,10 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
     }
 }
 
-/// The fields and the settings (`direction` and `ipv4MapIPv6`) of the `cacheLayout` of `cache`, or `None` when the Cache has no
-/// Layout (an `immediateCache` and a `permanentCache` are not in the model).  A setting is the
-/// one of the file or its default in `rsoftflowd.yang`.
+/// The fields and the settings (`direction`, `ipv4MapIPv6` and
+/// `icmpTypeCodeAsDestinationTransportPort`) of the `cacheLayout` of `cache`, or `None` when the
+/// Cache has no Layout (an `immediateCache` and a `permanentCache` are not in the model).  A
+/// setting is the one of the file or its default in `rsoftflowd.yang`.
 pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
     macro_rules! specs {
         ($layout:expr) => {
@@ -289,6 +300,8 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
                 let settings = Settings {
                     mode: TableMode::from(&layout.direction_or_default()),
                     ipv4_map_ipv6: layout.ipv4_map_ipv6_or_default(),
+                    icmp_type_code_as_destination_transport_port: layout
+                        .icmp_type_code_as_destination_transport_port_or_default(),
                 };
                 (fields, settings)
             })
@@ -660,6 +673,7 @@ mod tests {
         Settings {
             mode,
             ipv4_map_ipv6,
+            icmp_type_code_as_destination_transport_port: false,
         }
     }
 
@@ -715,5 +729,28 @@ mod tests {
         assert!(layout("").ipv4_map_ipv6);
         assert!(layout(r#""ipv4MapIPv6": true,"#).ipv4_map_ipv6);
         assert!(!layout(r#""ipv4MapIPv6": false,"#).ipv4_map_ipv6);
+    }
+
+    #[test]
+    fn icmp_type_code_as_destination_transport_port_of_the_file_is_true_when_it_is_not_in_the_file()
+    {
+        let layout = |leaves: &str| {
+            let text = format!(
+                r#"{{"name": "C", "timeoutCache": {{"cacheLayout": {{{leaves}"cacheField": [
+                {{"name": "s", "ieName": "sourceTransportPort", "isFlowKey": [null]}},
+                {{"name": "d", "ieName": "destinationTransportPort", "isFlowKey": [null]}}]}}}}}}"#
+            );
+            let cache: IpfixCache = serde_json::from_str(&text).unwrap();
+            compile_cache(&cache).unwrap().unwrap()
+        };
+        assert!(layout("").icmp_type_code_as_destination_transport_port);
+        assert!(
+            layout(r#""icmpTypeCodeAsDestinationTransportPort": true,"#)
+                .icmp_type_code_as_destination_transport_port
+        );
+        assert!(
+            !layout(r#""icmpTypeCodeAsDestinationTransportPort": false,"#)
+                .icmp_type_code_as_destination_transport_port
+        );
     }
 }

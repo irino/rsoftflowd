@@ -335,3 +335,105 @@ fn ipv6_only_is_measured_when_ipv4_map_ipv6_is_false() {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].0[15], 1);
 }
+
+/// An Ethernet, IPv4 and ICMP packet with the given type and code.
+fn packet_icmp4(src: [u8; 4], dst: [u8; 4], icmp_type: u8, icmp_code: u8) -> Vec<u8> {
+    let mut p = vec![0u8; 14];
+    p[12] = 0x08;
+    let mut ip = vec![0u8; 20];
+    ip[0] = 0x45;
+    BigEndian::write_u16(&mut ip[2..4], 28);
+    ip[8] = 64;
+    ip[9] = 1;
+    ip[12..16].copy_from_slice(&src);
+    ip[16..20].copy_from_slice(&dst);
+    p.extend_from_slice(&ip);
+    p.extend_from_slice(&[icmp_type, icmp_code, 0, 0, 0, 0, 0, 0]);
+    p
+}
+
+/// A Layout with protocol, IPv4 addresses and transport ports as keys.
+fn config_ports(port: u16, leaves: &str) -> String {
+    format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 7, "selectionProcess": ["S"]}}],
+  "selectionProcess": [{{"name": "S", "selector": [{{"name": "all", "selectAll": [null]}}],
+     "cache": "C"}}],
+  "cache": [{{"name": "C", "timeoutCache": {{"maxFlows": 100, "idleTimeout": 60,
+      "cacheLayout": {{{leaves}"cacheField": [
+        {{"name": "proto", "ieName": "protocolIdentifier", "isFlowKey": [null]}},
+        {{"name": "src", "ieName": "sourceIPv4Address", "isFlowKey": [null]}},
+        {{"name": "dst", "ieName": "destinationIPv4Address", "isFlowKey": [null]}},
+        {{"name": "sport", "ieName": "sourceTransportPort", "isFlowKey": [null]}},
+        {{"name": "dport", "ieName": "destinationTransportPort", "isFlowKey": [null]}},
+        {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
+     "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+     "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#
+    )
+}
+
+/// The Data Records of Template 256: (proto, src_port, dst_port, octets).
+fn port_records(run: &Run) -> Vec<(u8, u16, u16, u64)> {
+    let mut records = Vec::new();
+    for message in &run.messages {
+        for (id, body) in sets(message) {
+            if id == 256 {
+                for r in body.chunks_exact(1 + 4 + 4 + 2 + 2 + 8) {
+                    records.push((
+                        r[0],
+                        BigEndian::read_u16(&r[9..11]),
+                        BigEndian::read_u16(&r[11..13]),
+                        BigEndian::read_u64(&r[13..]),
+                    ));
+                }
+            }
+        }
+    }
+    records.sort();
+    records
+}
+
+#[test]
+fn icmp_packets_are_measured_as_destination_port_by_default() {
+    let packets = vec![
+        packet_icmp4([10, 0, 0, 1], [10, 0, 0, 2], 8, 0),
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 40),
+    ];
+    let run = run_with("icmp-default", |port| config_ports(port, ""), &packets, &[]);
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let text = String::from_utf8_lossy(&run.output.stdout).into_owned();
+    assert!(
+        text.contains("Packets not matching the cacheLayout: 0"),
+        "{text}"
+    );
+    let records = port_records(&run);
+    assert_eq!(records.len(), 2, "{records:?}");
+    let icmp = records.iter().find(|r| r.0 == 1).expect("an ICMP record");
+    assert_eq!(icmp.1, 0);
+    assert_eq!(icmp.2, 0x0800);
+}
+
+#[test]
+fn icmp_packets_are_not_measured_when_icmp_as_destination_port_is_false() {
+    let packets = vec![
+        packet_icmp4([10, 0, 0, 1], [10, 0, 0, 2], 8, 0),
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 40),
+    ];
+    let run = run_with(
+        "icmp-false",
+        |port| config_ports(port, r#""icmpTypeCodeAsDestinationTransportPort": false, "#),
+        &packets,
+        &[],
+    );
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let text = String::from_utf8_lossy(&run.output.stdout).into_owned();
+    assert!(
+        text.contains("Packets not matching the cacheLayout: 1"),
+        "{text}"
+    );
+    let records = port_records(&run);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].0, 17);
+}
