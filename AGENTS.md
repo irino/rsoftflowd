@@ -93,7 +93,7 @@
 ## Directory
 |Directory|Description                                                              |
 |---------|-------------------------------------------------------------------------|
-|src      |Library source (`src/exporter` export code, `src/config` config parsing, `src/ie` IE table, `src/cache` cache layout compilation, `src/selector` packet selectors)|
+|src      |Library source (`src/exporter` export code, `src/config` config parsing, `src/ie` IE table, `src/cache/layout` cache layout compilation and flow table, `src/cache/queue.rs` expiry queue, `src/selector` packet selectors)|
 |src/bin  |rsoftflowd, rsoftflowctl and rsoftflowd_collector                        |
 |tests    |Test code                                                                |
 |doc      |Documents (differences from C, goflowd integration, cache layout design) |

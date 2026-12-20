@@ -147,9 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn the_elements_of_the_cache_are_in_the_table() {
+    fn the_elements_of_the_layout_are_in_the_table() {
         use IeType::*;
-        // The elements that a Cache can use (doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md).
+        // The elements that a Layout can use (doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md).
         let expected: [(u16, &str, IeType); 37] = [
             (1, "octetDeltaCount", Unsigned64),
             (2, "packetDeltaCount", Unsigned64),

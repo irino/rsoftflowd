@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! Checks a `cacheLayout` of a configuration file and makes the [`Cache`] of it
+//! Checks a `cacheLayout` of a configuration file and makes the [`Layout`] of it
 //! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.3 and 4.6).
 
-use crate::cache::extract::PACKET_IES;
-use crate::cache::pairs::{counterpart, pair_of};
+use crate::cache::layout::extract::PACKET_IES;
+use crate::cache::layout::pairs::{counterpart, pair_of};
 use crate::config::generated::IpfixCache;
 use crate::ie::{self, Ie};
 
@@ -18,7 +18,7 @@ pub(crate) const AGGREGATES: [u16; 10] = [1, 2, 6, 21, 22, 136, 150, 151, 152, 1
 /// The elements of a flow as a whole.  They have no reverse.
 const WHOLE_FLOW: [u16; 7] = [21, 22, 136, 150, 151, 152, 153];
 
-/// The keys of a bidirectional Cache that have the same value in both directions, besides the
+/// The keys of a bidirectional Layout that have the same value in both directions, besides the
 /// pairs of directional Key Fields.
 const SAME_IN_BOTH_DIRECTIONS: [u16; 3] = [4, 58, 60];
 
@@ -33,7 +33,7 @@ pub struct FieldSpec {
     pub is_flow_key: bool,
 }
 
-/// Whether the flows of a Cache are one direction or both (design 4.2).
+/// Whether the flows of a Layout are one direction or both (design 4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableMode {
     /// The key is as it is seen; one direction is one flow.
@@ -42,7 +42,7 @@ pub enum TableMode {
     Bi,
 }
 
-/// A field of a Cache.
+/// A field of a Layout.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
@@ -56,7 +56,7 @@ pub struct Field {
 
 /// A checked `cacheLayout`.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Cache {
+pub struct Layout {
     pub fields: Vec<Field>,
     pub mode: TableMode,
 }
@@ -103,8 +103,8 @@ fn resolve(spec: &FieldSpec) -> Result<&'static Ie, String> {
     Ok(found)
 }
 
-/// Checks `specs` and makes the Cache.  Every error is returned, not only the first.
-pub fn compile(specs: &[FieldSpec]) -> Result<Cache, Vec<String>> {
+/// Checks `specs` and makes the Layout.  Every error is returned, not only the first.
+pub fn compile(specs: &[FieldSpec]) -> Result<Layout, Vec<String>> {
     let mut errors = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
     for spec in specs {
@@ -184,14 +184,14 @@ pub fn compile(specs: &[FieldSpec]) -> Result<Cache, Vec<String>> {
                 if !fields.iter().any(|f| f.key && f.ie.id == other) {
                     let other = ie::by_id(other).map_or("?", |ie| ie.name);
                     errors.push(format!(
-                        "cacheField \"{}\": {} needs {other} as a flow key in a Cache with a \
+                        "cacheField \"{}\": {} needs {other} as a flow key in a Layout with a \
                          Reverse Information Element",
                         field.name, field.ie.name
                     ));
                 }
             } else if !SAME_IN_BOTH_DIRECTIONS.contains(&id) {
                 errors.push(format!(
-                    "cacheField \"{}\": {} cannot be a flow key in a Cache with a Reverse \
+                    "cacheField \"{}\": {} cannot be a flow key in a Layout with a Reverse \
                      Information Element, as its value differs in the reverse direction",
                     field.name, field.ie.name
                 ));
@@ -199,19 +199,19 @@ pub fn compile(specs: &[FieldSpec]) -> Result<Cache, Vec<String>> {
         }
     }
     if errors.is_empty() {
-        Ok(Cache { fields, mode })
+        Ok(Layout { fields, mode })
     } else {
         Err(errors)
     }
 }
 
-/// The fields of the `cacheLayout` of `cache`, or `None` when the Cache has no `cacheLayout` (an
+/// The fields of the `cacheLayout` of `cache`, or `None` when the Cache has no Layout (an
 /// `immediateCache` and a `permanentCache` are refused before this).
 pub fn specs_of(cache: &IpfixCache) -> Option<Vec<FieldSpec>> {
     macro_rules! specs {
-        ($cache_layout:expr) => {
-            $cache_layout.as_ref().map(|cache_layout| {
-                cache_layout
+        ($layout:expr) => {
+            $layout.as_ref().map(|layout| {
+                layout
                     .cache_field
                     .iter()
                     .map(|f| FieldSpec {
@@ -236,7 +236,7 @@ pub fn specs_of(cache: &IpfixCache) -> Option<Vec<FieldSpec>> {
 }
 
 /// Checks the `cacheLayout` of `cache`; `None` when there is none.
-pub fn compile_cache(cache: &IpfixCache) -> Option<Result<Cache, Vec<String>>> {
+pub fn compile_cache(cache: &IpfixCache) -> Option<Result<Layout, Vec<String>>> {
     specs_of(cache).map(|specs| compile(&specs))
 }
 
@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn errors(specs: &[FieldSpec]) -> Vec<String> {
-        compile(specs).expect_err("the Cache is not valid")
+        compile(specs).expect_err("the Layout is not valid")
     }
 
     fn one_error(specs: &[FieldSpec], text: &str) {
@@ -270,8 +270,8 @@ mod tests {
     }
 
     #[test]
-    fn a_unidirectional_cache() {
-        let cache = compile(&[
+    fn a_unidirectional_layout() {
+        let layout = compile(&[
             field("a", "protocolIdentifier", true),
             field("b", "sourceIPv4Address", true),
             field("c", "destinationIPv4Address", true),
@@ -283,17 +283,17 @@ mod tests {
             field("i", "ipClassOfService", false),
         ])
         .unwrap();
-        assert_eq!(cache.mode, TableMode::Uni);
-        assert_eq!(cache.fields.len(), 9);
-        assert_eq!(cache.fields[1].length, 4);
-        assert_eq!(cache.fields[5].length, 8);
-        assert!(cache.fields[0].key && !cache.fields[5].key);
+        assert_eq!(layout.mode, TableMode::Uni);
+        assert_eq!(layout.fields.len(), 9);
+        assert_eq!(layout.fields[1].length, 4);
+        assert_eq!(layout.fields[5].length, 8);
+        assert!(layout.fields[0].key && !layout.fields[5].key);
     }
 
     #[test]
-    fn a_cache_without_a_key_is_one_flow() {
-        let cache = compile(&[field("a", "octetDeltaCount", false)]).unwrap();
-        assert!(cache.fields.iter().all(|f| !f.key));
+    fn a_layout_without_a_key_is_one_flow() {
+        let layout = compile(&[field("a", "octetDeltaCount", false)]).unwrap();
+        assert!(layout.fields.iter().all(|f| !f.key));
     }
 
     #[test]
@@ -443,12 +443,12 @@ mod tests {
     }
 
     #[test]
-    fn a_reverse_element_makes_a_bidirectional_cache() {
-        let cache = compile(&biflow()).unwrap();
-        assert_eq!(cache.mode, TableMode::Bi);
-        assert!(cache.fields[6].reverse && !cache.fields[5].reverse);
+    fn a_reverse_element_makes_a_bidirectional_layout() {
+        let layout = compile(&biflow()).unwrap();
+        assert_eq!(layout.mode, TableMode::Bi);
+        assert!(layout.fields[6].reverse && !layout.fields[5].reverse);
         // The reverse of an element is not the element itself.
-        assert_eq!(cache.fields[5].ie, cache.fields[6].ie);
+        assert_eq!(layout.fields[5].ie, layout.fields[6].ie);
     }
 
     #[test]
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_of_a_bidirectional_cache() {
+    fn the_keys_of_a_bidirectional_layout() {
         // One end of a pair alone.
         let mut specs = biflow();
         specs.retain(|s| s.name != "c");
@@ -502,19 +502,19 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_is_made_from_the_configuration() {
+    fn the_layout_of_a_cache_of_the_configuration() {
         let text = r#"{"name": "C", "timeoutCache": {"cacheLayout": {"cacheField": [
             {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
             {"name": "B", "ieId": 1, "ieLength": 4}]}}}"#;
         let cache: IpfixCache = serde_json::from_str(text).unwrap();
-        let compiled = compile_cache(&cache).unwrap().unwrap();
-        assert_eq!(compiled.fields.len(), 2);
-        assert!(compiled.fields[0].key);
-        assert_eq!(compiled.fields[1].length, 4);
+        let layout = compile_cache(&cache).unwrap().unwrap();
+        assert_eq!(layout.fields.len(), 2);
+        assert!(layout.fields[0].key);
+        assert_eq!(layout.fields[1].length, 4);
         let natural = text.replace("timeoutCache", "naturalCache");
         let cache: IpfixCache = serde_json::from_str(&natural).unwrap();
         assert!(compile_cache(&cache).unwrap().is_ok());
-        let no_cache_layout: IpfixCache = serde_json::from_str(r#"{"name": "C"}"#).unwrap();
-        assert!(compile_cache(&no_cache_layout).is_none());
+        let no_layout: IpfixCache = serde_json::from_str(r#"{"name": "C"}"#).unwrap();
+        assert!(compile_cache(&no_layout).is_none());
     }
 }
