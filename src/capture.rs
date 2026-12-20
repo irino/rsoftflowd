@@ -435,6 +435,47 @@ pub fn flow_cb(
     targets: &NetflowTarget,
     ifidx: u16,
 ) {
+    packet_cb(
+        tracker,
+        scratch,
+        raw,
+        want_v6,
+        targets,
+        |tracker, parsed| process_valid_parsed_packet(tracker, parsed, targets, ifidx),
+    );
+}
+
+/// As `flow_cb()`, for a Layout: the packet is counted in its flow table.
+pub fn layout_cb(
+    tracker: &mut FlowTracker,
+    layout: &mut crate::cache::layout::run::LayoutRun,
+    scratch: &mut ParsedPacket,
+    raw: &RawPacket<'_>,
+    want_v6: bool,
+    targets: &NetflowTarget,
+) {
+    packet_cb(
+        tracker,
+        scratch,
+        raw,
+        want_v6,
+        targets,
+        |tracker, parsed| {
+            layout.count(parsed, &mut tracker.param);
+        },
+    );
+}
+
+/// What `flow_cb()` does before a parsed packet is tracked: the boot time, the sampling, the
+/// counters, PSAMP, and the parse.  `track` is given each packet that is to be tracked.
+fn packet_cb(
+    tracker: &mut FlowTracker,
+    scratch: &mut ParsedPacket,
+    raw: &RawPacket<'_>,
+    want_v6: bool,
+    targets: &NetflowTarget,
+    mut track: impl FnMut(&mut FlowTracker, &ParsedPacket),
+) {
     // As C: the boot time is the time of the start, and only -a takes the time of the first
     // packet instead.  (-I is looked at when the expiry is scanned.)
     if tracker.param.adjust_time
@@ -485,7 +526,7 @@ pub fn flow_cb(
                 tracker.param.total_packets -= 1;
                 return;
             }
-            process_valid_parsed_packet(tracker, scratch, targets, ifidx);
+            track(tracker, scratch);
         }
         Err(ParseError::NonIp) => {
             tracker.param.non_ip_packets += 1;

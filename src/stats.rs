@@ -6,6 +6,7 @@
 //! flows for the control socket and the end of the run.
 //!
 //! Original: `stats.c`.
+use crate::cache::layout::run::LayoutSummary;
 use crate::common::{ExpiryReason, Flow, FlowTracker};
 use crate::format::{format_flow, format_time};
 
@@ -104,11 +105,20 @@ pub fn load_protocol_names() {
 
 /// The reply of the control socket: the header of control.c, then the statistics.
 pub fn render_statistics(tracker: &FlowTracker, pcap_stats: Option<(u64, u64, u64)>) -> String {
+    render_statistics_of(tracker, pcap_stats, None)
+}
+
+/// As `render_statistics()`, for a run of a Layout when `layout` is given.
+pub fn render_statistics_of(
+    tracker: &FlowTracker,
+    pcap_stats: Option<(u64, u64, u64)>,
+    layout: Option<LayoutSummary>,
+) -> String {
     let start_time_str = format_time(tracker.param.system_boot_time.tv_sec);
     format!(
         "Accumulated statistics since {} UTC:\n{}",
         start_time_str,
-        render_statistics_body(tracker, pcap_stats)
+        render_statistics_body_of(tracker, pcap_stats, layout)
     )
 }
 
@@ -118,12 +128,23 @@ pub fn render_statistics_body(
     tracker: &FlowTracker,
     pcap_stats: Option<(u64, u64, u64)>,
 ) -> String {
+    render_statistics_body_of(tracker, pcap_stats, None)
+}
+
+/// As `render_statistics_body()`, for a run of a Layout when `layout` is
+/// given: its flows are the active ones, the packets that it does not measure are counted, and
+/// there is no line of the flow table of the command line.
+pub fn render_statistics_body_of(
+    tracker: &FlowTracker,
+    pcap_stats: Option<(u64, u64, u64)>,
+    layout: Option<LayoutSummary>,
+) -> String {
     let mut out = String::new();
     let p = &tracker.param;
 
     out.push_str(&format!(
         "Number of active flows: {}\n",
-        tracker.flows.len()
+        layout.map_or(tracker.flows.len(), |c| c.active_flows)
     ));
     out.push_str(&format!("Packets processed: {}\n", p.total_packets));
     if p.non_sampled_packets > 0 {
@@ -139,6 +160,18 @@ pub fn render_statistics_body(
         p.non_ip_packets,
         p.bad_packets
     ));
+    if let Some(c) = layout {
+        out.push_str(&format!(
+            "Packets not matching the cacheLayout: {}\n",
+            c.not_matching
+        ));
+        if c.too_large > 0 {
+            out.push_str(&format!(
+                "Packets too large for the cacheLayout: {}\n",
+                c.too_large
+            ));
+        }
+    }
     out.push_str(&format!(
         "Flows expired: {} ({} forced)\n",
         p.flows_expired, p.flows_force_expired
@@ -148,7 +181,7 @@ pub fn render_statistics_body(
         p.flows_exported, p.records_sent, p.packets_sent, p.flows_dropped
     ));
 
-    if tracker.flow_lookup != crate::common::FlowLookupMode::Tree {
+    if layout.is_none() && tracker.flow_lookup != crate::common::FlowLookupMode::Tree {
         // C: flow_table_bytes = buckets * sizeof (pointer)
         let size_bytes = tracker.nbuckets as usize * 8;
         let size_kb = size_bytes / 1024;
@@ -208,6 +241,10 @@ pub fn render_statistics_body(
         out.push_str(&format!("   flushed = {:9}\n", p.expired_flush));
         if tracker.flow_lookup == crate::common::FlowLookupMode::Hash {
             out.push_str(&format!(" collision = {:9}\n", p.expired_collision));
+        }
+        // A Layout that has no protocolIdentifier key has no statistics by protocol.
+        if layout.is_some() && !p.packets_pp.iter().any(|&n| n > 0) {
+            return out;
         }
         out.push('\n');
 
