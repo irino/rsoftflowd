@@ -337,7 +337,7 @@ suggestion.
 2. **Everything starts from YANG (decided).**  The data structures of the configuration are made
    from the YANG model by pyang-rust, and an extension is first written in YANG.  The direction
    of a Layout (`Uni` / `Bi`), which `compile.rs` now works out from the presence of a Reverse
-   IE, and the options of items 4 to 6 become leaves of the model, and `compile.rs` reads the
+   IE, and the options of items 4 to 7 become leaves of the model, and `compile.rs` reads the
    generated types.
 3. **`yang/rsoftflowd.yang` (decided).**  `goflowd.yang` is renamed to `rsoftflowd.yang`, the
    leaves that are not used are removed, the properties of the Layout are written with
@@ -352,28 +352,66 @@ suggestion.
      generated code).  Until it does, a leaf that is not in the file is `None`, and the code that
      reads it has to apply the default.  Proposal: pyang-rust gets it first (the defaults below
      are the point).
-4. **Sharing of the address family (proposal; the default is decided).**  A Layout that has both
-   the IPv4 and the IPv6 address IEs can keep them in one 128-bit value: an IPv4 address has the
-   upper 96 bits 0, and `ipVersion` says which it was.  softflowd does so.  The default is the
-   shared form (softflowd compatible, efficient); a leaf selects separate values.
-5. **ICMP type and code as the destination port (proposal; the default is decided).**  softflowd
-   keeps `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6` in the place of `destinationTransportPort`
-   (the NetFlow v1 and v5 way), which keeps the Layout small.  It is not what the RFC says.  The
-   default is this softflowd compatible form; a leaf selects separate values.
-6. **Export of what the Cache holds together (proposal; the default is decided).**  When the
-   Cache holds items 4 and 5 in common places, the Template of the export can be one for what is
-   held, or four, by the IEs of the IETF: IPv4 or IPv6, ICMP or not.  A collector is told
-   correctly by the four, as softflowd does.  The default is to split into four (softflowd
-   compatible); a leaf selects the other.  The result depends on how the Cache holds the values
-   (items 4 and 5): it is a mode that decides whether a Cache that unites information splits it
-   at the export.
-7. **The Preset (proposal).**  The behavior of the present path is the Layout whose properties are
-   all the defaults of items 4 to 6, plus the IEs of softflowd, so the equality test of 4g
+4. **IPv4 in the IPv6 address (decided).**  The leaf `ipv4MapIPv6` (boolean, default `true`)
+   in `cacheLayout` lets a Layout that has the IPv6 address IEs (`sourceIPv6Address`,
+   `destinationIPv6Address`) measure IPv4 packets too: the address is kept as an IPv4-mapped
+   address `::ffff:a.b.c.d` (`Ipv4Addr::to_ipv6_mapped()`).  The Layout does not name the IPv4
+   address IEs; naming both the IPv4 and the IPv6 address IEs as flow keys never matches a packet
+   (confirmed in the source: `extract()` gives no value for the other family, and a missing key
+   value makes `process()` count the packet as not matching), so it is an error when the leaf is
+   `true`.
+   - The address family is a part of the key whether or not the Layout names `ipVersion`, so an
+     IPv6 `::ffff:10.0.0.1` and an IPv4 `10.0.0.1` are two flows.  softflowd does the same: its
+     `flow_compare()` compares `af` before the addresses.
+   - **To measure only IPv6, set `ipv4MapIPv6` to `false`.**  The default measures IPv4 too,
+     which is softflowd compatible and efficient, but differs from a Layout of IPv6 IEs read
+     literally.  In a Layout that names only the IPv4 address IEs the leaf has no meaning and is
+     ignored (an IPv6 packet is not measured, as now).
+   - Relation to the RFCs: the IE `sourceIPv6Address` is defined as the IPv6 source address in
+     the IP packet header, and an IPv4 packet has no IPv6 header, so a mapped address in it is not
+     defined by the IPFIX information model (we found no text that allows or forbids it, in the
+     IANA registry or in the YANG module of RFC 6728; the text of the RFCs was not read in full).
+     It is visible only in an export that is not split (item 6).
+5. **ICMP type and code as the destination port (decided).**  The leaf
+   `icmpTypeCodeAsDestinationTransportPort` (boolean, default `true`) in `cacheLayout` lets a
+   Layout that has `destinationTransportPort` measure the ICMP and ICMPv6 packets too, with the
+   value `type * 256 + code` as the destination port (the NetFlow v1 and v5 way, which keeps the
+   Layout small; the present parser already puts them in `dst_port`).  The Layout does not name
+   `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6`.  With `false`, an ICMP packet has no value for
+   `destinationTransportPort` and is not measured by such a Layout.
+   - Relation to the RFCs: the IANA registry defines `destinationTransportPort` as the port of
+     the transport protocol header (UDP, TCP, SCTP, DCCP), and the type and code of ICMP have
+     their own IEs, `icmpTypeCodeIPv4` and `icmpTypeCodeIPv6`, so this is not defined by the
+     IPFIX information model.  It is the NetFlow v5 convention.
+6. **Split of the export (decided; the place is the Exporting Process).**  What the Cache holds
+   together by items 4 and 5 can be exported as it is (the mapped address in the IPv6 IE, the ICMP
+   type and code in `destinationTransportPort`), or split by the IEs of the IETF into the four
+   Templates IPv4 / IPv6 x ICMP / not ICMP, which tells a collector correctly, as softflowd
+   does.  Splitting is done when the Data Records are made (the Cache hands over what it holds),
+   so the leaf is under `exportingProcess`, not under `cacheLayout`: a boolean, default `true`.
+   The name is not decided (`splitSharedInformationElements` is used as a temporary one).
+   It applies to every Cache that the Exporting Process receives from.
+7. **Direction (decided).**  The leaf `direction` (`unidirectional` or `bidirectional`) in
+   `cacheLayout` decides whether both directions of a conversation are one flow.  The Reverse IE
+   no longer decides it.
+   - `unidirectional` with a Reverse IE field is not an error: it is warned about in the log
+     (once, at start), and the Reverse fields stay in the Template with the value 0, since
+     nothing is stored for them.  (RFC 6728 says that a Cache with a Reverse IE MUST generate Data
+     Records in accordance with RFC 5103; this case does not.)
+   - `bidirectional` with Reverse IE fields: one record for a flow (as now).
+   - `bidirectional` without a Reverse IE field: the flow of both directions is exported as one
+     record for each direction, as softflowd without `-b` does.  This cannot be written now,
+     and the Preset needs it.
+   - The checks of the flow key of a bidirectional flow (each key has its counterpart; a key
+     whose value differs in the reverse direction is an error) follow `direction`, not the
+     Reverse IE.
+8. **The Preset (proposal).**  The behavior of the present path is the Layout whose properties are
+   all the defaults of items 4 to 7 (`direction` is `bidirectional`), plus the IEs of softflowd, so the equality test of 4g
    compares the present path with that Layout.
-8. **Order (proposal).**  Before 4g: (a) what pyang-rust needs first (the `default` of item 3),
+9. **Order (proposal).**  Before 4g: (a) what pyang-rust needs first (the `default` of item 3, done by the accessor `<leaf>_or_default()`),
    (b) `rsoftflowd.yang` and the generated types, with `compile.rs` reading them, (c) items 4 to
-   6 in the Layout, then 4g.
-9. **Rust names (decided).**  RFC 430 and the rules that came later (the Rust API Guidelines, for
+   7 in the Layout, then 4g.
+10. **Rust names (decided).**  RFC 430 and the rules that came later (the Rust API Guidelines, for
    example C-CASE: acronyms are one word; C-GETTER: no `get_` prefix) are followed.  Checked
    only by a pattern search of `generated.rs`: no type or variant with consecutive capitals or
    an underscore, no lower case constant; the treatment of acronyms by pyang-rust is not

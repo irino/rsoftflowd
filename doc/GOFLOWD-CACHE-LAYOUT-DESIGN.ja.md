@@ -230,13 +230,22 @@ Layout で既存と変える点 【案】:
 「決定」は利用者の決定、「確認」は試した事実 (コミットはしていない)、「案」は提案。
 
 1. **名前 (決定、済)。** 1 章の前の注を参照。
-2. **すべて YANG から始める (決定)。** 設定のデータ構造は pyang-rust が YANG のモデルから作る。拡張もまず YANG で書く。今は `compile.rs` が Reverse IE の有無から決めている Layout の向き (`Uni` / `Bi`) と、4〜6 のオプションは、モデルの leaf にし、`compile.rs` は生成された型を読む。
+2. **すべて YANG から始める (決定)。** 設定のデータ構造は pyang-rust が YANG のモデルから作る。拡張もまず YANG で書く。今は `compile.rs` が Reverse IE の有無から決めている Layout の向き (`Uni` / `Bi`) と、4〜7 のオプションは、モデルの leaf にし、`compile.rs` は生成された型を読む。
 3. **`yang/rsoftflowd.yang` (決定)。** `goflowd.yang` を `rsoftflowd.yang` に改名し、使わない leaf を除き、Layout の性質は `cacheLayout` への `augment` で書き、実装できないものは `deviation` (`deviate not-supported`) で書く。
    - pyang 2.7.1 と pyang-rust 0.2.0 で確認: `cacheLayout` への `augment` でフィールドが生成され (`enumeration` は Rust の `enum` になる)、`augment` と同じモジュールに書いた `deviate not-supported` で、そのノードが生成コードから消える。パスには choice と case を入れる: `/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/ipfix:timeoutCache/ipfix:cacheLayout` (case とコンテナが同じ名前)。
    - pyang-rust は `default` を検査しない (文書にある。生成コードでは試していない)。検査するまでは、ファイルにない leaf は `None` で、読む側が既定値を当てる。案: pyang-rust を先に直す (下の既定値が要点)。
-4. **アドレスファミリの共有 (案。既定は決定)。** IPv4 と IPv6 のアドレスの IE を両方持つ Layout では、1 つの 128 ビットの値に入れられる。IPv4 のアドレスは上位 96 ビットを 0 にし、どちらだったかは `ipVersion` で分ける。softflowd はこの方式。既定は共有 (softflowd 互換、効率がよい)。leaf で別々の値にできる。
-5. **ICMP の type と code を宛先ポートとして扱う (案。既定は決定)。** softflowd は `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6` を `destinationTransportPort` の場所に入れる (NetFlow v1 と v5 のやり方)。Layout を小さくできるが、RFC とは違う。既定はこの softflowd 互換。leaf で別々の値にできる。
-6. **まとめて持った内容のエクスポート (案。既定は決定)。** Cache が 4 と 5 を共通の場所に持つとき、エクスポートの Template は、持っているままの 1 つにするか、IETF の IE に従って IPv4 / IPv6 と ICMP / ICMP 以外の 4 つに分けるか選べる。4 つに分けるとコレクタに正しく伝わる (softflowd と同じ)。既定は 4 つに分ける (softflowd 互換)。leaf で切り替える。結果は Cache の値の持ち方 (4 と 5) によって変わる。情報を統合した Cache を、エクスポートで分けるかどうかのモードである。
-7. **Preset (案)。** 今の経路の動作は、4〜6 の性質がすべて既定値で、softflowd の IE を持つ Layout にあたる。4g の一致テストは、今の経路とこの Layout を比べる。
-8. **順序 (案)。** 4g の前に、(a) pyang-rust で先に必要なこと (3 の `default`)、(b) `rsoftflowd.yang` と生成された型、`compile.rs` がそれを読むこと、(c) 4〜6 の Layout への実装、のあとに 4g。
-9. **Rust の名前 (決定)。** RFC 430 と、そのあとのルール (Rust API Guidelines。たとえば C-CASE: 略語は 1 語として扱う、C-GETTER: `get_` を付けない) に従う。確認したのは `generated.rs` のパターン検索だけ: 大文字が続く、またはアンダースコアを含む型や variant はなく、小文字の定数もない。pyang-rust の略語の扱いは未確認。C から移した名前 (`get_pkts_until_template`、`set_pkts_until_template` など) は C-GETTER に合わない。直すのは別のパッチ (案)。
+4. **IPv4 を IPv6 のアドレスに入れる (決定)。** `cacheLayout` の leaf `ipv4MapIPv6` (boolean、既定 `true`) で、IPv6 のアドレスの IE (`sourceIPv6Address`、`destinationIPv6Address`) を持つ Layout が IPv4 パケットも測る。アドレスは IPv4-mapped の `::ffff:a.b.c.d` で持つ (`Ipv4Addr::to_ipv6_mapped()`)。Layout には IPv4 のアドレスの IE を書かない。IPv4 と IPv6 のアドレスの IE を両方 Key にすると、どのパケットにも一致しない (ソースで確認: `extract()` は別のファミリの値を返さず、Key の値がないパケットは `process()` が一致しないものとして数える) ので、leaf が `true` のときはエラーにする。
+   - アドレスのファミリは、Layout が `ipVersion` を書いていなくても Key に含める。IPv6 の `::ffff:10.0.0.1` と IPv4 の `10.0.0.1` は別のフローになる。softflowd も同じで、`flow_compare()` はアドレスより先に `af` を比べる。
+   - **IPv6 だけを測りたいときは、`ipv4MapIPv6` を `false` にする。** 既定は IPv4 も測る (softflowd 互換で効率がよい) ので、IPv6 の IE をそのまま読んだ Layout とは違う。IPv4 のアドレスの IE だけを書いた Layout では、この leaf に意味はなく、無視する (IPv6 パケットは今までどおり測らない)。
+   - RFC との関係: IE `sourceIPv6Address` は IP パケットヘッダの IPv6 送信元アドレスと定義されている。IPv4 パケットには IPv6 ヘッダがないので、その IE に mapped アドレスを入れることは IPFIX の情報モデルでは定義されていない (IANA のレジストリにも RFC 6728 の YANG モジュールにも、許す文も禁じる文も見つけていない。RFC の本文は全文を読んでいない)。見えるのは、分けずにエクスポートする場合 (6) だけ。
+5. **ICMP の type と code を宛先ポートとして扱う (決定)。** `cacheLayout` の leaf `icmpTypeCodeAsDestinationTransportPort` (boolean、既定 `true`) で、`destinationTransportPort` を持つ Layout が ICMP と ICMPv6 のパケットも測る。値は `type * 256 + code` を宛先ポートとして使う (NetFlow v1 と v5 のやり方で、Layout を小さくできる。今のパーサも `dst_port` に入れている)。Layout には `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6` を書かない。`false` のときは、ICMP パケットは `destinationTransportPort` の値を持たないので、そのような Layout では測らない。
+   - RFC との関係: IANA のレジストリは `destinationTransportPort` を転送プロトコルのヘッダ (UDP、TCP、SCTP、DCCP) のポートと定義し、ICMP の type と code には専用の IE (`icmpTypeCodeIPv4`、`icmpTypeCodeIPv6`) がある。したがって IPFIX の情報モデルでは定義されていない。NetFlow v5 の慣習である。
+6. **エクスポートの分割 (決定。置き場所は Exporting Process)。** 4 と 5 で Cache がまとめて持つものは、そのまま (IPv6 の IE に mapped アドレス、`destinationTransportPort` に ICMP の type と code) エクスポートするか、IETF の IE に従って IPv4 / IPv6 x ICMP / ICMP 以外の 4 つの Template に分けるか選べる。分けるとコレクタに正しく伝わる (softflowd と同じ)。分割は Data Record を作るときに行う (Cache は持っているものを渡す) ので、leaf は `cacheLayout` ではなく `exportingProcess` の下に置く。boolean、既定 `true`。名前は未定 (仮に `splitSharedInformationElements`)。Exporting Process が受け取るすべての Cache に適用する。
+7. **向き (決定)。** `cacheLayout` の leaf `direction` (`unidirectional` か `bidirectional`) で、会話の両方向を 1 つのフローにするかどうかを決める。Reverse IE では決めない。
+   - `unidirectional` で Reverse IE のフィールドを書いた場合はエラーにせず、ログに警告を出す (開始時に 1 回)。Reverse のフィールドは Template に残り、何も格納されないので値は 0 になる。(RFC 6728 は、Reverse IE を持つ Cache は RFC 5103 に従って Data Record を作る MUST としている。この場合はそれに従わない。)
+   - `bidirectional` で Reverse IE のフィールドがある: 1 つのフローを 1 レコードで出す (今のとおり)。
+   - `bidirectional` で Reverse IE のフィールドがない: 両方向のフローを方向ごとに 1 レコードで出す (softflowd の `-b` なし)。今は書けないが、Preset に必要。
+   - 双方向のフローの Key の検査 (Key ごとに対になるものがある、逆方向で値が変わる Key はエラー) は、Reverse IE ではなく `direction` に従う。
+8. **Preset (案)。** 今の経路の動作は、4〜7 の性質がすべて既定値 (`direction` は `bidirectional`) で、softflowd の IE を持つ Layout にあたる。4g の一致テストは、今の経路とこの Layout を比べる。
+9. **順序 (案)。** 4g の前に、(a) pyang-rust で先に必要なこと (3 の `default`。アクセサ `<leaf>_or_default()` で対応済み)、(b) `rsoftflowd.yang` と生成された型、`compile.rs` がそれを読むこと、(c) 4〜7 の Layout への実装、のあとに 4g。
+10. **Rust の名前 (決定)。** RFC 430 と、そのあとのルール (Rust API Guidelines。たとえば C-CASE: 略語は 1 語として扱う、C-GETTER: `get_` を付けない) に従う。確認したのは `generated.rs` のパターン検索だけ: 大文字が続く、またはアンダースコアを含む型や variant はなく、小文字の定数もない。pyang-rust の略語の扱いは未確認。C から移した名前 (`get_pkts_until_template`、`set_pkts_until_template` など) は C-GETTER に合わない。直すのは別のパッチ (案)。
