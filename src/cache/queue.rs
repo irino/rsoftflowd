@@ -36,6 +36,10 @@ impl<K> ExpiryQueue<K> {
         self.tree.len()
     }
 
+    pub fn clear(&mut self) {
+        self.tree.clear();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tree.is_empty()
     }

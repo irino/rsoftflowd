@@ -214,6 +214,18 @@ impl LayoutFlowTable {
         self.plan.mode
     }
 
+    /// The protocolIdentifier of a flow, when it is a key field of the Layout.
+    pub fn protocol_of(&self, flow: &LayoutFlow) -> Option<u8> {
+        self.plan.protocol_offset.map(|offset| flow.key[offset])
+    }
+
+    /// Deletes every flow without exporting it (the statistics are kept).
+    pub fn clear(&mut self) {
+        self.flows.clear();
+        self.expiries.clear();
+        self.pending.clear();
+    }
+
     /// The Information Element of each place of `LayoutFlow::first`.
     pub fn firsts(&self) -> &[u16] {
         &self.plan.firsts
