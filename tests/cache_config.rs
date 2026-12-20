@@ -437,3 +437,90 @@ fn icmp_packets_are_not_measured_when_icmp_as_destination_port_is_false() {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].0, 17);
 }
+
+fn config_direction(port: u16, direction: &str, leaves: &str) -> String {
+    format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 7, "selectionProcess": ["S"]}}],
+  "selectionProcess": [{{"name": "S", "selector": [{{"name": "all", "selectAll": [null]}}],
+     "cache": "C"}}],
+  "cache": [{{"name": "C", "timeoutCache": {{"maxFlows": 100, "idleTimeout": 60,
+      "cacheLayout": {{"direction": "{direction}", {leaves}"cacheField": [
+        {{"name": "src", "ieName": "sourceIPv4Address", "isFlowKey": [null]}},
+        {{"name": "dst", "ieName": "destinationIPv4Address", "isFlowKey": [null]}},
+        {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
+     "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+     "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#
+    )
+}
+
+fn config_single_key(port: u16, direction: &str) -> String {
+    format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 7, "selectionProcess": ["S"]}}],
+  "selectionProcess": [{{"name": "S", "selector": [{{"name": "all", "selectAll": [null]}}],
+     "cache": "C"}}],
+  "cache": [{{"name": "C", "timeoutCache": {{"maxFlows": 100, "idleTimeout": 60,
+      "cacheLayout": {{"direction": "{direction}", "cacheField": [
+        {{"name": "src", "ieName": "sourceIPv4Address", "isFlowKey": [null]}},
+        {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
+     "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+     "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#
+    )
+}
+
+#[test]
+fn bidirectional_layout_without_reverse_ie_exports_two_records() {
+    let packets = vec![
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 100),
+        packet(17, [10, 0, 0, 2], [10, 0, 0, 1], 80),
+    ];
+    let run = run_with(
+        "dir-bi-split",
+        |port| config_direction(port, "bidirectional", ""),
+        &packets,
+        &[],
+    );
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let all: Vec<_> = run.messages.iter().flat_map(|m| sets(m)).collect();
+    let mut records = Vec::new();
+    for (id, body) in &all {
+        if *id == 256 {
+            let record_len = 4 + 4 + 8;
+            for r in body.chunks_exact(record_len) {
+                records.push((
+                    r[0..4].to_vec(),
+                    r[4..8].to_vec(),
+                    BigEndian::read_u64(&r[8..]),
+                ));
+            }
+        }
+    }
+    assert_eq!(records.len(), 2, "{records:?}");
+}
+
+#[test]
+fn source_ipv4_address_only_is_error_in_bidirectional_mode_but_works_in_unidirectional() {
+    let packets = vec![packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 100)];
+    let run_bi = run_with(
+        "dir-bi-err",
+        |port| config_single_key(port, "bidirectional"),
+        &packets,
+        &[],
+    );
+    assert_eq!(run_bi.output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&run_bi.output.stderr).into_owned();
+    assert!(stderr.contains("needs destinationIPv4Address"), "{stderr}");
+
+    let run_uni = run_with(
+        "dir-uni-ok",
+        |port| config_single_key(port, "unidirectional"),
+        &packets,
+        &[],
+    );
+    assert!(run_uni.output.status.success(), "{:?}", run_uni.output);
+}
