@@ -231,7 +231,7 @@ Layout で既存と変える点 【案】:
 
 1. **名前 (決定、済)。** 1 章の前の注を参照。
 2. **すべて YANG から始める (決定)。** 設定のデータ構造は pyang-rust が YANG のモデルから作る。拡張もまず YANG で書く。今は `compile.rs` が Reverse IE の有無から決めている Layout の向き (`Uni` / `Bi`) と、4〜7 のオプションは、モデルの leaf にし、`compile.rs` は生成された型を読む。
-3. **`yang/rsoftflowd.yang` (決定)。** `goflowd.yang` を `rsoftflowd.yang` に改名し、使わない leaf を除き、Layout の性質は `cacheLayout` への `augment` で書き、実装できないものは `deviation` (`deviate not-supported`) で書く。
+3. **`yang/rsoftflowd.yang` (決定。ファイルと leaf は済、`deviation` は未)。** `goflowd.yang` を `rsoftflowd.yang` に改名し、使わない leaf を除き、Layout の性質は `cacheLayout` への `augment` で書き、実装できないものは `deviation` (`deviate not-supported`) で書く。
    - pyang 2.7.1 と pyang-rust 0.2.0 で確認: `cacheLayout` への `augment` でフィールドが生成され (`enumeration` は Rust の `enum` になる)、`augment` と同じモジュールに書いた `deviate not-supported` で、そのノードが生成コードから消える。パスには choice と case を入れる: `/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/ipfix:timeoutCache/ipfix:cacheLayout` (case とコンテナが同じ名前)。
    - pyang-rust は `default` を検査しない (文書にある。生成コードでは試していない)。検査するまでは、ファイルにない leaf は `None` で、読む側が既定値を当てる。案: pyang-rust を先に直す (下の既定値が要点)。
 4. **IPv4 を IPv6 のアドレスに入れる (決定)。** `cacheLayout` の leaf `ipv4MapIPv6` (boolean、既定 `true`) で、IPv6 のアドレスの IE (`sourceIPv6Address`、`destinationIPv6Address`) を持つ Layout が IPv4 パケットも測る。アドレスは IPv4-mapped の `::ffff:a.b.c.d` で持つ (`Ipv4Addr::to_ipv6_mapped()`)。Layout には IPv4 のアドレスの IE を書かない。IPv4 と IPv6 のアドレスの IE を両方 Key にすると、どのパケットにも一致しない (ソースで確認: `extract()` は別のファミリの値を返さず、Key の値がないパケットは `process()` が一致しないものとして数える) ので、leaf が `true` のときはエラーにする。

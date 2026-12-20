@@ -99,6 +99,6 @@
 |doc      |Documents (differences from C, goflowd integration, cache layout design) |
 |man      |Man pages and extra roff text used by build.rs                           |
 |scripts  |Helper scripts (e.g. `gen_ie_table.py`)                                  |
-|yang     |YANG data models (`ietf-ipfix-psamp.yang`, `goflowd.yang`)                 |
+|yang     |YANG data models (`ietf-ipfix-psamp.yang`, `rsoftflowd.yang`); `src/config/generated.rs` is made from them by `scripts/gen_config.sh` (needs pyang-rust)|
 |.github  |CI workflows and templates                                               |
 |.githooks|Git pre-commit hooks                                                     |

@@ -11,7 +11,7 @@ It was written on 2026-12-17 from these sources:
 
 - rsoftflowd: `c76390c` with the patches 0021 to 0023 applied
 - goflowd: `0b3b256` (<https://github.com/irino/goflowd>)
-- Data model: `yang/ietf-ipfix-psamp.yang`, `yang/goflowd.yang`
+- Data model: `yang/ietf-ipfix-psamp.yang`, `yang/rsoftflowd.yang` (from `goflowd.yang`); `scripts/gen_config.sh` makes `src/config/generated.rs`
 - RFC 6728 (mainly sections 3 and 4)
 
 | State | Meaning |
@@ -90,7 +90,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | C7 | `direction` | `ingress` and `egress` are warned about, and both directions are observed | todo |
 | C8 | `ifIndex` | `-i idx:interface` sets the number; it does not choose an interface by it | todo |
 | C9 | `maxObservingPackets` (goflowd) | Seems unused in goflowd too (no reference in `config.go`) | out? |
-| C10 | `pcapgoImplementation` (goflowd) | Chooses a Go library | out? |
+| C10 | `pcapgoImplementation` (goflowd) | Chooses a Go library | removed from `rsoftflowd.yang` (an error when the file is read) |
 | C11 | `entPhysicalName`, `entPhysicalIndex` | Needs ENTITY-MIB | out? |
 
 ### D. SelectionProcess

@@ -10,7 +10,7 @@ rsoftflowd に goflowd の機能を取り込むときの全体像です。項目
 
 - rsoftflowd: `c76390c` にパッチ 0021〜0023 を適用した状態
 - goflowd: `0b3b256` (<https://github.com/irino/goflowd>)
-- データモデル: `yang/ietf-ipfix-psamp.yang`、`yang/goflowd.yang`
+- データモデル: `yang/ietf-ipfix-psamp.yang`、`yang/rsoftflowd.yang` (`goflowd.yang` から)。`scripts/gen_config.sh` が `src/config/generated.rs` を作る
 - RFC 6728 (主に 3 章と 4 章)
 
 状態の表記は次のとおりです。
@@ -88,7 +88,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | C7 | `direction` | `ingress`、`egress` は警告を出して両方向を観測する | 未 |
 | C8 | `ifIndex` | `-i idx:interface` は番号の指定で、番号から選ぶ機能ではない | 未 |
 | C9 | `maxObservingPackets` (goflowd 拡張) | goflowd でも使われていないように見える (`config.go` に参照がない) | 対象外案 |
-| C10 | `pcapgoImplementation` (goflowd 拡張) | Go のライブラリの切り替え | 対象外案 |
+| C10 | `pcapgoImplementation` (goflowd 拡張) | Go のライブラリの切り替え | `rsoftflowd.yang` から除いた (ファイルを読むときにエラー) |
 | C11 | `entPhysicalName`、`entPhysicalIndex` | ENTITY-MIB が前提 | 対象外案 |
 
 ### D. SelectionProcess

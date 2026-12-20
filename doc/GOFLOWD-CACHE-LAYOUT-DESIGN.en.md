@@ -339,7 +339,7 @@ suggestion.
    of a Layout (`Uni` / `Bi`), which `compile.rs` now works out from the presence of a Reverse
    IE, and the options of items 4 to 7 become leaves of the model, and `compile.rs` reads the
    generated types.
-3. **`yang/rsoftflowd.yang` (decided).**  `goflowd.yang` is renamed to `rsoftflowd.yang`, the
+3. **`yang/rsoftflowd.yang` (decided; the file and its leaves are done, the `deviation` is not).**  `goflowd.yang` is renamed to `rsoftflowd.yang`, the
    leaves that are not used are removed, the properties of the Layout are written with
    `augment` of `cacheLayout`, and what cannot be implemented is written with `deviation`
    (`deviate not-supported`).

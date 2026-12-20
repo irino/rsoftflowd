@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright 2019-2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
+
+module rsoftflowd {
+  yang-version 1.1;
+  namespace "https://github.com/irino/rsoftflowd";
+  prefix "rsoftflowd";
+
+  import ietf-ipfix-psamp { prefix ipfix; }
+
+  contact
+    "rsoftflowd https://github.com/irino/rsoftflowd";
+  description
+    "This module contains the definitions of rsoftflowd for the data
+     model of RFC 6728 (ietf-ipfix-psamp).  It comes from the module
+     goflowd of goflowd, which augments the same model.
+
+     The leaves are in the style of ietf-ipfix-psamp (lowerCamelCase).
+     doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md, section 8, tells why each
+     leaf of the Cache Layout is here.";
+
+  revision "2026-12-20" {
+    description
+      "Renamed from goflowd.  The leaf pcapgoImplementation is removed.
+       The leaves of the Cache Layout (direction, ipv4MapIPv6 and
+       icmpTypeCodeAsDestinationTransportPort) and the leaf of the
+       Exporting Process (splitSharedInformationElements) are added.";
+  }
+
+  typedef layoutDirection {
+    type enumeration {
+      enum unidirectional {
+        description
+          "The two directions of a conversation are two flows.";
+      }
+      enum bidirectional {
+        description
+          "The two directions of a conversation are one flow.  With a
+           Reverse Information Element (RFC 5103) a flow is one Data
+           Record; without it, one Data Record for each direction.";
+      }
+    }
+    description
+      "Whether the Cache Layout makes the flow of one direction or of
+       both directions.";
+  }
+
+  grouping layoutExtension {
+    description
+      "The leaves that rsoftflowd adds to the cacheLayout container of
+       the Caches that it supports.";
+    leaf direction {
+      type layoutDirection;
+      default bidirectional;
+      description
+        "Whether the flow is of one direction or of both.  A
+         unidirectional Layout with a Reverse Information Element is
+         warned about; nothing is stored for the Reverse field.";
+    }
+    leaf ipv4MapIPv6 {
+      type boolean;
+      default true;
+      description
+        "If true, a Layout that has the IPv6 address Information
+         Elements measures IPv4 packets too, and keeps the address as
+         an IPv4-mapped IPv6 address (::ffff:a.b.c.d).  The address
+         family is a part of the flow key.  To measure only IPv6,
+         set this leaf to false.  It has no meaning in a Layout that has
+         only the IPv4 address Information Elements.
+         The IPFIX information model does not define this: the IE
+         sourceIPv6Address is the address in the IPv6 header of the
+         packet.";
+    }
+    leaf icmpTypeCodeAsDestinationTransportPort {
+      type boolean;
+      default true;
+      description
+        "If true, a Layout that has destinationTransportPort measures
+         ICMP and ICMPv6 packets too, with the value type * 256 + code
+         as the destination port (the way of NetFlow v1 and v5).  If
+         false, such packets have no value for it and are not measured.
+         The IPFIX information model does not define this: the IE
+         destinationTransportPort is the port of the transport protocol
+         header, and the type and the code of ICMP have the IEs
+         icmpTypeCodeIPv4 and icmpTypeCodeIPv6.";
+    }
+  }
+
+  augment "/ipfix:ipfix/ipfix:observationPoint" {
+    description "The leaves of the Observation Point that goflowd has.";
+    leaf offlineFile {
+      type string;
+    }
+    leaf promiscuous {
+      type boolean;
+      default false;
+    }
+    leaf maxObservingPackets {
+      type uint64;
+      default 0;
+    }
+    leaf snapLength {
+      type int32;
+      default 1518;
+    }
+  }
+
+  // The path has the choice CacheType and the case, which has the name of
+  // the container.
+  augment "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/"
+        + "ipfix:timeoutCache/ipfix:cacheLayout" {
+    uses layoutExtension;
+  }
+
+  augment "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:naturalCache/"
+        + "ipfix:naturalCache/ipfix:cacheLayout" {
+    uses layoutExtension;
+  }
+
+  augment "/ipfix:ipfix/ipfix:exportingProcess" {
+    leaf splitSharedInformationElements {
+      type boolean;
+      default true;
+      description
+        "If true, what a Cache holds together (an IPv4 address in an
+         IPv6 address Information Element, the type and the code of ICMP
+         in destinationTransportPort) is exported in the Information
+         Elements of the IETF, in the four Templates IPv4 or IPv6 and
+         ICMP or not.  If false, it is exported as it is held.";
+    }
+  }
+}
