@@ -327,3 +327,55 @@ the existing tests are the means to check it.
    right.
 
 How to handle 4h and 4i is decided from the result of the equality test of 4g.
+
+## 8. Changes of 2026-12-20
+
+"Decided" is a decision of the user, "Confirmed" was tried (not committed), and "Proposal" is a
+suggestion.
+
+1. **Names (decided, done).**  See the note before section 1.
+2. **Everything starts from YANG (decided).**  The data structures of the configuration are made
+   from the YANG model by pyang-rust, and an extension is first written in YANG.  The direction
+   of a Layout (`Uni` / `Bi`), which `compile.rs` now works out from the presence of a Reverse
+   IE, and the options of items 4 to 6 become leaves of the model, and `compile.rs` reads the
+   generated types.
+3. **`yang/rsoftflowd.yang` (decided).**  `goflowd.yang` is renamed to `rsoftflowd.yang`, the
+   leaves that are not used are removed, the properties of the Layout are written with
+   `augment` of `cacheLayout`, and what cannot be implemented is written with `deviation`
+   (`deviate not-supported`).
+   - Confirmed with pyang 2.7.1 and pyang-rust 0.2.0: an `augment` of `cacheLayout` generates the
+     fields (an `enumeration` becomes a Rust `enum`), and a `deviate not-supported` in the same
+     module as the `augment` removes the node from the generated code.  The path has to name the
+     choice and the case: `/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/`
+     `ipfix:timeoutCache/ipfix:cacheLayout` (the case and the container have the same name).
+   - pyang-rust does not check `default` (its documentation says so; not tried with the
+     generated code).  Until it does, a leaf that is not in the file is `None`, and the code that
+     reads it has to apply the default.  Proposal: pyang-rust gets it first (the defaults below
+     are the point).
+4. **Sharing of the address family (proposal; the default is decided).**  A Layout that has both
+   the IPv4 and the IPv6 address IEs can keep them in one 128-bit value: an IPv4 address has the
+   upper 96 bits 0, and `ipVersion` says which it was.  softflowd does so.  The default is the
+   shared form (softflowd compatible, efficient); a leaf selects separate values.
+5. **ICMP type and code as the destination port (proposal; the default is decided).**  softflowd
+   keeps `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6` in the place of `destinationTransportPort`
+   (the NetFlow v1 and v5 way), which keeps the Layout small.  It is not what the RFC says.  The
+   default is this softflowd compatible form; a leaf selects separate values.
+6. **Export of what the Cache holds together (proposal; the default is decided).**  When the
+   Cache holds items 4 and 5 in common places, the Template of the export can be one for what is
+   held, or four, by the IEs of the IETF: IPv4 or IPv6, ICMP or not.  A collector is told
+   correctly by the four, as softflowd does.  The default is to split into four (softflowd
+   compatible); a leaf selects the other.  The result depends on how the Cache holds the values
+   (items 4 and 5): it is a mode that decides whether a Cache that unites information splits it
+   at the export.
+7. **The Preset (proposal).**  The behavior of the present path is the Layout whose properties are
+   all the defaults of items 4 to 6, plus the IEs of softflowd, so the equality test of 4g
+   compares the present path with that Layout.
+8. **Order (proposal).**  Before 4g: (a) what pyang-rust needs first (the `default` of item 3),
+   (b) `rsoftflowd.yang` and the generated types, with `compile.rs` reading them, (c) items 4 to
+   6 in the Layout, then 4g.
+9. **Rust names (decided).**  RFC 430 and the rules that came later (the Rust API Guidelines, for
+   example C-CASE: acronyms are one word; C-GETTER: no `get_` prefix) are followed.  Checked
+   only by a pattern search of `generated.rs`: no type or variant with consecutive capitals or
+   an underscore, no lower case constant; the treatment of acronyms by pyang-rust is not
+   checked.  Names ported from C (`get_pkts_until_template`, `set_pkts_until_template` and so
+   on) do not follow C-GETTER; renaming them is a separate patch (proposal).

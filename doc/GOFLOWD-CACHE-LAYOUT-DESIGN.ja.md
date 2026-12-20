@@ -224,3 +224,19 @@ Layout で既存と変える点 【案】:
 2. `Uni` の FIN は、自分の向きの FIN で `tcp.fin` の待ちに入る案 (4.7.1 の 1) でよいか。
 
 4g の一致テストの結果を見て、4h と 4i の扱いを決めます。
+
+## 8. 2026-12-20 の変更
+
+「決定」は利用者の決定、「確認」は試した事実 (コミットはしていない)、「案」は提案。
+
+1. **名前 (決定、済)。** 1 章の前の注を参照。
+2. **すべて YANG から始める (決定)。** 設定のデータ構造は pyang-rust が YANG のモデルから作る。拡張もまず YANG で書く。今は `compile.rs` が Reverse IE の有無から決めている Layout の向き (`Uni` / `Bi`) と、4〜6 のオプションは、モデルの leaf にし、`compile.rs` は生成された型を読む。
+3. **`yang/rsoftflowd.yang` (決定)。** `goflowd.yang` を `rsoftflowd.yang` に改名し、使わない leaf を除き、Layout の性質は `cacheLayout` への `augment` で書き、実装できないものは `deviation` (`deviate not-supported`) で書く。
+   - pyang 2.7.1 と pyang-rust 0.2.0 で確認: `cacheLayout` への `augment` でフィールドが生成され (`enumeration` は Rust の `enum` になる)、`augment` と同じモジュールに書いた `deviate not-supported` で、そのノードが生成コードから消える。パスには choice と case を入れる: `/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/ipfix:timeoutCache/ipfix:cacheLayout` (case とコンテナが同じ名前)。
+   - pyang-rust は `default` を検査しない (文書にある。生成コードでは試していない)。検査するまでは、ファイルにない leaf は `None` で、読む側が既定値を当てる。案: pyang-rust を先に直す (下の既定値が要点)。
+4. **アドレスファミリの共有 (案。既定は決定)。** IPv4 と IPv6 のアドレスの IE を両方持つ Layout では、1 つの 128 ビットの値に入れられる。IPv4 のアドレスは上位 96 ビットを 0 にし、どちらだったかは `ipVersion` で分ける。softflowd はこの方式。既定は共有 (softflowd 互換、効率がよい)。leaf で別々の値にできる。
+5. **ICMP の type と code を宛先ポートとして扱う (案。既定は決定)。** softflowd は `icmpTypeCodeIPv4` / `icmpTypeCodeIPv6` を `destinationTransportPort` の場所に入れる (NetFlow v1 と v5 のやり方)。Layout を小さくできるが、RFC とは違う。既定はこの softflowd 互換。leaf で別々の値にできる。
+6. **まとめて持った内容のエクスポート (案。既定は決定)。** Cache が 4 と 5 を共通の場所に持つとき、エクスポートの Template は、持っているままの 1 つにするか、IETF の IE に従って IPv4 / IPv6 と ICMP / ICMP 以外の 4 つに分けるか選べる。4 つに分けるとコレクタに正しく伝わる (softflowd と同じ)。既定は 4 つに分ける (softflowd 互換)。leaf で切り替える。結果は Cache の値の持ち方 (4 と 5) によって変わる。情報を統合した Cache を、エクスポートで分けるかどうかのモードである。
+7. **Preset (案)。** 今の経路の動作は、4〜6 の性質がすべて既定値で、softflowd の IE を持つ Layout にあたる。4g の一致テストは、今の経路とこの Layout を比べる。
+8. **順序 (案)。** 4g の前に、(a) pyang-rust で先に必要なこと (3 の `default`)、(b) `rsoftflowd.yang` と生成された型、`compile.rs` がそれを読むこと、(c) 4〜6 の Layout への実装、のあとに 4g。
+9. **Rust の名前 (決定)。** RFC 430 と、そのあとのルール (Rust API Guidelines。たとえば C-CASE: 略語は 1 語として扱う、C-GETTER: `get_` を付けない) に従う。確認したのは `generated.rs` のパターン検索だけ: 大文字が続く、またはアンダースコアを含む型や variant はなく、小文字の定数もない。pyang-rust の略語の扱いは未確認。C から移した名前 (`get_pkts_until_template`、`set_pkts_until_template` など) は C-GETTER に合わない。直すのは別のパッチ (案)。
