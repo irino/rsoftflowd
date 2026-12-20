@@ -655,7 +655,7 @@ dependencies = [
 [[package]]
 name = "pyang-rust-runtime"
 version = "0.2.0"
-source = "git+https://github.com/irino/pyang-rust?rev=4517052391043910c7a7b44526422f2ca1c8bacc#4517052391043910c7a7b44526422f2ca1c8bacc"
+source = "git+https://github.com/irino/pyang-rust?rev=eb56396796602c99fb31fb4fa14263ebeb424742#eb56396796602c99fb31fb4fa14263ebeb424742"
 dependencies = [
  "regex",
  "serde",

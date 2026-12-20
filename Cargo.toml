@@ -38,7 +38,7 @@ syslog = "6.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The runtime of the code in src/config/generated.rs (made by pyang-rust from yang/).
-pyang-rust-runtime = { git = "https://github.com/irino/pyang-rust", rev = "4517052391043910c7a7b44526422f2ca1c8bacc" }
+pyang-rust-runtime = { git = "https://github.com/irino/pyang-rust", rev = "eb56396796602c99fb31fb4fa14263ebeb424742" }
 
 [build-dependencies]
 clap = { version = "4.5", features = ["derive"] }
