@@ -551,7 +551,10 @@ mod tests {
     }
 
     fn table(specs: &[FieldSpec]) -> LayoutFlowTable {
-        LayoutFlowTable::new(&compile(specs).expect("the Layout is valid"))
+        LayoutFlowTable::new(
+            &compile(specs, crate::cache::layout::compile::mode_by_reverse(specs))
+                .expect("the Layout is valid"),
+        )
     }
 
     fn param() -> FlowTrackParameters {

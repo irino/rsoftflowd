@@ -113,7 +113,7 @@ pub fn check_layout(
     let Some(compiled) = compile_cache(cache) else {
         return Ok(Vec::new());
     };
-    compiled?;
+    let layout = compiled?;
     let mut errors = Vec::new();
     match args.netflow_version.as_str() {
         "9" | "10" => {}
@@ -128,7 +128,9 @@ pub fn check_layout(
         return Err(errors);
     }
     let given = |id: &str| args.from_command_line.iter().any(|g| g == id);
-    let mut warnings = Vec::new();
+    // What the Layout itself accepts but says is not as it should be (a Reverse field in a
+    // unidirectional Layout).
+    let mut warnings = layout.warnings;
     for (id, option) in [
         ("track_level", "-T"),
         ("bidirection", "-b"),
@@ -401,7 +403,7 @@ mod tests {
       "selectionProcess": [{"name": "S",
          "selector": [{"name": "all", "selectAll": [null]}], "cache": "C"}],
       "cache": [{"name": "C", "timeoutCache": {"maxFlows": 100,
-          "cacheLayout": {"cacheField": [
+          "cacheLayout": {"direction": "unidirectional", "cacheField": [
             {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
             {"name": "B", "ieName": "octetDeltaCount"}]}},
          "exportingProcess": ["E"]}],
@@ -459,6 +461,29 @@ mod tests {
     }
 
     #[test]
+    fn a_reverse_field_in_a_unidirectional_layout_is_warned_about_and_is_not_an_error() {
+        let reverse = WITH_LAYOUT.replace(
+            r#"{"name": "B", "ieName": "octetDeltaCount"}"#,
+            r#"{"name": "B", "ieName": "octetDeltaCount"},
+            {"name": "R", "ieName": "octetDeltaCount", "ieEnterpriseNumber": 29305}"#,
+        );
+        let warnings = layout_check(&reverse, &[]).unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("cacheField \"R\"") && warnings[0].contains("always 0"),
+            "{warnings:?}"
+        );
+        // The same Layout is bidirectional: there is nothing to warn about, and the key has to be
+        // the pair of the source and the destination.
+        let bidirectional = reverse.replace("\"unidirectional\"", "\"bidirectional\"");
+        let errors = layout_check(&bidirectional, &[]).unwrap_err();
+        assert!(
+            errors[0].contains("needs destinationIPv4Address as a flow key in a bidirectional"),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
     fn a_cache_layout_cannot_be_used_with_the_export_thread() {
         let errors = layout_check(WITH_LAYOUT, &["-M"]).unwrap_err();
         assert!(errors[0].contains("-M"), "{errors:?}");
@@ -467,7 +492,7 @@ mod tests {
     #[test]
     fn a_cache_without_a_cache_layout_is_not_checked() {
         let plain = WITH_LAYOUT.replace(
-            r#""cacheLayout": {"cacheField": [
+            r#""cacheLayout": {"direction": "unidirectional", "cacheField": [
             {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
             {"name": "B", "ieName": "octetDeltaCount"}]}"#,
             r#""idleTimeout": 10"#,

@@ -6,7 +6,7 @@
 
 use crate::cache::layout::extract::PACKET_IES;
 use crate::cache::layout::pairs::{counterpart, pair_of};
-use crate::config::generated::IpfixCache;
+use crate::config::generated::{IpfixCache, LayoutDirection};
 use crate::ie::{self, Ie};
 
 /// The enterprise number of the Reverse Information Elements (RFC 5103).
@@ -33,13 +33,24 @@ pub struct FieldSpec {
     pub is_flow_key: bool,
 }
 
-/// Whether the flows of a Layout are one direction or both (design 4.2).
+/// Whether the flows of a Layout are one direction or both (design 4.2): the leaf `direction` of
+/// `cacheLayout`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableMode {
     /// The key is as it is seen; one direction is one flow.
     Uni,
-    /// Both directions are one flow, and the fields have a Reverse.
+    /// Both directions are one flow.  With a Reverse field a flow is one record; without it,
+    /// one record for each direction.
     Bi,
+}
+
+impl From<&LayoutDirection> for TableMode {
+    fn from(direction: &LayoutDirection) -> Self {
+        match direction {
+            LayoutDirection::Unidirectional => TableMode::Uni,
+            LayoutDirection::Bidirectional => TableMode::Bi,
+        }
+    }
 }
 
 /// A field of a Layout.
@@ -59,6 +70,8 @@ pub struct Field {
 pub struct Layout {
     pub fields: Vec<Field>,
     pub mode: TableMode,
+    /// What is accepted and is not as it should be, for the log at the start.
+    pub warnings: Vec<String>,
 }
 
 fn is_key_element(id: u16) -> bool {
@@ -103,9 +116,10 @@ fn resolve(spec: &FieldSpec) -> Result<&'static Ie, String> {
     Ok(found)
 }
 
-/// Checks `specs` and makes the Layout.  Every error is returned, not only the first.
-pub fn compile(specs: &[FieldSpec]) -> Result<Layout, Vec<String>> {
+/// Checks `specs` and makes the Layout of `mode`.  Every error is returned, not only the first.
+pub fn compile(specs: &[FieldSpec], mode: TableMode) -> Result<Layout, Vec<String>> {
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
     for spec in specs {
         let mut error = |text: String| errors.push(format!("cacheField \"{}\": {text}", spec.name));
@@ -161,6 +175,15 @@ pub fn compile(specs: &[FieldSpec]) -> Result<Layout, Vec<String>> {
             ));
             valid = false;
         }
+        if valid && reverse && mode == TableMode::Uni {
+            // Nothing is stored for it: its value is 0 (RFC 6728 asks a Cache that has a Reverse
+            // Information Element to make its Data Records as RFC 5103 says).
+            warnings.push(format!(
+                "cacheField \"{}\": {} is a Reverse Information Element in a unidirectional \
+                 cacheLayout, so its value is always 0",
+                spec.name, ie.name
+            ));
+        }
         if valid {
             fields.push(Field {
                 name: spec.name.clone(),
@@ -172,11 +195,6 @@ pub fn compile(specs: &[FieldSpec]) -> Result<Layout, Vec<String>> {
         }
     }
 
-    let mode = if fields.iter().any(|f| f.reverse) {
-        TableMode::Bi
-    } else {
-        TableMode::Uni
-    };
     if mode == TableMode::Bi {
         for field in fields.iter().filter(|f| f.key) {
             let id = field.ie.id;
@@ -184,34 +202,39 @@ pub fn compile(specs: &[FieldSpec]) -> Result<Layout, Vec<String>> {
                 if !fields.iter().any(|f| f.key && f.ie.id == other) {
                     let other = ie::by_id(other).map_or("?", |ie| ie.name);
                     errors.push(format!(
-                        "cacheField \"{}\": {} needs {other} as a flow key in a Layout with a \
-                         Reverse Information Element",
+                        "cacheField \"{}\": {} needs {other} as a flow key in a bidirectional \
+                         cacheLayout",
                         field.name, field.ie.name
                     ));
                 }
             } else if !SAME_IN_BOTH_DIRECTIONS.contains(&id) {
                 errors.push(format!(
-                    "cacheField \"{}\": {} cannot be a flow key in a Layout with a Reverse \
-                     Information Element, as its value differs in the reverse direction",
+                    "cacheField \"{}\": {} cannot be a flow key in a bidirectional \
+                     cacheLayout, as its value differs in the reverse direction",
                     field.name, field.ie.name
                 ));
             }
         }
     }
     if errors.is_empty() {
-        Ok(Layout { fields, mode })
+        Ok(Layout {
+            fields,
+            mode,
+            warnings,
+        })
     } else {
         Err(errors)
     }
 }
 
-/// The fields of the `cacheLayout` of `cache`, or `None` when the Cache has no Layout (an
-/// `immediateCache` and a `permanentCache` are refused before this).
-pub fn specs_of(cache: &IpfixCache) -> Option<Vec<FieldSpec>> {
+/// The fields and the direction of the `cacheLayout` of `cache`, or `None` when the Cache has no
+/// Layout (an `immediateCache` and a `permanentCache` are not in the model).  The direction is
+/// the `direction` of the file or its default in `rsoftflowd.yang`.
+pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, TableMode)> {
     macro_rules! specs {
         ($layout:expr) => {
             $layout.as_ref().map(|layout| {
-                layout
+                let fields = layout
                     .cache_field
                     .iter()
                     .map(|f| FieldSpec {
@@ -222,7 +245,8 @@ pub fn specs_of(cache: &IpfixCache) -> Option<Vec<FieldSpec>> {
                         enterprise_number: f.ie_enterprise_number,
                         is_flow_key: f.is_flow_key.is_some(),
                     })
-                    .collect()
+                    .collect();
+                (fields, TableMode::from(&layout.direction_or_default()))
             })
         };
     }
@@ -237,12 +261,30 @@ pub fn specs_of(cache: &IpfixCache) -> Option<Vec<FieldSpec>> {
 
 /// Checks the `cacheLayout` of `cache`; `None` when there is none.
 pub fn compile_cache(cache: &IpfixCache) -> Option<Result<Layout, Vec<String>>> {
-    specs_of(cache).map(|specs| compile(&specs))
+    specs_of(cache).map(|(specs, mode)| compile(&specs, mode))
+}
+
+/// For the tests: the direction that the Reverse fields of `specs` mean, bidirectional when there
+/// is one (what the tests of the Layouts say, from before the leaf `direction`).
+#[cfg(test)]
+pub(crate) fn mode_by_reverse(specs: &[FieldSpec]) -> TableMode {
+    let reverse = specs
+        .iter()
+        .any(|s| s.enterprise_number == Some(REVERSE_ENTERPRISE_NUMBER));
+    if reverse {
+        TableMode::Bi
+    } else {
+        TableMode::Uni
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn compile_by_reverse(specs: &[FieldSpec]) -> Result<Layout, Vec<String>> {
+        compile(specs, mode_by_reverse(specs))
+    }
 
     fn field(name: &str, ie_name: &str, key: bool) -> FieldSpec {
         FieldSpec {
@@ -261,7 +303,7 @@ mod tests {
     }
 
     fn errors(specs: &[FieldSpec]) -> Vec<String> {
-        compile(specs).expect_err("the Layout is not valid")
+        compile_by_reverse(specs).expect_err("the Layout is not valid")
     }
 
     fn one_error(specs: &[FieldSpec], text: &str) {
@@ -271,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_unidirectional_layout() {
-        let layout = compile(&[
+        let layout = compile_by_reverse(&[
             field("a", "protocolIdentifier", true),
             field("b", "sourceIPv4Address", true),
             field("c", "destinationIPv4Address", true),
@@ -292,7 +334,7 @@ mod tests {
 
     #[test]
     fn a_layout_without_a_key_is_one_flow() {
-        let layout = compile(&[field("a", "octetDeltaCount", false)]).unwrap();
+        let layout = compile_by_reverse(&[field("a", "octetDeltaCount", false)]).unwrap();
         assert!(layout.fields.iter().all(|f| !f.key));
     }
 
@@ -304,14 +346,14 @@ mod tests {
             ..field("a", "", true)
         };
         assert_eq!(
-            compile(&[by_id]).unwrap().fields[0].ie.name,
+            compile_by_reverse(&[by_id]).unwrap().fields[0].ie.name,
             "sourceIPv4Address"
         );
         let both = FieldSpec {
             ie_id: Some(8),
             ..field("a", "sourceIPv4Address", true)
         };
-        assert!(compile(&[both]).is_ok());
+        assert!(compile_by_reverse(&[both]).is_ok());
     }
 
     #[test]
@@ -368,7 +410,7 @@ mod tests {
             enterprise_number: Some(0),
             ..field("a", "octetDeltaCount", false)
         };
-        assert!(compile(&[iana]).is_ok());
+        assert!(compile_by_reverse(&[iana]).is_ok());
     }
 
     #[test]
@@ -396,7 +438,7 @@ mod tests {
             length: Some(4),
             ..field("a", "octetDeltaCount", false)
         };
-        assert_eq!(compile(&[counter]).unwrap().fields[0].length, 4);
+        assert_eq!(compile_by_reverse(&[counter]).unwrap().fields[0].length, 4);
         let too_long = FieldSpec {
             length: Some(9),
             ..field("a", "octetDeltaCount", false)
@@ -417,13 +459,16 @@ mod tests {
             length: Some(2),
             ..field("a", "sourceTransportPort", true)
         };
-        assert!(compile(&[standard_key]).is_ok());
+        assert!(compile_by_reverse(&[standard_key]).is_ok());
         // The same length as a non-key is fine.
         let reduced_port = FieldSpec {
             length: Some(1),
             ..field("a", "sourceTransportPort", false)
         };
-        assert_eq!(compile(&[reduced_port]).unwrap().fields[0].length, 1);
+        assert_eq!(
+            compile_by_reverse(&[reduced_port]).unwrap().fields[0].length,
+            1
+        );
     }
 
     fn biflow() -> Vec<FieldSpec> {
@@ -444,7 +489,7 @@ mod tests {
 
     #[test]
     fn a_reverse_element_makes_a_bidirectional_layout() {
-        let layout = compile(&biflow()).unwrap();
+        let layout = compile_by_reverse(&biflow()).unwrap();
         assert_eq!(layout.mode, TableMode::Bi);
         assert!(layout.fields[6].reverse && !layout.fields[5].reverse);
         // The reverse of an element is not the element itself.
@@ -493,17 +538,17 @@ mod tests {
             .collect();
         specs.push(field("x", "ipClassOfService", true));
         specs.retain(|s| s.name != "c");
-        assert_eq!(compile(&specs).unwrap().mode, TableMode::Uni);
+        assert_eq!(compile_by_reverse(&specs).unwrap().mode, TableMode::Uni);
         // Keys that are the same in both directions.
         let mut specs = biflow();
         specs.push(field("x", "ipVersion", true));
         specs.push(field("y", "vlanId", true));
-        assert!(compile(&specs).is_ok());
+        assert!(compile_by_reverse(&specs).is_ok());
     }
 
     #[test]
     fn the_layout_of_a_cache_of_the_configuration() {
-        let text = r#"{"name": "C", "timeoutCache": {"cacheLayout": {"cacheField": [
+        let text = r#"{"name": "C", "timeoutCache": {"cacheLayout": {"direction": "unidirectional", "cacheField": [
             {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
             {"name": "B", "ieId": 1, "ieLength": 4}]}}}"#;
         let cache: IpfixCache = serde_json::from_str(text).unwrap();
@@ -516,5 +561,54 @@ mod tests {
         assert!(compile_cache(&cache).unwrap().is_ok());
         let no_layout: IpfixCache = serde_json::from_str(r#"{"name": "C"}"#).unwrap();
         assert!(compile_cache(&no_layout).is_none());
+    }
+
+    #[test]
+    fn the_direction_of_the_file_and_not_the_reverse_field_decides_the_mode() {
+        let plain = [field("a", "octetDeltaCount", false)];
+        assert_eq!(
+            compile(&plain, TableMode::Uni).unwrap().mode,
+            TableMode::Uni
+        );
+        // A bidirectional Layout without a Reverse field is a Layout (one record for each
+        // direction, as softflowd does without -b).
+        let layout = compile(&plain, TableMode::Bi).unwrap();
+        assert_eq!(layout.mode, TableMode::Bi);
+        assert!(layout.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_reverse_field_in_a_unidirectional_layout_is_a_warning() {
+        let specs = [
+            field("a", "octetDeltaCount", false),
+            reverse("r", "octetDeltaCount"),
+        ];
+        let layout = compile(&specs, TableMode::Uni).unwrap();
+        assert_eq!(layout.warnings.len(), 1);
+        assert!(
+            layout.warnings[0].contains("always 0"),
+            "{:?}",
+            layout.warnings
+        );
+        assert!(compile(&specs, TableMode::Bi).unwrap().warnings.is_empty());
+    }
+
+    #[test]
+    fn the_checks_of_the_keys_of_both_directions_follow_the_direction() {
+        let keys = [field("s", "sourceIPv4Address", true)];
+        // The check is made without a Reverse field too.
+        let errors = compile(&keys, TableMode::Bi).unwrap_err();
+        assert!(
+            errors[0].contains("needs destinationIPv4Address"),
+            "{errors:?}"
+        );
+        assert!(compile(&keys, TableMode::Uni).is_ok());
+        let tos = [field("t", "ipClassOfService", true)];
+        assert!(compile(&tos, TableMode::Uni).is_ok());
+        let errors = compile(&tos, TableMode::Bi).unwrap_err();
+        assert!(
+            errors[0].contains("its value differs in the reverse direction"),
+            "{errors:?}"
+        );
     }
 }

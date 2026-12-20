@@ -69,8 +69,10 @@ Layout に 2 つの属性を持たせる。
 
 | 場合 | テーブル | レコード | 順方向 |
 |---|---|---|---|
-| 設定の Layout、Reverse IE なし | `Uni` | `Split` (1 方向なので 1 つ) | 見たままの向き |
-| 設定の Layout、Reverse IE あり | `Bi` | `Single` | 最初のパケットの側 (RFC 5103 の Initiator)。4.2.1 |
+| 設定の Layout、`direction` が unidirectional、Reverse IE なし | `Uni` | `Split` (1 方向なので 1 つ) | 見たままの向き |
+| 設定の Layout、`direction` が unidirectional、Reverse IE あり | `Uni` | `Single` | 見たままの向き。Reverse の値は 0 で、開始時に警告する |
+| 設定の Layout、`direction` が bidirectional、Reverse IE あり | `Bi` | `Single` | 最初のパケットの側 (RFC 5103 の Initiator)。4.2.1 |
+| 設定の Layout、`direction` が bidirectional、Reverse IE なし | `Bi` | `Split` | 最初のパケットの側 (softflowd の `-b` なしと同じ。Preset は下位のアドレスの側) |
 | Preset、`-b` なし | `Bi` | `Split` | アドレスの小さい側 (今のとおり) |
 | Preset、`-b` | `Bi` | `Single` (ICMP は `Split`) | アドレスの小さい側 (今のとおり) |
 
@@ -95,7 +97,7 @@ RFC 6728 の YANG は、`ieEnterpriseNumber` が 29305 のフィールドを Rev
 
 - 逆方向にできるのは、キーでない IE: カウンタ (1、2)、tcpControlBits (6)、最初のパケットの値を出す IE (5 など)。時間の IE と flowEndReason (136) は、Biflow 全体で 1 つなので、逆方向を作れない。方向のある Key Field の対 (下記) の IE も、キーと重なるので作れない。
 - `isFlowKey` と併用するとエラー。
-- Reverse IE が 1 つでもあると、その Layout は `Bi` / `Single` になる。
+- 表が `Uni` か `Bi` かは `cacheLayout` の leaf `direction` で決まる (`rsoftflowd.yang` の既定は `bidirectional`)。Reverse IE では決めない。Reverse IE が 1 つでもあると、レコードは `Single` になる。unidirectional の Layout に Reverse IE を書いた場合は、エラーではなく警告にする。
 - `Bi` のキーは、方向のある Key Field を対にして指定する: (8, 12)、(27, 28)、(7, 11)、(180, 181)、(182, 183)、(56, 57)。片側だけはエラー。逆方向のパケットでも同じ値になるキー (4、58、60) は、そのまま使える。逆方向で値が変わるキー (ICMP の type と code、ipClassOfService、flowLabelIPv6、fragmentIdentification など) は、`Bi` ではエラー。この一覧は `src/cache/layout/compile.rs` にあり、RFC 5103 の本文との照合はまだである (6 章)。
 - テンプレートでは、Enterprise ビットと 29305 を付ける。今の `-b` の符号化 (`REVERSE_PEN`) と同じ。
 - 将来、`biflowDirection` (RFC 5103 の 6.3 節) を非キーとして出せるようにする。今回は含めない。

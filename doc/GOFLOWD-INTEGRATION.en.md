@@ -126,8 +126,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F4 | Any flow key by `isFlowKey` | A packet without the value of a key is not measured in that Cache and is counted in the statistics (decided; `Packets not matching the cacheLayout` of the statistics) | done (`--config`) |
 | F5 | Non-key fields | Counters, times, TCP flags, values of the first packet | done (`--config`) |
 | F6 | Templates and Data Records made at run time | Fixed templates now; the Template of a Layout is made at start (IPFIX and NetFlow v9; v1, v5, ntopng, PSAMP and `-M` are errors) | done (`--config`) |
-| F7 | Direction | Each Layout is unidirectional (`Uni`) or bidirectional (`Bi`).  The Preset is bidirectional as now | done (`--config`) |
-| F8 | Reverse Information Elements (enterprise number 29305) | Defined by RFC 6728; `isFlowKey` is not allowed.  A Reverse IE makes a bidirectional Layout.  The check is in `compile.rs`; the export is 4e | done (`--config`) |
+| F7 | Direction | The leaf `direction` of `cacheLayout` (`unidirectional` or `bidirectional`, default `bidirectional`) makes each Layout `Uni` or `Bi`.  The Preset is bidirectional as now | done (`--config`) |
+| F8 | Reverse Information Elements (enterprise number 29305) | Defined by RFC 6728; `isFlowKey` is not allowed.  A Reverse IE in a unidirectional Layout is warned about (its value is 0).  The check is in `compile.rs`; the export is 4e | done (`--config`) |
 | F9 | Enterprise-specific IEs | Needs a way to define them | out? |
 
 The IE list in the README of goflowd is proposed as the first goal of F: keys 4, 5, 7, 8, 11,

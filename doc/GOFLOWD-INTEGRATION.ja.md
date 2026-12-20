@@ -124,8 +124,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F4 | `isFlowKey` による任意のフローキー | キーの値がないパケットは、その Cache では測らず、統計に数える (決定。統計の `Packets not matching the cacheLayout`) | 済 (`--config`) |
 | F5 | キーでないフィールド | カウンタ、時刻、TCP フラグ、最初のパケットの値 | 済 (`--config`) |
 | F6 | テンプレートと Data Record の動的な生成 | 今は固定のテンプレート。Layout の Template は開始時に作る (IPFIX と NetFlow v9。v1、v5、ntopng、PSAMP、`-M` はエラー) | 済 (`--config`) |
-| F7 | 向きの扱い | Layout ごとに、単方向 (`Uni`) と双方向 (`Bi`) を持つ。Preset は今のとおり双方向 | 済 (`--config`) |
-| F8 | 逆方向の IE (enterprise number 29305) | RFC 6728 が定める Reverse IE。`isFlowKey` は指定できない。Reverse IE があると双方向の Layout になる。検査は `compile.rs`、エクスポートは 4e | 済 (`--config`) |
+| F7 | 向きの扱い | `cacheLayout` の leaf `direction` (`unidirectional` か `bidirectional`。既定は `bidirectional`) で、Layout ごとに単方向 (`Uni`) と双方向 (`Bi`) を決める。Preset は今のとおり双方向 | 済 (`--config`) |
+| F8 | 逆方向の IE (enterprise number 29305) | RFC 6728 が定める Reverse IE。`isFlowKey` は指定できない。単方向の Layout に Reverse IE を書くと警告する (値は 0)。検査は `compile.rs`、エクスポートは 4e | 済 (`--config`) |
 | F9 | enterprise-specific IE | IE の定義の与え方が必要 | 対象外案 |
 
 goflowd の README にある IE の一覧を、F の最初の目標にすることを提案します。キーは 4, 5, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176〜183, 193, 195, 196、キー以外は 1, 2, 6, 21, 22, 150〜153 です。

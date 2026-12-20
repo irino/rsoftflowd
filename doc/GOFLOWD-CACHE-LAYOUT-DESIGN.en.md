@@ -100,8 +100,10 @@ A Layout has two attributes.
 
 | Case | Table | Record | Forward |
 |---|---|---|---|
-| Configured Layout, no Reverse IE | `Uni` | `Split` (one direction, so one record) | The direction as seen |
-| Configured Layout, with a Reverse IE | `Bi` | `Single` | The side of the first packet (Initiator of RFC 5103); see 4.2.1 |
+| Configured Layout, `direction` unidirectional, no Reverse IE | `Uni` | `Split` (one direction, so one record) | The direction as seen |
+| Configured Layout, `direction` unidirectional, with a Reverse IE | `Uni` | `Single` | The direction as seen; the Reverse values are 0, and the start of the run warns about it |
+| Configured Layout, `direction` bidirectional, with a Reverse IE | `Bi` | `Single` | The side of the first packet (Initiator of RFC 5103); see 4.2.1 |
+| Configured Layout, `direction` bidirectional, no Reverse IE | `Bi` | `Split` | The side of the first packet (as softflowd without `-b`, with the lower side as the Preset does) |
 | Preset, without `-b` | `Bi` | `Split` | The side with the lower address (as now) |
 | Preset, `-b` | `Bi` | `Single` (`Split` for ICMP) | The side with the lower address (as now) |
 
@@ -138,12 +140,14 @@ the forward IE in `ieName`) is the IE of the reverse direction (RFC 5103).
   the value of the first packet (5 and so on).  A time IE and flowEndReason (136) are one for the
   whole Biflow, so they have no reverse.  The IEs of the pairs of directional Key Fields (below) have none either, as they overlap the keys.
 - With `isFlowKey` it is an error.
-- A Layout with one Reverse IE or more is `Bi` / `Single`.
+- The table is `Uni` or `Bi` by the leaf `direction` of `cacheLayout` (its default in `rsoftflowd.yang` is
+  `bidirectional`), not by the Reverse IE.  A Layout with one Reverse IE or more has `Single` records.  A Reverse IE in a
+  unidirectional Layout is a warning, not an error.
 - The keys of `Bi` are given as pairs of directional Key Fields: (8, 12), (27, 28), (7, 11),
   (180, 181), (182, 183), (56, 57).  One side alone is an error.  A key that has the same value
   in the reverse direction (4, 58, 60) can be used as it is.  A key whose value changes in
   the reverse direction (the type and code of ICMP, ipClassOfService, flowLabelIPv6,
-  fragmentIdentification and so on) is an error in `Bi`.  This list is in `src/cache/layout/compile.rs`; it has not been compared with the text of RFC 5103 yet
+  fragmentIdentification and so on) is an error in a bidirectional Layout.  This list is in `src/cache/layout/compile.rs`; it has not been compared with the text of RFC 5103 yet
   (section 6).
 - The template carries the Enterprise bit and 29305, as the present `-b` does (`REVERSE_PEN`).
 - Later, `biflowDirection` (section 6.3 of RFC 5103) can be exported as a non-key.  It is not

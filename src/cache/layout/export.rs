@@ -9,9 +9,7 @@
 //! Packets) and does not send anything, so that the bytes can be tested; [`send_layout_flows`]
 //! sends them.
 
-use crate::cache::layout::compile::{
-    AGGREGATES, Field, Layout, REVERSE_ENTERPRISE_NUMBER, TableMode,
-};
+use crate::cache::layout::compile::{AGGREGATES, Field, Layout, REVERSE_ENTERPRISE_NUMBER};
 use crate::cache::layout::extract::Value;
 use crate::cache::layout::pairs::counterpart;
 use crate::cache::layout::table::{LayoutFlow, firsts, largest};
@@ -137,7 +135,10 @@ impl LayoutEncoder {
         Ok(LayoutEncoder {
             template_id,
             version,
-            record_mode: if layout.mode == TableMode::Bi {
+            // One record with the Reverse fields when there are some; otherwise one for each
+            // direction.  A unidirectional Layout with a Reverse field has its one record, and the
+            // Reverse fields are 0.
+            record_mode: if layout.fields.iter().any(|f| f.reverse) {
                 RecordMode::Single
             } else {
                 RecordMode::Split
@@ -592,7 +593,8 @@ mod tests {
     }
 
     fn layout(specs: &[FieldSpec]) -> Layout {
-        compile(specs).expect("the Layout is valid")
+        compile(specs, crate::cache::layout::compile::mode_by_reverse(specs))
+            .expect("the Layout is valid")
     }
 
     fn encoder(specs: &[FieldSpec], version: u16) -> LayoutEncoder {
@@ -1087,5 +1089,46 @@ mod tests {
         // A record does not fit in a message of this size: the flows are dropped.
         let (_, p, exported) = build_counted(&e, &flows, 40, &mut clock(16), false);
         assert_eq!((exported, p.flows_dropped), (0, 2));
+    }
+
+    #[test]
+    fn a_bidirectional_layout_without_a_reverse_field_makes_a_record_for_each_direction() {
+        use crate::cache::layout::compile::TableMode;
+        let layout = compile(&uni_specs(), TableMode::Bi).unwrap();
+        let e = LayoutEncoder::new(&layout, 256, 10).unwrap();
+        assert_eq!(e.record_mode, RecordMode::Split);
+        let mut table = LayoutFlowTable::new(&layout);
+        table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
+        table.process(&tcp(B, A, 0x12, 2, 0), 100, &param());
+        // Both directions are one flow, and it has a record for each direction.
+        assert_eq!(table.flows.len(), 1);
+        let flows: Vec<LayoutFlow> = table.flows.into_values().collect();
+        let (_, p) = build(&e, &flows, 1400, &mut clock(16), false);
+        assert_eq!(p.records_sent, 2);
+    }
+
+    #[test]
+    fn a_unidirectional_layout_with_a_reverse_field_has_one_record_and_the_reverse_is_zero() {
+        use crate::cache::layout::compile::TableMode;
+        let layout = compile(&bi_specs(), TableMode::Uni).unwrap();
+        assert_eq!(layout.warnings.len(), 2, "{:?}", layout.warnings);
+        let e = LayoutEncoder::new(&layout, 256, 10).unwrap();
+        assert_eq!(e.record_mode, RecordMode::Single);
+        let mut table = LayoutFlowTable::new(&layout);
+        table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
+        table.process(&tcp(B, A, 0x12, 2, 0), 100, &param());
+        // The directions are two flows, and each has one record with 0 as its Reverse values.
+        assert_eq!(table.flows.len(), 2);
+        let mut flows: Vec<LayoutFlow> = table.flows.into_values().collect();
+        flows.sort_by_key(|f| f.flow_seq);
+        let (messages, p) = build(&e, &flows, 1400, &mut clock(16), false);
+        assert_eq!(p.records_sent, 2);
+        let sets = sets(&messages[0].bytes, 16);
+        let record = &sets[1].1[..e.record_len];
+        // bi_specs() ends with octets, reverse octets, flags and reverse flags (8 + 8 + 1 + 1).
+        let tail = &record[e.record_len - 18..];
+        assert_eq!(u64::from_be_bytes(tail[..8].try_into().unwrap()), 60);
+        assert_eq!(u64::from_be_bytes(tail[8..16].try_into().unwrap()), 0);
+        assert_eq!(tail[17], 0);
     }
 }

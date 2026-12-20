@@ -218,7 +218,7 @@ mod tests {
 
     fn layout(fields: &str) -> Layout {
         let text = format!(
-            r#"{{"name": "C", "timeoutCache": {{"cacheLayout": {{"cacheField": [{fields}]}}}}}}"#
+            r#"{{"name": "C", "timeoutCache": {{"cacheLayout": {{"direction": "unidirectional", "cacheField": [{fields}]}}}}}}"#
         );
         let cache: IpfixCache = serde_json::from_str(&text).unwrap();
         compile_cache(&cache).unwrap().unwrap()
