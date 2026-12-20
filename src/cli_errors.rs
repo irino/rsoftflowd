@@ -133,6 +133,20 @@ pub fn load_config_or_exit(args: &mut RsoftflowdArgs) -> Option<Ipfix> {
             std::process::exit(1);
         }
     }
+    match config::apply::check_layout(&config, args) {
+        Ok(warnings) => {
+            for warning in warnings {
+                eprintln!("{PROGNAME}: warning: {warning}");
+            }
+        }
+        Err(errors) => {
+            eprintln!("{PROGNAME}: cannot use the configuration file {path}:");
+            for e in errors {
+                eprintln!("  {e}");
+            }
+            std::process::exit(1);
+        }
+    }
     Some(config)
 }
 

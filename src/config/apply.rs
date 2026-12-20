@@ -8,6 +8,7 @@
 
 use super::generated::{Direction, Ipfix, IpfixCache, IpfixExportingProcess};
 use super::pipeline;
+use crate::cache::layout::compile::{Layout, compile_cache};
 use crate::opts::RsoftflowdArgs;
 
 /// The warnings that the changes made.
@@ -81,6 +82,64 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
     } else {
         Err(errors)
     }
+}
+
+/// The Layout of the Cache on the path, as it was checked by `check_layout()`; `None` when the
+/// Cache has no `cacheLayout`.
+pub fn path_layout(config: &Ipfix) -> Option<Layout> {
+    let path = pipeline::resolve(config).ok()?;
+    let cache = config
+        .cache
+        .iter()
+        .find(|c| c.name.as_ref() == Some(&path.cache))?;
+    compile_cache(cache)?.ok()
+}
+
+/// Checks the Layout of the Cache on the path against the options, after `apply()`: what a Layout
+/// cannot do with them is an error, and what it does not use is warned about.  Nothing is checked
+/// for a Cache without a `cacheLayout`.
+pub fn check_layout(
+    config: &Ipfix,
+    args: &RsoftflowdArgs,
+) -> Result<Vec<String>, Vec<String>> {
+    let path = pipeline::resolve(config)?;
+    let Some(cache) = config
+        .cache
+        .iter()
+        .find(|c| c.name.as_ref() == Some(&path.cache))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(compiled) = compile_cache(cache) else {
+        return Ok(Vec::new());
+    };
+    compiled?;
+    let mut errors = Vec::new();
+    match args.netflow_version.as_str() {
+        "9" | "10" => {}
+        version => errors.push(format!(
+            "cache: a cacheLayout needs NetFlow v9 or IPFIX (ipfixVersion 10), not {version}"
+        )),
+    }
+    if args.use_thread {
+        errors.push("cache: -M cannot be used with a cacheLayout yet".to_string());
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let given = |id: &str| args.from_command_line.iter().any(|g| g == id);
+    let mut warnings = Vec::new();
+    for (id, option) in [
+        ("track_level", "-T"),
+        ("bidirection", "-b"),
+        ("time_format", "-A"),
+        ("flow_lookup", "--flow-lookup"),
+    ] {
+        if given(id) {
+            warnings.push(format!("{option} is ignored with a cacheLayout"));
+        }
+    }
+    Ok(warnings)
 }
 
 /// The default of `destinationPort` without transport layer security (RFC 6728).
@@ -334,5 +393,89 @@ mod tests {
             ["maxlife=0", "tcp=0", "udp=0", "icmp=0", "general=2147483647"]
         );
         assert!(warnings.is_empty());
+    }
+
+    const WITH_LAYOUT: &str = r#"{
+      "observationPoint": [{"name": "P", "observationDomainId": 1, "ifName": ["eth0"],
+         "selectionProcess": ["S"]}],
+      "selectionProcess": [{"name": "S",
+         "selector": [{"name": "all", "selectAll": [null]}], "cache": "C"}],
+      "cache": [{"name": "C", "timeoutCache": {"maxFlows": 100,
+          "cacheLayout": {"cacheField": [
+            {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
+            {"name": "B", "ieName": "octetDeltaCount"}]}},
+         "exportingProcess": ["E"]}],
+      "exportingProcess": [{"name": "E", "destination": [{"name": "D",
+         "udpExporter": {"destinationIPAddress": "127.0.0.1"}}]}]
+    }"#;
+
+    /// What `check_layout()` says after `apply()` for the options.
+    fn layout_check(config: &str, options: &[&str]) -> Result<Vec<String>, Vec<String>> {
+        let config: Ipfix = serde_json::from_str(config).unwrap();
+        let mut args =
+            RsoftflowdArgs::try_parse_from([&["rsoftflowd"], options].concat()).unwrap();
+        // The ids of the options that are given, as `parse_daemon_args_or_exit()` collects them.
+        args.from_command_line = [
+            ("-v", "netflow_version"),
+            ("-T", "track_level"),
+            ("-b", "bidirection"),
+            ("-A", "time_format"),
+            ("--flow-lookup", "flow_lookup"),
+        ]
+        .iter()
+        .filter(|(option, _)| options.contains(option))
+        .map(|(_, id)| id.to_string())
+        .collect();
+        apply(&config, &mut args).unwrap();
+        check_layout(&config, &args)
+    }
+
+    #[test]
+    fn a_cache_layout_is_exported_with_ipfix_unless_the_file_or_v_says_otherwise() {
+        assert_eq!(layout_check(WITH_LAYOUT, &[]), Ok(vec![]));
+        let v9 = WITH_LAYOUT.replace("\"udpExporter\": {", "\"udpExporter\": {\"ipfixVersion\": 9, ");
+        assert_eq!(layout_check(&v9, &[]), Ok(vec![]));
+        let v5 = WITH_LAYOUT.replace("\"udpExporter\": {", "\"udpExporter\": {\"ipfixVersion\": 5, ");
+        let errors = layout_check(&v5, &[]).unwrap_err();
+        assert!(errors[0].contains("not 5"), "{errors:?}");
+        let errors = layout_check(WITH_LAYOUT, &["-v", "psamp"]).unwrap_err();
+        assert!(errors[0].contains("psamp"), "{errors:?}");
+    }
+
+    #[test]
+    fn the_options_that_a_cache_layout_does_not_use_are_warned_about_when_given() {
+        let warnings =
+            layout_check(WITH_LAYOUT, &["-T", "port", "-b", "-A", "sec", "--flow-lookup", "hash"])
+                .unwrap();
+        assert_eq!(
+            warnings,
+            [
+                "-T is ignored with a cacheLayout",
+                "-b is ignored with a cacheLayout",
+                "-A is ignored with a cacheLayout",
+                "--flow-lookup is ignored with a cacheLayout"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cache_layout_cannot_be_used_with_the_export_thread() {
+        let errors = layout_check(WITH_LAYOUT, &["-M"]).unwrap_err();
+        assert!(errors[0].contains("-M"), "{errors:?}");
+    }
+
+    #[test]
+    fn a_cache_without_a_cache_layout_is_not_checked() {
+        let plain = WITH_LAYOUT.replace(
+            r#""cacheLayout": {"cacheField": [
+            {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
+            {"name": "B", "ieName": "octetDeltaCount"}]}"#,
+            r#""idleTimeout": 10"#,
+        );
+        assert_eq!(layout_check(&plain, &["-v", "5", "-b", "-M"]), Ok(vec![]));
+        let config: Ipfix = serde_json::from_str(&plain).unwrap();
+        assert!(path_layout(&config).is_none());
+        let config: Ipfix = serde_json::from_str(WITH_LAYOUT).unwrap();
+        assert_eq!(path_layout(&config).unwrap().fields.len(), 2);
     }
 }
