@@ -95,10 +95,6 @@ module rsoftflowd {
       type boolean;
       default false;
     }
-    leaf maxObservingPackets {
-      type uint64;
-      default 0;
-    }
     leaf snapLength {
       type int32;
       default 1518;
@@ -128,5 +124,102 @@ module rsoftflowd {
          Elements of the IETF, in the four Templates IPv4 or IPv6 and
          ICMP or not.  If false, it is exported as it is held.";
     }
+  }
+
+  // What rsoftflowd cannot do is written as a deviation, so that the generated
+  // types do not have it and a file that uses it is refused when it is read.
+  // The paths have the choice and the case of ietf-ipfix-psamp (the case of a
+  // container that is written in a choice has the name of the container).
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess" {
+    description "rsoftflowd does not collect.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:observationPoint/ipfix:ifIndex" {
+    description "Only ifName selects the interface.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:observationPoint/ipfix:entPhysicalName" {
+    description "Only ifName selects the interface.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:observationPoint/ipfix:entPhysicalIndex" {
+    description "Only ifName selects the interface.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:immediateCache" {
+    description "No Packet Report of a Cache.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:permanentCache" {
+    description "No Cache that keeps its flows.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/"
+          + "ipfix:timeoutCache/ipfix:exportInterval" {
+    description "exportInterval is for a permanentCache.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:naturalCache/"
+          + "ipfix:naturalCache/ipfix:exportInterval" {
+    description "exportInterval is for a permanentCache.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:options" {
+    description "No Options Template of the configuration.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:fileWriter" {
+    description "No file as a destination.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:udpExporter/ipfix:udpExporter/ipfix:transportLayerSecurity" {
+    description "No transport layer security.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:udpExporter/ipfix:udpExporter/ipfix:sendBufferSize" {
+    description "The send buffer is not set.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:udpExporter/ipfix:udpExporter/ipfix:rateLimit" {
+    description "No rate limit.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:tcpExporter/ipfix:tcpExporter/ipfix:transportLayerSecurity" {
+    description "No transport layer security.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:tcpExporter/ipfix:tcpExporter/ipfix:sendBufferSize" {
+    description "The send buffer is not set.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:tcpExporter/ipfix:tcpExporter/ipfix:rateLimit" {
+    description "No rate limit.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:sctpExporter/ipfix:sctpExporter/ipfix:transportLayerSecurity" {
+    description "No transport layer security.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:sctpExporter/ipfix:sctpExporter/ipfix:sendBufferSize" {
+    description "The send buffer is not set.";
+    deviate not-supported;
+  }
+  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+          + "ipfix:DestinationParameters/ipfix:sctpExporter/ipfix:sctpExporter/ipfix:rateLimit" {
+    description "No rate limit.";
+    deviate not-supported;
   }
 }

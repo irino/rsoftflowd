@@ -375,8 +375,7 @@ fn settings_that_cannot_be_done_are_refused() {
     let out = run(&["--config", &file.path()]);
     assert_eq!(out.status.code(), Some(1));
     let text = stderr(&out);
-    let line = "  exportingProcess: rateLimit is not supported";
-    assert!(text.lines().any(|l| l == line), "{text}");
+    assert!(text.contains("rateLimit"), "{text}");
 }
 
 #[test]
