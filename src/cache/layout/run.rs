@@ -16,8 +16,12 @@ use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
 use crate::packet_parser::ParsedPacket;
 
-/// The Template ID of the one Layout that is run (the first one that an IPFIX Template can have).
-const TEMPLATE_ID: u16 = 256;
+/// The first Template ID of the data of a Layout of a configuration file.  RFC 7011 keeps the IDs
+/// below 256 for the Sets.  The Options Template starts at 256 (there is no leaf for it), and the
+/// Templates of the data at 512; a Layout has up to four (IPv4, ICMP, IPv6, ICMPv6).  Without
+/// `--config` the Preset keeps the IDs of softflowd: 1024, 1025, 2048 and 2049, and 256 for the
+/// Options Template.
+const TEMPLATE_ID: u16 = 512;
 
 /// The numbers that the text of the statistics shows for a Layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

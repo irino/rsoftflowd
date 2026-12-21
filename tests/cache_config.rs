@@ -11,6 +11,9 @@ use std::time::Duration;
 
 use byteorder::{BigEndian, ByteOrder};
 
+/// The Template ID of the Layout of a configuration file (`TEMPLATE_ID` of `run.rs`).
+const LAYOUT_TEMPLATE_ID: u16 = 512;
+
 /// An Ethernet, IPv4 and UDP or TCP packet whose IP total length is `ip_len`.
 fn packet(protocol: u8, src: [u8; 4], dst: [u8; 4], ip_len: u16) -> Vec<u8> {
     let mut p = vec![0u8; 14];
@@ -160,8 +163,8 @@ fn a_pcap_is_exported_with_the_template_of_the_cache_layout() {
         .find(|(id, _)| *id == 2)
         .expect("a Template Set")
         .1;
-    // Template ID 256, 5 fields: 8, 12, 4 of length 4, 4, 1, then octets and packets.
-    assert_eq!(BigEndian::read_u16(template), 256);
+    // The first Template ID of a configured Layout, 5 fields: 8, 12, 4 of length 4, 4, 1, then octets and packets.
+    assert_eq!(BigEndian::read_u16(template), LAYOUT_TEMPLATE_ID);
     assert_eq!(BigEndian::read_u16(&template[2..]), 5);
     let ids: Vec<u16> = (0..5)
         .map(|i| BigEndian::read_u16(&template[4 + 4 * i..]))
@@ -170,7 +173,7 @@ fn a_pcap_is_exported_with_the_template_of_the_cache_layout() {
     // Two flows: the UDP flow of 100 + 60 octets in 2 packets, and the TCP flow.
     let mut records = Vec::new();
     for (id, body) in &all {
-        if *id == 256 {
+        if *id == LAYOUT_TEMPLATE_ID {
             let record_len = 4 + 4 + 1 + 8 + 8;
             for r in body.chunks_exact(record_len) {
                 records.push((
@@ -247,12 +250,12 @@ fn config_ipv6(port: u16, leaves: &str) -> String {
     )
 }
 
-/// The octets of the Data Records of Template 256: (source, destination, octets).
+/// The octets of the Data Records of the Template of the Layout: (source, destination, octets).
 fn ipv6_records(run: &Run) -> Vec<([u8; 16], [u8; 16], u64)> {
     let mut records = Vec::new();
     for message in &run.messages {
         for (id, body) in sets(message) {
-            if id == 256 {
+            if id == LAYOUT_TEMPLATE_ID {
                 for r in body.chunks_exact(16 + 16 + 8) {
                     records.push((
                         r[..16].try_into().unwrap(),
@@ -374,12 +377,12 @@ fn config_ports(port: u16, leaves: &str) -> String {
     )
 }
 
-/// The Data Records of Template 256: (proto, src_port, dst_port, octets).
+/// The Data Records of the Template of the Layout: (proto, src_port, dst_port, octets).
 fn port_records(run: &Run) -> Vec<(u8, u16, u16, u64)> {
     let mut records = Vec::new();
     for message in &run.messages {
         for (id, body) in sets(message) {
-            if id == 256 {
+            if id == LAYOUT_TEMPLATE_ID {
                 for r in body.chunks_exact(1 + 4 + 4 + 2 + 2 + 8) {
                     records.push((
                         r[0],
@@ -489,7 +492,7 @@ fn bidirectional_layout_without_reverse_ie_exports_two_records() {
     let all: Vec<_> = run.messages.iter().flat_map(|m| sets(m)).collect();
     let mut records = Vec::new();
     for (id, body) in &all {
-        if *id == 256 {
+        if *id == LAYOUT_TEMPLATE_ID {
             let record_len = 4 + 4 + 8;
             for r in body.chunks_exact(record_len) {
                 records.push((

@@ -185,7 +185,7 @@ Layout で既存と変える点 【案】:
 
 ### 4.8 エクスポート (F6)
 
-- Layout ごとに Template を 1 つ作る (Template ID は 256 から)。Data Record は Layout の順に符号化する。`Split` では、方向ごとに 1 レコード。
+- Layout ごとに Template を 1 つ作る (Template ID は 512 から。RFC 7011 は 256 未満を Set のために予約している。Options Template は 256 から始め、1 つの Layout は最大 4 つの Template を持つ。`--config` なしの Preset は softflowd の ID を保つ: 1024 (IPv4)、1025 (ICMPv4)、2048 (IPv6)、2049 (ICMPv6)、Options Template は 256)。Data Record は Layout の順に符号化する。`Split` では、方向ごとに 1 レコード。
 - ヘッダ、Observation Domain ID、送信は、既存のものを使う。Template の再送は段階 2 の `templateRefresh*` に従うが、Template は Layout ごとにあるので、数え方と時刻も Layout ごとに持つ。
 - 時刻の IE は、IE の型で形式が決まる (設定の Layout では `-A` を使わない)。
 - NetFlow v1 と v5、ntopng は、Preset のフローから IE の値を取り出して出す。Layout は要らない。

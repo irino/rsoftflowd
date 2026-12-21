@@ -273,7 +273,9 @@ What a Layout changes from the present behavior (proposal):
 
 ### 4.8 Export (F6)
 
-- One Template for each Layout (Template IDs from 256).  A Data Record is encoded in the order
+- One Template for each Layout (Template IDs from 512: RFC 7011 keeps the IDs below 256 for the Sets, the
+  Options Template starts at 256, and a Layout has up to four Templates.  Without `--config` the Preset keeps the IDs of
+  softflowd: 1024 (IPv4), 1025 (ICMPv4), 2048 (IPv6), 2049 (ICMPv6) and 256 for the Options Template).  A Data Record is encoded in the order
   of the Layout.  `Split` writes a record for each direction.
 - The header, the Observation Domain ID and the sending are the existing ones.  The
   resending of the Template follows `templateRefresh*` of step 2, but each Layout keeps its own
