@@ -95,6 +95,18 @@ pub fn path_layout(config: &Ipfix) -> Option<Layout> {
     compile_cache(cache)?.ok()
 }
 
+/// `splitSharedInformationElements` of the Exporting Process on the path, or its default.
+pub fn path_split(config: &Ipfix) -> bool {
+    let Ok(path) = pipeline::resolve(config) else {
+        return true;
+    };
+    config
+        .exporting_process
+        .iter()
+        .find(|e| e.name.as_ref() == Some(&path.exporting_process))
+        .is_none_or(|e| e.split_shared_information_elements_or_default())
+}
+
 /// Checks the Layout of the Cache on the path against the options, after `apply()`: what a Layout
 /// cannot do with them is an error, and what it does not use is warned about.  Nothing is checked
 /// for a Cache without a `cacheLayout`.

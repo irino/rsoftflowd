@@ -9,7 +9,7 @@
 //! `FlowTrackParameters`, and exporting them.
 
 use crate::cache::layout::compile::Layout;
-use crate::cache::layout::export::{LayoutClock, LayoutEncoder, send_layout_flows};
+use crate::cache::layout::export::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
 use crate::cache::layout::table::{LayoutFlow, LayoutFlowTable, Outcome, current_sec};
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
@@ -38,11 +38,17 @@ pub struct LayoutRun {
 }
 
 impl LayoutRun {
-    /// `version` is the NetFlow or IPFIX version of the export, 9 or 10.
-    pub fn new(layout: &Layout, version: u16) -> Result<Self, String> {
+    /// `version` is the NetFlow or IPFIX version of the export, 9 or 10.  `split` is
+    /// `splitSharedInformationElements` of the Exporting Process.
+    pub fn new(layout: &Layout, version: u16, split: bool) -> Result<Self, String> {
         Ok(LayoutRun {
             table: LayoutFlowTable::new(layout),
-            encoder: LayoutEncoder::new(layout, TEMPLATE_ID, version)?,
+            encoder: LayoutEncoder::new(
+                layout,
+                TemplateIds::consecutive(TEMPLATE_ID),
+                version,
+                split,
+            )?,
             clock: LayoutClock::new(),
         })
     }
@@ -271,7 +277,7 @@ mod tests {
 
     #[test]
     fn the_expired_flows_are_counted_and_exported_and_the_table_is_emptied() {
-        let mut run = LayoutRun::new(&layout(WITH_PROTOCOL), 10).unwrap();
+        let mut run = LayoutRun::new(&layout(WITH_PROTOCOL), 10, false).unwrap();
         let mut param = FlowTrackParameters {
             max_flows: 100,
             ..Default::default()
@@ -299,7 +305,7 @@ mod tests {
     fn the_statistics_by_protocol_need_protocolidentifier_as_a_key() {
         let mut param = FlowTrackParameters::default();
         for (fields, counted) in [(WITH_PROTOCOL, true), (WITHOUT_PROTOCOL, false)] {
-            let mut run = LayoutRun::new(&layout(fields), 10).unwrap();
+            let mut run = LayoutRun::new(&layout(fields), 10, false).unwrap();
             run.count(&udp_packet(1000), &mut param);
             let (target, _receiver) = target();
             run.expire(ExpireMode::All, &target, &mut param);
@@ -310,7 +316,7 @@ mod tests {
 
     #[test]
     fn dump_and_clear_show_and_delete_the_flows() {
-        let mut run = LayoutRun::new(&layout(WITH_PROTOCOL), 10).unwrap();
+        let mut run = LayoutRun::new(&layout(WITH_PROTOCOL), 10, false).unwrap();
         let mut param = FlowTrackParameters::default();
         run.count(&udp_packet(1000), &mut param);
         assert!(run.dump().starts_with("ACTIVE seq:1 "), "{}", run.dump());

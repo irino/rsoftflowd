@@ -28,8 +28,47 @@ pub const FIRST_TEMPLATE_ID: u16 = 256;
 const ENTERPRISE_BIT: u16 = 0x8000;
 
 /// The largest Information Element number of NetFlow v9 (RFC 3954 has no enterprise numbers
-/// and the registry keeps 1 to 127 for it).
+/// and the registry keeps 1 to 127 for it), and the elements above it that are allowed: the
+/// exporter of the command line also exports `icmpTypeCodeIPv6` (139) with NetFlow v9.
 const NETFLOW9_LAST_ELEMENT: u16 = 127;
+const NETFLOW9_ALLOWED_ABOVE_LAST: [u16; 1] = [139];
+
+/// Whether NetFlow v9 can carry the Information Element `id`.
+fn netflow9_has(id: u16) -> bool {
+    id <= NETFLOW9_LAST_ELEMENT || NETFLOW9_ALLOWED_ABOVE_LAST.contains(&id)
+}
+
+/// The Templates of a Layout, by what its flows are: IPv4, ICMP (of IPv4), IPv6, ICMPv6.  A
+/// Layout that is not split has the first one only.
+const IPV4: usize = 0;
+const ICMPV4: usize = 1;
+const IPV6: usize = 2;
+const ICMPV6: usize = 3;
+
+/// `ipVersion` and `protocolIdentifier`, which tell the Template of a flow.
+const IP_VERSION: u16 = 60;
+const PROTOCOL_IDENTIFIER: u16 = 4;
+const IPPROTO_ICMP: u8 = 1;
+const IPPROTO_ICMPV6: u8 = 58;
+
+/// The Template IDs of the Templates of a Layout, in the order IPv4, ICMP, IPv6, ICMPv6.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TemplateIds(pub [u16; 4]);
+
+impl TemplateIds {
+    /// `base`, `base + 1`, `base + 2` and `base + 3`.
+    pub const fn consecutive(base: u16) -> Self {
+        TemplateIds([base, base + 1, base + 2, base + 3])
+    }
+
+    /// The IDs that the exporter of the command line has (and the Preset keeps).
+    pub const SOFTFLOWD: TemplateIds = TemplateIds([
+        crate::exporter::export_common::IPFIX_SOFTFLOWD_V4_TEMPLATE_ID,
+        crate::exporter::export_common::IPFIX_SOFTFLOWD_ICMPV4_TEMPLATE_ID,
+        crate::exporter::export_common::IPFIX_SOFTFLOWD_V6_TEMPLATE_ID,
+        crate::exporter::export_common::IPFIX_SOFTFLOWD_ICMPV6_TEMPLATE_ID,
+    ]);
+}
 
 /// How the flows of a table become records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +97,12 @@ enum Source {
         offset: usize,
         counterpart: Option<usize>,
     },
+    /// The IPv4 address that a key field of 16 octets has as an IPv4-mapped address: its last 4
+    /// octets.
+    KeyIpv4 {
+        offset: usize,
+        counterpart: Option<usize>,
+    },
     Octets,
     Packets,
     TcpFlags,
@@ -80,33 +125,119 @@ struct EncodedField {
     source: Source,
 }
 
-/// The Template and the encoder of the records of one Layout.
+/// One Template and its Data Records.
 #[derive(Clone, Debug)]
-pub struct LayoutEncoder {
-    pub template_id: u16,
-    /// 9 (NetFlow v9) or 10 (IPFIX).
-    pub version: u16,
-    pub record_mode: RecordMode,
-    pub orientation: Orientation,
+struct Variant {
+    template_id: u16,
     fields: Vec<EncodedField>,
     record_len: usize,
 }
 
+impl Variant {
+    /// The Template of the kind `index` of flow, from the fields of the Layout.
+    ///
+    /// - IPv4 flows of a Layout that holds IPv4 in the IPv6 address elements have the IPv4 ones
+    ///   (8 and 12, from the mapped addresses).
+    /// - ICMP flows have `icmpTypeCodeIPv4` (32) or `icmpTypeCodeIPv6` (139) in place of
+    ///   `destinationTransportPort`, and have not `sourceTransportPort` (it is 0) and
+    ///   `tcpControlBits`: the Templates of the exporter of the command line.
+    fn new(template_id: u16, index: usize, ipv4_mapped: bool, fields: &[EncodedField]) -> Self {
+        let v4 = index == IPV4 || index == ICMPV4;
+        let icmp = index == ICMPV4 || index == ICMPV6;
+        let mut out = Vec::with_capacity(fields.len());
+        for field in fields {
+            let mut field = field.clone();
+            if ipv4_mapped && v4 && (field.id == 27 || field.id == 28) {
+                field.id = if field.id == 27 { 8 } else { 12 };
+                field.length = 4;
+                if let Source::Key {
+                    offset,
+                    counterpart,
+                } = field.source
+                {
+                    field.source = Source::KeyIpv4 {
+                        offset,
+                        counterpart,
+                    };
+                }
+            }
+            if icmp {
+                match field.id {
+                    6 | 7 => continue,
+                    11 => field.id = if v4 { 32 } else { 139 },
+                    _ => {}
+                }
+            }
+            out.push(field);
+        }
+        let record_len = out.iter().map(|f| usize::from(f.length)).sum();
+        Variant {
+            template_id,
+            fields: out,
+            record_len,
+        }
+    }
+}
+
+/// How the Template of a flow is found in its key.
+#[derive(Clone, Copy, Debug)]
+struct Axes {
+    /// Where `ipVersion` is in the key: IPv4 flows have the IPv4 address elements (the Layout
+    /// has the IPv6 ones, `ipv4MapIPv6`).
+    family_offset: Option<usize>,
+    /// The Template when the flows have no family: IPV4 or IPV6.
+    base_family: usize,
+    /// Where `protocolIdentifier` is in the key: ICMP flows have `icmpTypeCodeIPv4` or
+    /// `icmpTypeCodeIPv6` in place of the ports.
+    protocol_offset: Option<usize>,
+}
+
+/// The Templates and the encoder of the records of one Layout.
+///
+/// A Layout that has `ipv4MapIPv6` or `icmpTypeCodeAsDestinationTransportPort` holds IPv4 in the
+/// IPv6 address elements, and the type and the code of ICMP in `destinationTransportPort`.  With
+/// `split`, such flows are exported by the Information Elements of the IETF, in up to four
+/// Templates: IPv4 or IPv6, and ICMP or not.  A collector is told right, as the exporter of the
+/// command line does; the Layout of the file is the one of the Cache.
+#[derive(Clone, Debug)]
+pub struct LayoutEncoder {
+    /// 9 (NetFlow v9) or 10 (IPFIX).
+    pub version: u16,
+    pub record_mode: RecordMode,
+    pub orientation: Orientation,
+    /// By IPV4, ICMPV4, IPV6, ICMPV6; a Layout that is not split has the first only.
+    variants: [Option<Variant>; 4],
+    /// `None` when the Layout is not split.
+    axes: Option<Axes>,
+}
+
 impl LayoutEncoder {
     /// Makes the encoder.  NetFlow v9 has no enterprise numbers, so a Layout with a Reverse
-    /// Information Element, or with an element above 127, cannot be exported with it.
-    pub fn new(layout: &Layout, template_id: u16, version: u16) -> Result<Self, String> {
+    /// Information Element, or with an element above 127 (but `icmpTypeCodeIPv6`), cannot be
+    /// exported with it.
+    ///
+    /// With `split` (`splitSharedInformationElements` of the Exporting Process), a Layout that
+    /// holds IPv4 in the IPv6 address elements, or ICMP in `destinationTransportPort`, has a
+    /// Template for each kind of flow.  The split of ICMP needs `protocolIdentifier` as a flow
+    /// key to tell the flows, and the split of the family needs `ipv4MapIPv6`; a Layout that has
+    /// neither is not split, and has the first ID only.
+    pub fn new(
+        layout: &Layout,
+        ids: TemplateIds,
+        version: u16,
+        split: bool,
+    ) -> Result<Self, String> {
         if version != 9 && version != 10 {
             return Err(format!("version {version} has no templates"));
         }
-        if template_id < FIRST_TEMPLATE_ID {
-            return Err(format!("template ID {template_id} is below 256"));
+        if let Some(id) = ids.0.iter().find(|&&id| id < FIRST_TEMPLATE_ID) {
+            return Err(format!("template ID {id} is below 256"));
         }
         if version == 9
             && let Some(field) = layout
                 .fields
                 .iter()
-                .find(|f| f.reverse || f.ie.id > NETFLOW9_LAST_ELEMENT)
+                .find(|f| f.reverse || !netflow9_has(f.ie.id))
         {
             return Err(format!(
                 "cacheField \"{}\": {} cannot be exported with NetFlow v9",
@@ -131,9 +262,59 @@ impl LayoutEncoder {
                 source: source_of(field, &firsts, &place_of),
             })
             .collect();
-        let record_len = fields.iter().map(|f| usize::from(f.length)).sum();
+        let has = |ids: [u16; 2]| layout.fields.iter().any(|f| ids.contains(&f.ie.id));
+        let (has_v4, has_v6) = (has([8, 12]), has([27, 28]));
+        // The table adds `ipVersion` after the keys of the Layout when it is not one of them.
+        let family_offset = layout
+            .ipv4_map_ipv6
+            .then(|| place_of(IP_VERSION).unwrap_or(offset));
+        let protocol_offset = (layout.icmp_type_code_as_destination_transport_port
+            && layout.fields.iter().any(|f| f.ie.id == 11))
+        .then(|| place_of(PROTOCOL_IDENTIFIER))
+        .flatten();
+        let axes = Axes {
+            family_offset,
+            base_family: if has_v6 && !has_v4 { IPV6 } else { IPV4 },
+            protocol_offset,
+        };
+        let mut variants: [Option<Variant>; 4] = [None, None, None, None];
+        let split = split && (family_offset.is_some() || protocol_offset.is_some());
+        if split {
+            let both = family_offset.is_some();
+            // Which Templates there can be: IPv4 and IPv6 flows, and ICMP flows of the families.
+            let can_v4 = both || axes.base_family == IPV4;
+            let can_v6 = both || has_v6 || !has_v4;
+            let mut wanted = Vec::new();
+            if can_v4 {
+                wanted.push(IPV4);
+            }
+            if can_v6 {
+                wanted.push(IPV6);
+            }
+            if protocol_offset.is_some() {
+                if can_v4 {
+                    wanted.push(ICMPV4);
+                }
+                if can_v6 {
+                    wanted.push(ICMPV6);
+                }
+            }
+            for index in wanted {
+                let variant = Variant::new(ids.0[index], index, family_offset.is_some(), &fields);
+                if version == 9
+                    && let Some(field) = variant.fields.iter().find(|f| !netflow9_has(f.id))
+                {
+                    return Err(format!(
+                        "Information Element {} cannot be exported with NetFlow v9",
+                        field.id
+                    ));
+                }
+                variants[index] = Some(variant);
+            }
+        } else {
+            variants[0] = Some(Variant::new(ids.0[0], IPV4, false, &fields));
+        }
         Ok(LayoutEncoder {
-            template_id,
             version,
             // One record with the Reverse fields when there are some; otherwise one for each
             // direction.  A unidirectional Layout with a Reverse field has its one record, and the
@@ -144,14 +325,51 @@ impl LayoutEncoder {
                 RecordMode::Split
             },
             orientation: Orientation::Initiator,
-            fields,
-            record_len,
+            variants,
+            axes: split.then_some(axes),
         })
     }
 
-    /// Appends the Template Set that holds the Template Record (RFC 7011 section 3.4.1, RFC
-    /// 3954 section 5.2).
-    pub fn put_template(&self, packet: &mut Vec<u8>) {
+    /// The octets of a Data Record of the longest Template.
+    pub fn record_len(&self) -> usize {
+        self.variants
+            .iter()
+            .flatten()
+            .map(|v| v.record_len)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The Template of `flow`: its index in `variants`.
+    fn variant_of(&self, flow: &LayoutFlow) -> usize {
+        let Some(axes) = &self.axes else {
+            return 0;
+        };
+        let wanted = match axes.protocol_offset.map(|o| flow.key[o]) {
+            Some(IPPROTO_ICMP) => ICMPV4,
+            Some(IPPROTO_ICMPV6) => ICMPV6,
+            _ => match axes.family_offset {
+                Some(offset) if flow.key[offset] == 6 => IPV6,
+                Some(_) => IPV4,
+                None => axes.base_family,
+            },
+        };
+        if self.variants[wanted].is_some() {
+            return wanted;
+        }
+        // The Layout has no such Template (an ICMP flow of a family that the Layout cannot
+        // have): the one that its family has.
+        let family = if wanted == ICMPV6 { IPV6 } else { IPV4 };
+        if self.variants[family].is_some() {
+            family
+        } else {
+            self.variants.iter().position(Option::is_some).unwrap_or(0)
+        }
+    }
+
+    /// Appends the Template Set that holds the Template Records (RFC 7011 section 3.4.1, RFC
+    /// 3954 section 5.2).  Returns how many Template Records.
+    pub fn put_template(&self, packet: &mut Vec<u8>) -> usize {
         let set_start = packet.len();
         let set_id = if self.version == 10 {
             IPFIX_TEMPLATE_SET_ID
@@ -160,19 +378,24 @@ impl LayoutEncoder {
         };
         packet.extend_from_slice(&set_id.to_be_bytes());
         packet.extend_from_slice(&0u16.to_be_bytes());
-        packet.extend_from_slice(&self.template_id.to_be_bytes());
-        packet.extend_from_slice(&(self.fields.len() as u16).to_be_bytes());
-        for field in &self.fields {
-            if field.reverse {
-                packet.extend_from_slice(&(field.id | ENTERPRISE_BIT).to_be_bytes());
-                packet.extend_from_slice(&field.length.to_be_bytes());
-                packet.extend_from_slice(&REVERSE_ENTERPRISE_NUMBER.to_be_bytes());
-            } else {
-                packet.extend_from_slice(&field.id.to_be_bytes());
-                packet.extend_from_slice(&field.length.to_be_bytes());
+        let mut records = 0;
+        for variant in self.variants.iter().flatten() {
+            packet.extend_from_slice(&variant.template_id.to_be_bytes());
+            packet.extend_from_slice(&(variant.fields.len() as u16).to_be_bytes());
+            for field in &variant.fields {
+                if field.reverse {
+                    packet.extend_from_slice(&(field.id | ENTERPRISE_BIT).to_be_bytes());
+                    packet.extend_from_slice(&field.length.to_be_bytes());
+                    packet.extend_from_slice(&REVERSE_ENTERPRISE_NUMBER.to_be_bytes());
+                } else {
+                    packet.extend_from_slice(&field.id.to_be_bytes());
+                    packet.extend_from_slice(&field.length.to_be_bytes());
+                }
             }
+            records += 1;
         }
         pad_and_close_set(packet, set_start);
+        records
     }
 
     /// The sides that are the forward direction of the records of `flow`.
@@ -194,7 +417,10 @@ impl LayoutEncoder {
         param: &FlowTrackParameters,
         out: &mut Vec<u8>,
     ) {
-        for field in &self.fields {
+        let variant = self.variants[self.variant_of(flow)]
+            .as_ref()
+            .expect("the Template of a flow exists");
+        for field in &variant.fields {
             let side = if field.reverse { 1 - forward } else { forward };
             let length = field.length;
             match field.source {
@@ -209,6 +435,16 @@ impl LayoutEncoder {
                         _ => offset,
                     };
                     out.extend_from_slice(&flow.key[offset..offset + usize::from(length)]);
+                }
+                Source::KeyIpv4 {
+                    offset,
+                    counterpart,
+                } => {
+                    let offset = match counterpart {
+                        Some(other) if forward == 1 => other,
+                        _ => offset,
+                    };
+                    out.extend_from_slice(&flow.key[offset + 12..offset + 16]);
                 }
                 Source::Octets => write_uint(flow.octets[side], length, out),
                 Source::Packets => write_uint(flow.packets[side], length, out),
@@ -268,15 +504,24 @@ impl LayoutEncoder {
         let mut messages = Vec::new();
         let mut exported = 0;
         let mut j = 0;
-        let mut record = Vec::with_capacity(self.record_len.max(1) * 2);
-        while j < flows.len() {
+        let mut record = Vec::with_capacity(self.record_len().max(1) * 2);
+        // The flows of a Template go together: a Data Set has the records of one Template.  The
+        // order of the flows of a Template is kept.
+        let mut by_template: Vec<(usize, &LayoutFlow)> =
+            flows.iter().map(|&f| (self.variant_of(f), f)).collect();
+        by_template.sort_by_key(|&(variant, _)| variant);
+        while j < by_template.len() {
+            let current = by_template[j].0;
+            let template_id = self.variants[current]
+                .as_ref()
+                .expect("the Template of a flow exists")
+                .template_id;
             let mut packet = Vec::with_capacity(max_payload);
             export_build_flow_header(&mut packet, self.version, param);
             let mut template_records = 0;
             if clock.due() {
-                self.put_template(&mut packet);
+                template_records = self.put_template(&mut packet);
                 clock.sent();
-                template_records = 1;
                 if templates_to_every_destination {
                     self.close_message(&mut packet, 0, template_records, param, v9_sequence);
                     messages.push(Message {
@@ -288,13 +533,13 @@ impl LayoutEncoder {
                 }
             }
             let set_start = packet.len();
-            packet.extend_from_slice(&self.template_id.to_be_bytes());
+            packet.extend_from_slice(&template_id.to_be_bytes());
             packet.extend_from_slice(&0u16.to_be_bytes());
             let mut records = 0;
             let mut taken = 0;
-            while j + taken < flows.len() {
+            while j + taken < by_template.len() && by_template[j + taken].0 == current {
                 record.clear();
-                let count = self.encode_flow(flows[j + taken], param, &mut record);
+                let count = self.encode_flow(by_template[j + taken].1, param, &mut record);
                 // The set is padded to a multiple of 4 octets at the end.
                 if packet.len() + record.len() + 3 > max_payload {
                     break;
@@ -598,7 +843,13 @@ mod tests {
     }
 
     fn encoder(specs: &[FieldSpec], version: u16) -> LayoutEncoder {
-        LayoutEncoder::new(&layout(specs), 256, version).unwrap()
+        LayoutEncoder::new(
+            &layout(specs),
+            TemplateIds::consecutive(256),
+            version,
+            false,
+        )
+        .unwrap()
     }
 
     fn param() -> FlowTrackParameters {
@@ -873,7 +1124,7 @@ mod tests {
         assert_eq!(p.records_sent, 2);
         let sets = sets(&messages[0].bytes, 16);
         let body = &sets[1].1;
-        let record_len = e.record_len;
+        let record_len = e.record_len();
         // The first record has the lower side (A) as the source, the second has B.
         assert_eq!(&body[1..5], [10, 0, 0, 1]);
         assert_eq!(&body[record_len + 1..record_len + 5], [10, 0, 0, 2]);
@@ -961,7 +1212,7 @@ mod tests {
             let data: usize = sets
                 .iter()
                 .filter(|(id, _)| *id == 256)
-                .map(|(_, body)| body.len() / e.record_len)
+                .map(|(_, body)| body.len() / e.record_len())
                 .sum();
             before += data as u32;
             records += data;
@@ -1039,7 +1290,12 @@ mod tests {
 
     #[test]
     fn what_netflow_v9_cannot_export() {
-        let large = LayoutEncoder::new(&layout(&uni_specs()), 256, 9);
+        let large = LayoutEncoder::new(
+            &layout(&uni_specs()),
+            TemplateIds::consecutive(256),
+            9,
+            false,
+        );
         // flowStartMilliseconds is 152.
         assert!(large.is_err());
     }
@@ -1095,7 +1351,7 @@ mod tests {
     fn a_bidirectional_layout_without_a_reverse_field_makes_a_record_for_each_direction() {
         use crate::cache::layout::compile::TableMode;
         let layout = compile(&uni_specs(), TableMode::Bi).unwrap();
-        let e = LayoutEncoder::new(&layout, 256, 10).unwrap();
+        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, false).unwrap();
         assert_eq!(e.record_mode, RecordMode::Split);
         let mut table = LayoutFlowTable::new(&layout);
         table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
@@ -1112,7 +1368,7 @@ mod tests {
         use crate::cache::layout::compile::TableMode;
         let layout = compile(&bi_specs(), TableMode::Uni).unwrap();
         assert_eq!(layout.warnings.len(), 2, "{:?}", layout.warnings);
-        let e = LayoutEncoder::new(&layout, 256, 10).unwrap();
+        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, false).unwrap();
         assert_eq!(e.record_mode, RecordMode::Single);
         let mut table = LayoutFlowTable::new(&layout);
         table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
@@ -1124,9 +1380,9 @@ mod tests {
         let (messages, p) = build(&e, &flows, 1400, &mut clock(16), false);
         assert_eq!(p.records_sent, 2);
         let sets = sets(&messages[0].bytes, 16);
-        let record = &sets[1].1[..e.record_len];
+        let record = &sets[1].1[..e.record_len()];
         // bi_specs() ends with octets, reverse octets, flags and reverse flags (8 + 8 + 1 + 1).
-        let tail = &record[e.record_len - 18..];
+        let tail = &record[e.record_len() - 18..];
         assert_eq!(u64::from_be_bytes(tail[..8].try_into().unwrap()), 60);
         assert_eq!(u64::from_be_bytes(tail[8..16].try_into().unwrap()), 0);
         assert_eq!(tail[17], 0);
@@ -1147,9 +1403,9 @@ mod tests {
             icmp_type_code_as_destination_transport_port: false,
         };
         let layout = compile(&specs, settings).unwrap();
-        let e = LayoutEncoder::new(&layout, 256, 10).unwrap();
+        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, false).unwrap();
         // The address family that the table adds to the key is not a field of the record.
-        assert_eq!(e.record_len, 1 + 16 + 16 + 8);
+        assert_eq!(e.record_len(), 1 + 16 + 16 + 8);
         let mut table = LayoutFlowTable::new(&layout);
         table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
         let flows: Vec<LayoutFlow> = table.flows.into_values().collect();
@@ -1158,5 +1414,240 @@ mod tests {
         let mapped: std::net::Ipv6Addr = "::ffff:10.0.0.1".parse().unwrap();
         let bytes = &messages[0].bytes;
         assert!(bytes.windows(16).any(|w| w == mapped.octets()));
+    }
+
+    // ----- The split of the export (`splitSharedInformationElements`) -----
+
+    const SPLIT_IDS: TemplateIds = TemplateIds::consecutive(512);
+
+    fn split_specs(address: &str, with_protocol: bool) -> Vec<FieldSpec> {
+        let (src, dst) = if address == "6" {
+            ("sourceIPv6Address", "destinationIPv6Address")
+        } else {
+            ("sourceIPv4Address", "destinationIPv4Address")
+        };
+        let mut specs = vec![
+            field("sip", src, true),
+            field("dip", dst, true),
+            field("sport", "sourceTransportPort", true),
+            field("dport", "destinationTransportPort", true),
+        ];
+        if with_protocol {
+            specs.push(field("proto", "protocolIdentifier", true));
+        }
+        specs.push(field("octets", "octetDeltaCount", false));
+        specs.push(field("flags", "tcpControlBits", false));
+        specs
+    }
+
+    fn split_layout(specs: &[FieldSpec], ipv4_map_ipv6: bool, icmp: bool) -> Layout {
+        use crate::cache::layout::compile::{Settings, TableMode};
+        let settings = Settings {
+            mode: TableMode::Uni,
+            ipv4_map_ipv6,
+            icmp_type_code_as_destination_transport_port: icmp,
+        };
+        compile(specs, settings).expect("the Layout is valid")
+    }
+
+    /// An IPv4 TCP flow, an IPv4 ICMP flow, an IPv6 TCP flow, and an ICMPv6 flow.
+    fn four_kinds_of_packets() -> Vec<ParsedPacket> {
+        let v4_tcp = tcp(A, B, 0x10, 1, 0);
+        let v4_icmp = ParsedPacket {
+            protocol: 1,
+            has_icmp: true,
+            has_ports: false,
+            src_port: 0,
+            dst_port: 0x0800,
+            ..tcp(A, B, 0, 2, 0)
+        };
+        let v6 = |packet: ParsedPacket| ParsedPacket {
+            af: 10,
+            src_ip: "2001:db8::1".parse().unwrap(),
+            dst_ip: "2001:db8::2".parse().unwrap(),
+            ..packet
+        };
+        let v6_tcp = v6(tcp(A, B, 0x10, 3, 0));
+        let v6_icmp = v6(ParsedPacket {
+            protocol: 58,
+            dst_port: 0x8000,
+            ..v4_icmp.clone()
+        });
+        vec![v4_tcp, v4_icmp, v6_tcp, v6_icmp]
+    }
+
+    fn flows_of_layout(layout: &Layout, packets: &[ParsedPacket]) -> Vec<LayoutFlow> {
+        let mut table = LayoutFlowTable::new(layout);
+        for packet in packets {
+            table.process(packet, 100, &param());
+        }
+        let mut flows: Vec<LayoutFlow> = table.flows.into_values().collect();
+        flows.sort_by_key(|f| f.flow_seq);
+        flows
+    }
+
+    /// The Templates of the first Template Set: (ID, the Information Element numbers).
+    fn templates(message: &[u8]) -> Vec<(u16, Vec<u16>)> {
+        let set = sets(message, 16)
+            .into_iter()
+            .find(|s| s.0 == 2)
+            .expect("a Template Set");
+        let (body, mut at, mut out) = (set.1, 0, Vec::new());
+        while at + 4 <= body.len() {
+            let (id, count) = (be16(&body, at), usize::from(be16(&body, at + 2)));
+            let ids = (0..count).map(|i| be16(&body, at + 4 + 4 * i)).collect();
+            out.push((id, ids));
+            at += 4 + 4 * count;
+        }
+        out
+    }
+
+    #[test]
+    fn a_split_layout_has_the_four_templates_of_the_exporter_of_the_command_line() {
+        let layout = split_layout(&split_specs("6", true), true, true);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let flows = flows_of_layout(&layout, &four_kinds_of_packets());
+        assert_eq!(flows.len(), 4);
+        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let (messages, _) =
+            e.build_packets(&refs, &mut param(), &mut clock(16), 1400, false, &mut 1);
+        assert_eq!(
+            templates(&messages[0].bytes),
+            [
+                // 7 and 11 are the ports, 4 the protocol, 1 the octets, and 6 the TCP flags.
+                (512, vec![8, 12, 7, 11, 4, 1, 6]),
+                (513, vec![8, 12, 32, 4, 1]),
+                (514, vec![27, 28, 7, 11, 4, 1, 6]),
+                (515, vec![27, 28, 139, 4, 1]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_flows_go_to_the_template_of_their_kind_with_the_values_of_that_template() {
+        let layout = split_layout(&split_specs("6", true), true, true);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let flows = flows_of_layout(&layout, &four_kinds_of_packets());
+        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let mut p = param();
+        let (messages, _) = e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut 1);
+        assert_eq!(p.records_sent, 4);
+        let mut data = std::collections::BTreeMap::new();
+        for message in &messages {
+            for (id, body) in sets(&message.bytes, 16) {
+                if id >= 256 {
+                    data.insert(id, body);
+                }
+            }
+        }
+        let ids: Vec<u16> = data.keys().copied().collect();
+        assert_eq!(ids, [512, 513, 514, 515]);
+        // IPv4: the mapped addresses are the IPv4 addresses of 4 octets, then the two ports.
+        assert_eq!(data[&512][..8], [10, 0, 0, 1, 10, 0, 0, 2]);
+        assert_eq!(be16(&data[&512], 8), 1234);
+        // ICMP: the type and the code (0x0800) are the 2 octets after the addresses, no ports.
+        assert_eq!(data[&513][..8], [10, 0, 0, 1, 10, 0, 0, 2]);
+        assert_eq!(be16(&data[&513], 8), 0x0800);
+        // IPv6: the addresses of 16 octets.
+        let v6: std::net::Ipv6Addr = "2001:db8::1".parse().unwrap();
+        assert_eq!(data[&514][..16], v6.octets());
+        // ICMPv6.
+        assert_eq!(data[&515][..16], v6.octets());
+        assert_eq!(be16(&data[&515], 32), 0x8000);
+    }
+
+    #[test]
+    fn a_layout_that_is_not_split_has_one_template_and_the_values_as_they_are_held() {
+        let layout = split_layout(&split_specs("6", true), true, true);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, false).unwrap();
+        let flows = flows_of_layout(&layout, &four_kinds_of_packets());
+        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let mut p = param();
+        let (messages, _) = e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut 1);
+        assert_eq!(p.records_sent, 4);
+        assert_eq!(
+            templates(&messages[0].bytes),
+            [(512, vec![27, 28, 7, 11, 4, 1, 6])]
+        );
+        // The IPv4 flows have the mapped addresses (the IANA registry does not define that).
+        let data = &sets(&messages[0].bytes, 16)[1].1;
+        let mapped: std::net::Ipv6Addr = "::ffff:10.0.0.1".parse().unwrap();
+        assert_eq!(data[..16], mapped.octets());
+    }
+
+    #[test]
+    fn what_a_layout_cannot_tell_is_not_split() {
+        // Without protocolIdentifier as a key, an ICMP flow is not known: the family only.
+        let layout = split_layout(&split_specs("6", false), true, true);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let flows = flows_of_layout(&layout, &four_kinds_of_packets());
+        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let (messages, _) =
+            e.build_packets(&refs, &mut param(), &mut clock(16), 1400, false, &mut 1);
+        let ids: Vec<u16> = templates(&messages[0].bytes).iter().map(|t| t.0).collect();
+        assert_eq!(ids, [512, 514]);
+        // Without ipv4MapIPv6 the Layout of IPv6 has only IPv6 flows: ICMP only.
+        let layout = split_layout(&split_specs("6", true), false, true);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let flows = flows_of_layout(&layout, &four_kinds_of_packets());
+        assert_eq!(flows.len(), 2);
+        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        let (messages, _) =
+            e.build_packets(&refs, &mut param(), &mut clock(16), 1400, false, &mut 1);
+        assert_eq!(
+            templates(&messages[0].bytes),
+            [
+                (514, vec![27, 28, 7, 11, 4, 1, 6]),
+                (515, vec![27, 28, 139, 4, 1]),
+            ]
+        );
+        // The Layout of IPv4 has IPv4 flows and ICMP.
+        let layout = split_layout(&split_specs("4", true), false, true);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let ids: Vec<u16> = {
+            let mut packet = Vec::new();
+            e.put_template(&mut packet);
+            templates_of_set(&packet)
+        };
+        assert_eq!(ids, [512, 513]);
+        // Nothing to split: one Template, and the first ID.
+        let layout = split_layout(&split_specs("4", true), false, false);
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let mut packet = Vec::new();
+        assert_eq!(e.put_template(&mut packet), 1);
+        assert_eq!(templates_of_set(&packet), [512]);
+    }
+
+    /// The Template IDs of a Template Set that starts at the beginning of `set`.
+    fn templates_of_set(set: &[u8]) -> Vec<u16> {
+        let (mut at, mut out) = (4, Vec::new());
+        while at + 4 <= set.len() {
+            let count = usize::from(be16(set, at + 2));
+            if count == 0 {
+                break;
+            }
+            out.push(be16(set, at));
+            at += 4 + 4 * count;
+        }
+        out
+    }
+
+    #[test]
+    fn netflow_v9_has_icmp_type_code_ipv6_and_no_other_element_above_127() {
+        let layout = split_layout(&split_specs("6", true), true, true);
+        // The ICMPv6 Template has the element 139, as the exporter of the command line has.
+        assert!(LayoutEncoder::new(&layout, SPLIT_IDS, 9, true).is_ok());
+        // flowEndReason (136) is above 127 and is not allowed.
+        let mut specs = split_specs("6", true);
+        specs.push(field("reason", "flowEndReason", false));
+        let layout = split_layout(&specs, true, true);
+        let error = LayoutEncoder::new(&layout, SPLIT_IDS, 9, true).unwrap_err();
+        assert!(error.contains("flowEndReason"), "{error}");
+    }
+
+    #[test]
+    fn the_ids_of_the_exporter_of_the_command_line_are_kept_for_the_preset() {
+        assert_eq!(TemplateIds::SOFTFLOWD.0, [1024, 1025, 2048, 2049]);
+        assert_eq!(TemplateIds::consecutive(512).0, [512, 513, 514, 515]);
     }
 }

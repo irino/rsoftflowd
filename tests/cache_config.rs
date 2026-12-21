@@ -64,7 +64,8 @@ fn config(port: u16, version: &str) -> String {
         {{"name": "octets", "ieName": "octetDeltaCount"}},
         {{"name": "packets", "ieName": "packetDeltaCount"}}]}}}},
      "exportingProcess": ["E"]}}],
-  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+  "exportingProcess": [{{"name": "E", "splitSharedInformationElements": false,
+     "destination": [{{"name": "D",
      "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port},
        "ipfixVersion": {version}}}}}]}}]
 }}"#
@@ -231,7 +232,8 @@ fn packet6(src: [u8; 16], dst: [u8; 16], payload: usize) -> Vec<u8> {
     p
 }
 
-/// A Layout of the IPv6 address elements, with the leaves of `cacheLayout` in `leaves`.
+/// A Layout of the IPv6 address elements, with the leaves of `cacheLayout` in `leaves`.  The export
+/// is not split, so the records are what the Cache holds (the split has its own tests).
 fn config_ipv6(port: u16, leaves: &str) -> String {
     format!(
         r#"{{
@@ -244,7 +246,8 @@ fn config_ipv6(port: u16, leaves: &str) -> String {
         {{"name": "dst", "ieName": "destinationIPv6Address", "isFlowKey": [null]}},
         {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
      "exportingProcess": ["E"]}}],
-  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+  "exportingProcess": [{{"name": "E", "splitSharedInformationElements": false,
+     "destination": [{{"name": "D",
      "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
 }}"#
     )
@@ -371,7 +374,8 @@ fn config_ports(port: u16, leaves: &str) -> String {
         {{"name": "dport", "ieName": "destinationTransportPort", "isFlowKey": [null]}},
         {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
      "exportingProcess": ["E"]}}],
-  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+  "exportingProcess": [{{"name": "E", "splitSharedInformationElements": false,
+     "destination": [{{"name": "D",
      "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
 }}"#
     )
@@ -453,7 +457,8 @@ fn config_direction(port: u16, direction: &str, leaves: &str) -> String {
         {{"name": "dst", "ieName": "destinationIPv4Address", "isFlowKey": [null]}},
         {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
      "exportingProcess": ["E"]}}],
-  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+  "exportingProcess": [{{"name": "E", "splitSharedInformationElements": false,
+     "destination": [{{"name": "D",
      "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
 }}"#
     )
@@ -470,7 +475,8 @@ fn config_single_key(port: u16, direction: &str) -> String {
         {{"name": "src", "ieName": "sourceIPv4Address", "isFlowKey": [null]}},
         {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
      "exportingProcess": ["E"]}}],
-  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+  "exportingProcess": [{{"name": "E", "splitSharedInformationElements": false,
+     "destination": [{{"name": "D",
      "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
 }}"#
     )
@@ -526,4 +532,84 @@ fn source_ipv4_address_only_is_error_in_bidirectional_mode_but_works_in_unidirec
         &[],
     );
     assert!(run_uni.output.status.success(), "{:?}", run_uni.output);
+}
+
+/// A Layout of IPv4 with the ports and the protocol as keys; `exporting` has the leaves of the
+/// Exporting Process.
+fn config_with_ports(port: u16, exporting: &str) -> String {
+    format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 7, "selectionProcess": ["S"]}}],
+  "selectionProcess": [{{"name": "S", "selector": [{{"name": "all", "selectAll": [null]}}],
+     "cache": "C"}}],
+  "cache": [{{"name": "C", "timeoutCache": {{"maxFlows": 100, "idleTimeout": 60,
+      "cacheLayout": {{"cacheField": [
+        {{"name": "src", "ieName": "sourceIPv4Address", "isFlowKey": [null]}},
+        {{"name": "dst", "ieName": "destinationIPv4Address", "isFlowKey": [null]}},
+        {{"name": "sport", "ieName": "sourceTransportPort", "isFlowKey": [null]}},
+        {{"name": "dport", "ieName": "destinationTransportPort", "isFlowKey": [null]}},
+        {{"name": "proto", "ieName": "protocolIdentifier", "isFlowKey": [null]}},
+        {{"name": "octets", "ieName": "octetDeltaCount"}}]}}}},
+     "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", {exporting}
+     "destination": [{{"name": "D",
+     "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#
+    )
+}
+
+/// The Template IDs of the Template Set, and the IDs of the Data Sets, of the messages.
+fn template_and_data_ids(run: &Run) -> (Vec<u16>, Vec<u16>) {
+    let (mut templates, mut data) = (Vec::new(), Vec::new());
+    for message in &run.messages {
+        for (id, body) in sets(message) {
+            if id == 2 {
+                let mut at = 0;
+                while at + 4 <= body.len() {
+                    templates.push(BigEndian::read_u16(&body[at..]));
+                    at += 4 + 4 * usize::from(BigEndian::read_u16(&body[at + 2..]));
+                }
+            } else {
+                data.push(id);
+            }
+        }
+    }
+    data.sort();
+    (templates, data)
+}
+
+fn udp_and_icmp_packets() -> Vec<Vec<u8>> {
+    vec![
+        packet(17, [10, 0, 0, 1], [10, 0, 0, 2], 100),
+        packet(1, [10, 0, 0, 1], [10, 0, 0, 2], 60),
+    ]
+}
+
+#[test]
+fn icmp_flows_have_their_own_template_by_default() {
+    let run = run_with(
+        "split-default",
+        |port| config_with_ports(port, ""),
+        &udp_and_icmp_packets(),
+        &[],
+    );
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let (templates, data) = template_and_data_ids(&run);
+    // IPv4 and ICMP (of IPv4): the IPv6 ones are not in a Layout that has no IPv6 flows.
+    assert_eq!(templates, [512, 513]);
+    assert_eq!(data, [512, 513]);
+}
+
+#[test]
+fn the_split_is_off_with_split_shared_information_elements_false() {
+    let run = run_with(
+        "split-off",
+        |port| config_with_ports(port, r#""splitSharedInformationElements": false,"#),
+        &udp_and_icmp_packets(),
+        &[],
+    );
+    assert!(run.output.status.success(), "{:?}", run.output);
+    let (templates, data) = template_and_data_ids(&run);
+    assert_eq!(templates, [512]);
+    assert_eq!(data, [512]);
 }

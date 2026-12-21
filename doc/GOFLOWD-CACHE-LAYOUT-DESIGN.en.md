@@ -395,7 +395,7 @@ suggestion.
      the transport protocol header (UDP, TCP, SCTP, DCCP), and the type and code of ICMP have
      their own IEs, `icmpTypeCodeIPv4` and `icmpTypeCodeIPv6`, so this is not defined by the
      IPFIX information model.  It is the NetFlow v5 convention.
-6. **Split of the export (decided; the place is the Exporting Process).**  What the Cache holds
+6. **Split of the export (decided; done; the place is the Exporting Process).**  What the Cache holds
    together by items 4 and 5 can be exported as it is (the mapped address in the IPv6 IE, the ICMP
    type and code in `destinationTransportPort`), or split by the IEs of the IETF into the four
    Templates IPv4 / IPv6 x ICMP / not ICMP, which tells a collector correctly, as softflowd

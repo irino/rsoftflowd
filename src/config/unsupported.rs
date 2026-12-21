@@ -17,30 +17,18 @@ pub fn check(config: &Ipfix) -> Vec<String> {
             errors.push(format!("{place}: {name} is not supported"));
         }
     };
-    let mut yet = Vec::new();
-    let mut refuse_yet = |present: bool, place: &str, name: &str| {
-        if present {
-            yet.push(format!("{place}: {name} is not supported yet"));
-        }
-    };
     for point in &config.observation_point {
         let place = "observationPoint";
         refuse(point.if_name.len() > 1, place, "more than one ifName");
     }
     for exporter in &config.exporting_process {
         let place = "exportingProcess";
-        refuse_yet(
-            exporter.split_shared_information_elements.is_some(),
-            place,
-            "splitSharedInformationElements",
-        );
         let fallback = exporter
             .export_mode
             .as_deref()
             .is_some_and(|m| m.ends_with("fallback"));
         refuse(fallback, place, "exportMode fallback");
     }
-    errors.extend(yet);
     errors
 }
 
@@ -72,13 +60,14 @@ mod tests {
     }
 
     #[test]
-    fn the_leaves_of_rsoftflowd_yang_that_are_not_done_yet_are_refused() {
+    fn the_leaves_of_rsoftflowd_yang_are_not_refused() {
         assert!(errors(&config("", "")).is_empty());
-        let text = config("", r#""splitSharedInformationElements": false,"#);
-        assert_eq!(
-            errors(&text),
-            ["exportingProcess: splitSharedInformationElements is not supported yet"]
+        let text = config(
+            r#""direction": "unidirectional", "ipv4MapIPv6": false,
+               "icmpTypeCodeAsDestinationTransportPort": false,"#,
+            r#""splitSharedInformationElements": false,"#,
         );
+        assert!(errors(&text).is_empty());
     }
 
     #[test]

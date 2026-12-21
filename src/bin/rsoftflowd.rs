@@ -684,11 +684,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracker.param.is_psamp = is_psamp;
     let want_v6 = args.always_v6 || version == 9 || version == 10;
 
-    let layout_run = match config
-        .as_ref()
-        .and_then(rsoftflowd::config::apply::path_layout)
-    {
-        Some(layout) => match LayoutRun::new(&layout, version as u16) {
+    let layout_run = match config.as_ref().and_then(|config| {
+        rsoftflowd::config::apply::path_layout(config)
+            .map(|layout| (layout, rsoftflowd::config::apply::path_split(config)))
+    }) {
+        Some((layout, split)) => match LayoutRun::new(&layout, version as u16, split) {
             Ok(run) => Some(run),
             Err(e) => {
                 eprintln!("rsoftflowd: cannot use the configuration file: {e}");
