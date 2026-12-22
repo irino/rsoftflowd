@@ -488,7 +488,7 @@ impl LayoutEncoder {
     /// flows are shared among destinations), a message of the Template alone is made for it, as
     /// `send_ipfix_flows()` does.
     ///
-    /// `param.records_sent` and `param.flows_dropped` are updated; `flows_exported` and
+    /// `param.records_sent`, `param.ipfix_data_records` and `param.flows_dropped` are updated; `flows_exported` and
     /// `packets_sent` are left to the caller, which knows what was sent.  Returns the messages
     /// and the number of flows that are in them (a flow that does not fit in a message is
     /// dropped, and is not one of them).
@@ -567,6 +567,7 @@ impl LayoutEncoder {
             pad_and_close_set(&mut packet, set_start);
             self.close_message(&mut packet, records, template_records, param, v9_sequence);
             param.records_sent += records as u64;
+            param.ipfix_data_records += records as u64;
             messages.push(Message {
                 bytes: packet,
                 to_every_destination: false,
@@ -593,7 +594,7 @@ impl LayoutEncoder {
         if self.version == 10 {
             let length = packet.len() as u16;
             packet[2..4].copy_from_slice(&length.to_be_bytes());
-            let sequence = (param.records_sent & 0xffff_ffff) as u32;
+            let sequence = (param.ipfix_data_records & 0xffff_ffff) as u32;
             packet[8..12].copy_from_slice(&sequence.to_be_bytes());
         } else {
             // RFC 3954 section 5.1: the count is of the Template and the Data records.

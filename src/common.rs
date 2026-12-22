@@ -202,6 +202,9 @@ pub struct FlowTrackParameters {
     pub flows_force_expired: u64,
     pub packets_sent: u64,
     pub records_sent: u64,
+    /// The IPFIX Data Records sent, Options Data Records included: the Sequence Number of RFC
+    /// 7011 section 3.1.
+    pub ipfix_data_records: u64,
 
     pub duration: Statistic,
     pub octets: Statistic,
@@ -284,6 +287,7 @@ impl Default for FlowTrackParameters {
             flows_force_expired: 0,
             packets_sent: 0,
             records_sent: 0,
+            ipfix_data_records: 0,
             duration: Statistic::default(),
             octets: Statistic::default(),
             packets: Statistic::default(),

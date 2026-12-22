@@ -271,23 +271,36 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let mut packet = Vec::with_capacity(max_l4_payload_size);
         let _ = export_build_flow_header(&mut packet, version, sp.param);
 
+        // What put_templates() writes: the Template Records of the four flow templates, one
+        // Options Template Record and one Options Data Record.  The last one is a Data Record
+        // of IPFIX too.
+        let mut template_records = 0u16;
+        let mut option_data_records = 0u64;
+
         if get_pkts_until_template() <= 0 || template_timeout_passed() {
             put_templates(&mut packet, &tmpls, bi_flag, version, sp);
             templates_were_sent();
+            template_records = TMPLMAX as u16 + 2;
+            option_data_records = 1;
 
             if sp.target.is_loadbalance && sp.target.destinations.len() > 1 {
                 let total_len = packet.len() as u16;
                 if version == 10 {
                     packet[2..4].copy_from_slice(&total_len.to_be_bytes());
-                    let seq = (sp.param.records_sent & 0xffffffff) as u32;
+                    let seq = (sp.param.ipfix_data_records & 0xffffffff) as u32;
                     packet[8..12].copy_from_slice(&seq.to_be_bytes());
                 } else {
-                    packet[2..4].copy_from_slice(&1u16.to_be_bytes());
+                    packet[2..4].copy_from_slice(&template_records.to_be_bytes());
                     let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
                     packet[12..16].copy_from_slice(&seq.to_be_bytes());
                 }
                 log::debug!("Sending flow packet len = {}", packet.len());
                 let _ = sp.target.send_to_every_destination(&packet);
+                if version == 10 {
+                    sp.param.ipfix_data_records += option_data_records;
+                }
+                template_records = 0;
+                option_data_records = 0;
                 packet.clear();
                 let _ = export_build_flow_header(&mut packet, version, sp.param);
             }
@@ -405,10 +418,14 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let total_len = packet.len() as u16;
         if version == 10 {
             packet[2..4].copy_from_slice(&total_len.to_be_bytes());
-            let seq = (sp.param.records_sent & 0xffffffff) as u32;
+            // The Data Records of this message are not counted in its Sequence Number.
+            let seq = (sp.param.ipfix_data_records & 0xffffffff) as u32;
             packet[8..12].copy_from_slice(&seq.to_be_bytes());
+            sp.param.ipfix_data_records += records as u64 + option_data_records;
         } else {
-            packet[2..4].copy_from_slice(&(records as u16).to_be_bytes());
+            // RFC 3954 section 5.1: the count is of all the records.
+            let count = records as u16 + template_records;
+            packet[2..4].copy_from_slice(&count.to_be_bytes());
             let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
             packet[12..16].copy_from_slice(&seq.to_be_bytes());
         }
