@@ -146,7 +146,7 @@ impl Plan {
             if field.ie.id == 4 {
                 protocol_offset = Some(offset);
             }
-            offset += usize::from(field.ie.ty.standard_length().unwrap_or(0));
+            offset += usize::from(field.length);
             keys.push(field.ie.id);
         }
         let mut pairs: Vec<(PairClass, usize, usize)> = Vec::new();

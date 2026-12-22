@@ -21,9 +21,9 @@ const IPPROTO_UDP: u8 = 17;
 const IPPROTO_ICMPV6: u8 = 58;
 
 /// Every Information Element that `extract()` can give a value for.
-pub const PACKET_IES: [u16; 28] = [
-    4, 5, 6, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176, 177, 178, 179, 180, 181,
-    182, 183, 193, 195, 196,
+pub const PACKET_IES: [u16; 39] = [
+    4, 5, 6, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 59, 60, 70, 71, 72, 73, 74, 75, 76, 77,
+    78, 79, 139, 176, 177, 178, 179, 180, 181, 182, 183, 193, 195, 196,
 ];
 
 /// The value of an Information Element, in the standard length of its type.
@@ -35,6 +35,8 @@ pub enum Value {
     Ipv4(Ipv4Addr),
     Ipv6(Ipv6Addr),
     Mac([u8; 6]),
+    /// An MPLS label stack entry without the TTL (Label, Exp and S: 3 octets).
+    MplsLabel([u8; 3]),
 }
 
 impl Value {
@@ -47,6 +49,7 @@ impl Value {
             Value::Ipv4(_) => IeType::Ipv4Address,
             Value::Ipv6(_) => IeType::Ipv6Address,
             Value::Mac(_) => IeType::MacAddress,
+            Value::MplsLabel(_) => IeType::OctetArray,
         }
     }
 
@@ -59,6 +62,7 @@ impl Value {
             Value::Ipv4(v) => out.extend_from_slice(&v.octets()),
             Value::Ipv6(v) => out.extend_from_slice(&v.octets()),
             Value::Mac(v) => out.extend_from_slice(v),
+            Value::MplsLabel(v) => out.extend_from_slice(v),
         }
     }
 }
@@ -149,7 +153,12 @@ pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> 
         56 => Some(Value::Mac(p.src_mac)),
         57 => Some(Value::Mac(p.dst_mac)),
         58 => Some(Value::U16(p.vlan_id)),
+        59 => Some(Value::U16(p.vlan_id)),
         60 => v4.then_some(Value::U8(4)).or(v6.then_some(Value::U8(6))),
+        70..=79 => p.mpls_labels.get(usize::from(id - 70)).map(|label| {
+            let bytes = label.to_be_bytes();
+            Value::MplsLabel([bytes[0], bytes[1], bytes[2]])
+        }),
         176 => icmp4.then_some(Value::U8(icmp_type)),
         177 => icmp4.then_some(Value::U8(icmp_code)),
         178 => icmp6.then_some(Value::U8(icmp_type)),
@@ -326,8 +335,10 @@ mod tests {
 
     #[test]
     fn the_values_have_the_type_of_the_table_and_the_standard_length() {
+        let mut mpls = ipv4_tcp();
+        mpls.mpls_labels = (0u32..10).map(|i| 0x0010_0000 + (i << 12) + i).collect();
         let packets = [
-            ipv4_tcp(),
+            mpls,
             ipv6_udp(),
             icmp(AF_INET, IPPROTO_ICMP, 0x0800),
             icmp(AF_INET6, IPPROTO_ICMPV6, 0x8000),
@@ -341,12 +352,12 @@ mod tests {
                     assert_eq!(value.ie_type(), entry.ty, "{}", entry.name);
                     let mut bytes = Vec::new();
                     value.write(&mut bytes);
-                    assert_eq!(
-                        Some(bytes.len() as u16),
-                        entry.ty.standard_length(),
-                        "{}",
-                        entry.name
-                    );
+                    let expected = if (70..=79).contains(&id) {
+                        Some(3)
+                    } else {
+                        entry.ty.standard_length()
+                    };
+                    assert_eq!(Some(bytes.len() as u16), expected, "{}", entry.name);
                 }
             }
         }
@@ -354,6 +365,17 @@ mod tests {
         assert_eq!(seen.len(), PACKET_IES.len());
         assert_eq!(extract(1, &ipv4_tcp()), None);
         assert_eq!(extract(65535, &ipv4_tcp()), None);
+    }
+
+    #[test]
+    fn post_vlan_id_and_mpls_label_stack_sections() {
+        let mut p = ipv4_tcp();
+        p.mpls_labels = vec![0x1234_5678, 0x9abc_def0];
+        assert_eq!(extract(59, &p), Some(Value::U16(100)));
+        assert_eq!(extract(70, &p), Some(Value::MplsLabel([0x12, 0x34, 0x56])));
+        assert_eq!(extract(71, &p), Some(Value::MplsLabel([0x9a, 0xbc, 0xde])));
+        assert_eq!(extract(72, &p), None);
+        assert_eq!(extract(79, &p), None);
     }
 
     #[test]

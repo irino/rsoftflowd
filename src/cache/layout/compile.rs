@@ -13,10 +13,21 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-pub(crate) const AGGREGATES: [u16; 10] = [1, 2, 6, 21, 22, 136, 150, 151, 152, 153];
+pub(crate) const AGGREGATES: [u16; 12] = [1, 2, 6, 21, 22, 136, 150, 151, 152, 153, 154, 155];
 
 /// The elements of a flow as a whole.  They have no reverse.
-const WHOLE_FLOW: [u16; 7] = [21, 22, 136, 150, 151, 152, 153];
+const WHOLE_FLOW: [u16; 9] = [21, 22, 136, 150, 151, 152, 153, 154, 155];
+
+/// The length in octets of a fixed-size Information Element, including the MPLS label stack
+/// sections (70 to 79), which are `octetArray` in the registry and 3 octets (Label, Exp and S) in
+/// softflowd.
+pub(crate) fn fixed_length(ie: &Ie) -> Option<u16> {
+    if (70..=79).contains(&ie.id) {
+        Some(3)
+    } else {
+        ie.ty.standard_length()
+    }
+}
 
 /// The keys of a bidirectional Layout that have the same value in both directions, besides the
 /// pairs of directional Key Fields.
@@ -191,10 +202,13 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             error(format!("{} is used more than once", ie.name));
             valid = false;
         }
-        let standard = ie.ty.standard_length().unwrap_or(0);
+        let standard = fixed_length(ie).unwrap_or(0);
         let length = spec.length.unwrap_or(standard);
-        // A field of the flow key has its standard length only.
-        let length_ok = if spec.is_flow_key {
+        // A field of the flow key has its standard length only.  The MPLS label stack sections
+        // (70 to 79) are always 3 octets (Label, Exp and S).
+        let length_ok = if (70..=79).contains(&ie.id) {
+            length == 3
+        } else if spec.is_flow_key {
             length == standard
         } else {
             ie.ty.allows_length(length)
@@ -752,5 +766,41 @@ mod tests {
             !layout(r#""icmpTypeCodeAsDestinationTransportPort": false,"#)
                 .icmp_type_code_as_destination_transport_port
         );
+    }
+
+    #[test]
+    fn mpls_label_stack_sections_have_length_three() {
+        let mpls = FieldSpec {
+            name: "m0".to_string(),
+            ie_name: Some("mplsTopLabelStackSection".to_string()),
+            is_flow_key: true,
+            ..Default::default()
+        };
+        let layout = compile(std::slice::from_ref(&mpls), TableMode::Uni).unwrap();
+        assert_eq!(layout.fields[0].length, 3);
+        let with_len = |len| FieldSpec {
+            length: Some(len),
+            ..mpls.clone()
+        };
+        assert!(compile(&[with_len(3)], TableMode::Uni).is_ok());
+        assert!(compile(&[with_len(4)], TableMode::Uni).is_err());
+        assert!(compile(&[with_len(2)], TableMode::Uni).is_err());
+    }
+
+    #[test]
+    fn microseconds_elements_are_aggregates_without_reverse() {
+        let ok = [
+            field("s", "flowStartMicroseconds", false),
+            field("e", "flowEndMicroseconds", false),
+        ];
+        assert!(compile(&ok, TableMode::Uni).is_ok());
+        assert!(compile(&[field("s", "flowStartMicroseconds", true)], TableMode::Uni).is_err());
+        let rev = FieldSpec {
+            name: "rs".to_string(),
+            ie_name: Some("flowStartMicroseconds".to_string()),
+            enterprise_number: Some(REVERSE_ENTERPRISE_NUMBER),
+            ..Default::default()
+        };
+        assert!(compile(&[rev], TableMode::Bi).is_err());
     }
 }

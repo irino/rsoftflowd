@@ -114,6 +114,8 @@ enum Source {
     EndSeconds,
     StartMilliseconds,
     EndMilliseconds,
+    StartMicroseconds,
+    EndMicroseconds,
     EndReason,
 }
 
@@ -249,7 +251,7 @@ impl LayoutEncoder {
         let mut key_places: Vec<(u16, usize)> = Vec::new();
         for field in layout.fields.iter().filter(|f| f.key) {
             key_places.push((field.ie.id, offset));
-            offset += usize::from(field.ie.ty.standard_length().unwrap_or(0));
+            offset += usize::from(field.length);
         }
         let place_of = |id: u16| key_places.iter().find(|&&(k, _)| k == id).map(|&(_, o)| o);
         let fields: Vec<EncodedField> = layout
@@ -464,6 +466,8 @@ impl LayoutEncoder {
                 Source::EndSeconds => write_uint(flow.flow_last.tv_sec as u128, length, out),
                 Source::StartMilliseconds => write_uint(milliseconds(flow.flow_start), length, out),
                 Source::EndMilliseconds => write_uint(milliseconds(flow.flow_last), length, out),
+                Source::StartMicroseconds => write_uint(microseconds(flow.flow_start), length, out),
+                Source::EndMicroseconds => write_uint(microseconds(flow.flow_last), length, out),
                 Source::EndReason => out.push(flow.flow_end_reason),
             }
         }
@@ -745,6 +749,8 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
         151 => Source::EndSeconds,
         152 => Source::StartMilliseconds,
         153 => Source::EndMilliseconds,
+        154 => Source::StartMicroseconds,
+        155 => Source::EndMicroseconds,
         _ => {
             debug_assert!(!AGGREGATES.contains(&id));
             Source::First(firsts.iter().position(|&f| f == id).unwrap_or(0))
@@ -755,6 +761,14 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
 /// Milliseconds since the epoch.
 fn milliseconds(time: crate::common::TimeVal) -> u128 {
     time.tv_sec as u128 * 1000 + (time.tv_usec / 1000) as u128
+}
+
+/// NTP timestamp (64 bits) with the lower 11 bits of the fraction cleared (RFC 7011 section 6.1.9,
+/// `dateTimeMicroseconds`).
+fn microseconds(time: crate::common::TimeVal) -> u128 {
+    let second = (time.tv_sec as u64).wrapping_add(0x83AA_7E80) as u32;
+    let fraction = (((time.tv_usec as u64) * (1u64 << 32) / 1_000_000) as u32) & !0x7ff;
+    u128::from((u64::from(second) << 32) | u64::from(fraction))
 }
 
 /// Appends `value` as an unsigned integer of `length` octets.  A value that does not fit is the
@@ -772,7 +786,11 @@ fn write_first(value: Option<Value>, length: u16, out: &mut Vec<u8>) {
         out.resize(out.len() + usize::from(length), 0);
         return;
     };
-    let standard = value.ie_type().standard_length().unwrap_or(0);
+    let standard = if matches!(value, Value::MplsLabel(_)) {
+        3
+    } else {
+        value.ie_type().standard_length().unwrap_or(0)
+    };
     if length == standard {
         value.write(out);
         return;
@@ -1664,5 +1682,46 @@ mod tests {
     fn the_ids_of_the_exporter_of_the_command_line_are_kept_for_the_preset() {
         assert_eq!(TemplateIds::SOFTFLOWD.0, [1024, 1025, 2048, 2049]);
         assert_eq!(TemplateIds::consecutive(512).0, [512, 513, 514, 515]);
+    }
+
+    #[test]
+    fn microseconds_timestamps_follow_rfc7011_section_6_1_9() {
+        let t = TimeVal {
+            tv_sec: 1_700_000_000,
+            tv_usec: 500_001,
+        };
+        let encoded = microseconds(t) as u64;
+        let second = (encoded >> 32) as u32;
+        let fraction = (encoded & 0xffff_ffff) as u32;
+        assert_eq!(second, 1_700_000_000u32.wrapping_add(0x83AA_7E80));
+        // Lower 11 bits of the fraction MUST be zero (RFC 7011 section 6.1.9).
+        assert_eq!(fraction & 0x7ff, 0);
+        // 0.500001 s is just above 2^31.
+        assert!((0x8000_0000..0x8001_0000).contains(&fraction));
+    }
+
+    #[test]
+    fn mpls_label_stack_section_and_post_vlan_id_are_encoded() {
+        let specs = [
+            field("m0", "mplsTopLabelStackSection", true),
+            field("pv", "postVlanId", false),
+            field("m1", "mplsLabelStackSection2", false),
+        ];
+        let layout = compile(&specs, crate::cache::layout::compile::TableMode::Uni).unwrap();
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, false).unwrap();
+        let mut table = LayoutFlowTable::new(&layout);
+        let p = ParsedPacket {
+            af: 2,
+            protocol: 6,
+            vlan_id: 200,
+            mpls_labels: vec![0x1234_5678, 0x9abc_def0],
+            length: 64,
+            ..Default::default()
+        };
+        table.process(&p, 64, &param());
+        let flow = table.flows.values().next().unwrap();
+        let mut out = Vec::new();
+        e.encode_record(flow, 0, &param(), &mut out);
+        assert_eq!(out, [0x12, 0x34, 0x56, 0x00, 0xc8, 0x9a, 0xbc, 0xde]);
     }
 }
