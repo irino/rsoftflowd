@@ -205,6 +205,9 @@ pub struct FlowTrackParameters {
     /// The IPFIX Data Records sent, Options Data Records included: the Sequence Number of RFC
     /// 7011 section 3.1.
     pub ipfix_data_records: u64,
+    /// The IPFIX Data Records sent to each destination.  A message carries this number in its
+    /// Sequence Number, because each destination is a Transport Session of its own.
+    pub ipfix_destination_records: Vec<u64>,
 
     pub duration: Statistic,
     pub octets: Statistic,
@@ -288,6 +291,7 @@ impl Default for FlowTrackParameters {
             packets_sent: 0,
             records_sent: 0,
             ipfix_data_records: 0,
+            ipfix_destination_records: Vec::new(),
             duration: Statistic::default(),
             octets: Statistic::default(),
             packets: Statistic::default(),

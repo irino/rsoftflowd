@@ -56,12 +56,16 @@ fn psamp_with_loadbalance() {
     for receiver in &receivers {
         let mut buffer = [0; 2048];
         let mut templates = 0;
+        let mut records = 0;
         while let Ok(length) = receiver.recv(&mut buffer) {
             assert!(length > 20);
+            // RFC 7011 section 3.1: the records sent to this destination before.
+            assert_eq!(BigEndian::read_u32(&buffer[8..]), records);
             if BigEndian::read_u16(&buffer[16..]) == TEMPLATE_SET_ID {
                 templates += 1;
             } else {
                 assert!(templates > 0, "data before its template");
+                records += 1;
             }
         }
         // A template is sent for every 16 samples.

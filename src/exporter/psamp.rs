@@ -6,7 +6,8 @@ use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::ipfix_get_max_l4_payload_size;
 use byteorder::{BigEndian, WriteBytesExt};
 use std::io::Write;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 const PSAMP_SOFTFLOWD_TEMPLATE_ID: u16 = 3072;
 const PSAMP_SELECTION_SEQUENCE_ID: u16 = 301;
@@ -24,14 +25,18 @@ pub fn psamp_datalinkframe_size() -> usize {
     ipfix_get_max_l4_payload_size() - 16 - 4 - PSAMP_FIXED_FIELDS_SIZE
 }
 
-static PSAMP_SEQUENCE_NUMBER: AtomicU32 = AtomicU32::new(0);
+/// The Data Records sent to each destination: the Sequence Numbers.
+static PSAMP_DESTINATION_RECORDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static PSAMP_PKTS_UNTIL_TEMPLATE: AtomicI32 = AtomicI32::new(-1);
 
 /// Puts the sequence number and the template counter back to the values of a new process.
 /// The tests use it, so that they do not depend on what the other tests exported before.
 #[doc(hidden)]
 pub fn reset_psamp_state() {
-    PSAMP_SEQUENCE_NUMBER.store(0, Ordering::Relaxed);
+    PSAMP_DESTINATION_RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
     PSAMP_PKTS_UNTIL_TEMPLATE.store(-1, Ordering::Relaxed);
 }
 
@@ -99,7 +104,9 @@ pub fn send_psamp(
     PSAMP_PKTS_UNTIL_TEMPLATE.fetch_sub(1, Ordering::Relaxed);
 
     let now = crate::exporter::get_active_now(param);
-    let seq = PSAMP_SEQUENCE_NUMBER.load(Ordering::Relaxed);
+    let mut destination_records = PSAMP_DESTINATION_RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
 
     if send_template {
         // Send a template packet first
@@ -107,7 +114,7 @@ pub fn send_psamp(
         packet.write_u16::<BigEndian>(10).unwrap(); // Version (IPFIX)
         packet.write_u16::<BigEndian>(0).unwrap(); // Length (fill at end)
         packet.write_u32::<BigEndian>(now.tv_sec as u32).unwrap();
-        packet.write_u32::<BigEndian>(seq).unwrap();
+        packet.write_u32::<BigEndian>(0).unwrap(); // Sequence Number: send_ipfix() sets it
         packet.write_u32::<BigEndian>(0).unwrap(); // Observation Domain ID
 
         write_psamp_template(&mut packet);
@@ -116,7 +123,7 @@ pub fn send_psamp(
         packet[2] = (len >> 8) as u8;
         packet[3] = (len & 0xFF) as u8;
         // Every destination needs the template, also with -l (as C does).
-        let _ = target.send_to_every_destination(&packet);
+        let _ = target.send_ipfix(&mut packet, 0, false, &mut destination_records);
         packet.clear();
     }
 
@@ -125,7 +132,7 @@ pub fn send_psamp(
     packet.write_u16::<BigEndian>(10).unwrap(); // Version
     packet.write_u16::<BigEndian>(0).unwrap(); // Length
     packet.write_u32::<BigEndian>(now.tv_sec as u32).unwrap();
-    packet.write_u32::<BigEndian>(seq).unwrap();
+    packet.write_u32::<BigEndian>(0).unwrap(); // Sequence Number: send_ipfix() sets it
     packet.write_u32::<BigEndian>(0).unwrap();
 
     // Data Set Header
@@ -172,9 +179,12 @@ pub fn send_psamp(
     let set_len = (packet.len() - set_start) as u16;
     packet[set_start + 2] = (set_len >> 8) as u8;
     packet[set_start + 3] = (set_len & 0xFF) as u8;
-    let _ = target.send_multi_destinations(&packet);
-
-    PSAMP_SEQUENCE_NUMBER.fetch_add(1, Ordering::Relaxed);
+    let _ = target.send_ipfix(
+        &mut packet,
+        1,
+        target.is_loadbalance,
+        &mut destination_records,
+    );
 
     1
 }

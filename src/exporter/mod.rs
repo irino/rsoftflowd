@@ -92,6 +92,41 @@ impl NetflowTarget {
         self.send_packet(packet, false)
     }
 
+    /// Sends an IPFIX message with the Sequence Number of each destination (RFC 7011 section
+    /// 3.1) to every destination, or with `loadbalance` to the next one in turn.
+    /// `destination_records` has the Data Records sent to each destination so far.
+    ///
+    /// Original: `send_ipfix_destinations()` in `sender.c`.
+    pub fn send_ipfix(
+        &self,
+        packet: &mut [u8],
+        data_records: u64,
+        loadbalance: bool,
+        destination_records: &mut Vec<u64>,
+    ) -> std::io::Result<()> {
+        if self.destinations.is_empty() {
+            return Ok(());
+        }
+        destination_records.resize(self.destinations.len(), 0);
+        let sent = PACKETS_SENT.load(Ordering::Relaxed);
+        let next = (sent % self.destinations.len() as u64) as usize;
+        for (i, dest) in self.destinations.iter().enumerate() {
+            if loadbalance && i != next {
+                continue;
+            }
+            let sequence = (destination_records[i] & 0xffff_ffff) as u32;
+            packet[8..12].copy_from_slice(&sequence.to_be_bytes());
+            destination_records[i] += data_records;
+            let result = dest.socket.send(packet);
+            // As send_packet(): only the failure of the one destination of -l is reported.
+            if loadbalance {
+                result?;
+            }
+        }
+        PACKETS_SENT.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn send_packet(&self, packet: &[u8], loadbalance: bool) -> std::io::Result<()> {
         if self.destinations.is_empty() {
             return Ok(());

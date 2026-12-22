@@ -527,6 +527,7 @@ impl LayoutEncoder {
                     messages.push(Message {
                         bytes: std::mem::take(&mut packet),
                         to_every_destination: true,
+                        data_records: 0,
                     });
                     export_build_flow_header(&mut packet, self.version, param);
                     template_records = 0;
@@ -559,6 +560,7 @@ impl LayoutEncoder {
                     messages.push(Message {
                         bytes: packet,
                         to_every_destination: false,
+                        data_records: 0,
                     });
                     clock.packet_done();
                 }
@@ -571,6 +573,7 @@ impl LayoutEncoder {
             messages.push(Message {
                 bytes: packet,
                 to_every_destination: false,
+                data_records: records as u64,
             });
             clock.packet_done();
             j += taken;
@@ -612,6 +615,8 @@ pub struct Message {
     pub bytes: Vec<u8>,
     /// Sent to every destination, not to one of them.
     pub to_every_destination: bool,
+    /// The number of Data Records, for the Sequence Number of each destination.
+    pub data_records: u64,
 }
 
 /// When the Template is sent again (the rule is that of `send_ipfix_flows()`).
@@ -695,8 +700,17 @@ pub fn send_layout_flows(
     );
     V9_SEQUENCE.store(sequence, std::sync::atomic::Ordering::Relaxed);
     let mut sent: u32 = 0;
-    for message in &messages {
-        let result = if message.to_every_destination {
+    let version = encoder.version;
+    for message in messages {
+        let result = if version == 10 {
+            let mut bytes = message.bytes;
+            target.send_ipfix(
+                &mut bytes,
+                message.data_records,
+                target.is_loadbalance && !message.to_every_destination,
+                &mut param.ipfix_destination_records,
+            )
+        } else if message.to_every_destination {
             target.send_to_every_destination(&message.bytes)
         } else {
             target.send_multi_destinations(&message.bytes)

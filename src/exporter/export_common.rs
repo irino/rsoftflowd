@@ -287,17 +287,21 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                 let total_len = packet.len() as u16;
                 if version == 10 {
                     packet[2..4].copy_from_slice(&total_len.to_be_bytes());
-                    let seq = (sp.param.ipfix_data_records & 0xffffffff) as u32;
-                    packet[8..12].copy_from_slice(&seq.to_be_bytes());
                 } else {
                     packet[2..4].copy_from_slice(&template_records.to_be_bytes());
                     let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
                     packet[12..16].copy_from_slice(&seq.to_be_bytes());
                 }
                 log::debug!("Sending flow packet len = {}", packet.len());
-                let _ = sp.target.send_to_every_destination(&packet);
                 if version == 10 {
-                    sp.param.ipfix_data_records += option_data_records;
+                    let _ = sp.target.send_ipfix(
+                        &mut packet,
+                        option_data_records,
+                        false,
+                        &mut sp.param.ipfix_destination_records,
+                    );
+                } else {
+                    let _ = sp.target.send_to_every_destination(&packet);
                 }
                 template_records = 0;
                 option_data_records = 0;
@@ -418,10 +422,6 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let total_len = packet.len() as u16;
         if version == 10 {
             packet[2..4].copy_from_slice(&total_len.to_be_bytes());
-            // The Data Records of this message are not counted in its Sequence Number.
-            let seq = (sp.param.ipfix_data_records & 0xffffffff) as u32;
-            packet[8..12].copy_from_slice(&seq.to_be_bytes());
-            sp.param.ipfix_data_records += records as u64 + option_data_records;
         } else {
             // RFC 3954 section 5.1: the count is of all the records.
             let count = records as u16 + template_records;
@@ -430,7 +430,17 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
             packet[12..16].copy_from_slice(&seq.to_be_bytes());
         }
         log::debug!("Sending flow packet len = {}", packet.len());
-        if sp.target.send_multi_destinations(&packet).is_err() {
+        let result = if version == 10 {
+            sp.target.send_ipfix(
+                &mut packet,
+                records as u64 + option_data_records,
+                sp.target.is_loadbalance,
+                &mut sp.param.ipfix_destination_records,
+            )
+        } else {
+            sp.target.send_multi_destinations(&packet)
+        };
+        if result.is_err() {
             return -1;
         }
 
