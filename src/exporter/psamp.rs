@@ -227,8 +227,19 @@ pub fn parse_psamp_datagram(buf: &[u8]) -> PsampDatagram {
     if be16(0) != 10 {
         return PsampDatagram::Invalid;
     }
+    // RFC 7011 section 9.1: discard a malformed message.  The message has to be in the
+    // datagram, and the set in the message.
+    let message_end = usize::from(be16(2));
+    let set_length = usize::from(be16(18));
+    let set_end = 16 + set_length;
+    if message_end > buf.len() || set_end > message_end || set_length < 4 {
+        return PsampDatagram::Invalid;
+    }
     if be16(16) != PSAMP_SOFTFLOWD_TEMPLATE_ID {
         return PsampDatagram::Other;
+    }
+    if set_end < PSAMP_RECORD_HEADER_SIZE {
+        return PsampDatagram::Invalid; // the set does not hold the fixed fields
     }
     // The NTP time as C reads it back (conv_ntp_to_unix()): the seconds are 32 bits
     // wide, and the fraction is cut, not rounded.
@@ -237,8 +248,8 @@ pub fn parse_psamp_datagram(buf: &[u8]) -> PsampDatagram {
         tv_usec: (be32(32) as f64 * 1.0e6 / 4_294_967_296.0) as i32,
     };
     let orig_len = be16(36) as u32;
-    // The frame section cannot be longer than what was received.
-    let caplen = orig_len.min((buf.len() - PSAMP_RECORD_HEADER_SIZE) as u32);
+    // The frame section cannot be longer than the set.
+    let caplen = orig_len.min((set_end - PSAMP_RECORD_HEADER_SIZE) as u32);
     PsampDatagram::Packet {
         timestamp,
         caplen,
@@ -261,6 +272,9 @@ mod tests {
         m.extend_from_slice(&fraction.to_be_bytes());
         m.extend_from_slice(&octets.to_be_bytes());
         m.extend_from_slice(frame);
+        let length = m.len() as u16;
+        m[2..4].copy_from_slice(&length.to_be_bytes());
+        m[18..20].copy_from_slice(&(length - 16).to_be_bytes());
         m
     }
 
@@ -309,6 +323,22 @@ mod tests {
         let mut datagram = message(0, 0, 0, &[]);
         datagram[16..18].copy_from_slice(&2u16.to_be_bytes());
         assert_eq!(parse_psamp_datagram(&datagram), PsampDatagram::Other);
+    }
+
+    #[test]
+    fn a_malformed_message_is_discarded() {
+        let good = message(1_700_000_000, 0, 60, &[0xab; 100]);
+        // (offset of a length field, value)
+        for (at, value) in [
+            (2, good.len() + 1), // the message is longer than the datagram
+            (18, good.len()),    // the set is longer than the message
+            (18, 3),             // shorter than a set header
+            (18, 21),            // the set ends before the fixed fields do
+        ] {
+            let mut datagram = good.clone();
+            datagram[at..at + 2].copy_from_slice(&(value as u16).to_be_bytes());
+            assert_eq!(parse_psamp_datagram(&datagram), PsampDatagram::Invalid);
+        }
     }
 
     #[test]
