@@ -115,7 +115,8 @@ pub fn send_psamp(
         let len = packet.len() as u16;
         packet[2] = (len >> 8) as u8;
         packet[3] = (len & 0xFF) as u8;
-        let _ = target.send_multi_destinations(&packet);
+        // Every destination needs the template, also with -l (as C does).
+        let _ = target.send_to_every_destination(&packet);
         packet.clear();
     }
 
