@@ -234,14 +234,17 @@ pub const INTERFACE_NAME_FIELD_LEN: usize = 16;
 
 /// Encode the interface name of the option records: the capture interface,
 /// or the file name with `-r`, cut at 15 bytes and padded with zeros.  Like
-/// the C version (it keeps the name in a buffer of 16 bytes with strlcpy), the
-/// field always ends with a NUL.
+/// the C version, the field always ends with a NUL, and a character of several
+/// bytes is not cut in the middle (RFC 7011 section 6.1.6).
 ///
 /// Original: export.c (`enc_interfaceName()`)
 pub fn interface_name_field(name: &str) -> [u8; INTERFACE_NAME_FIELD_LEN] {
     let mut field = [0u8; INTERFACE_NAME_FIELD_LEN];
     let bytes = name.as_bytes();
-    let n = bytes.len().min(INTERFACE_NAME_FIELD_LEN - 1);
+    let mut n = bytes.len().min(INTERFACE_NAME_FIELD_LEN - 1);
+    while !name.is_char_boundary(n) {
+        n -= 1;
+    }
     field[..n].copy_from_slice(&bytes[..n]);
     field
 }
@@ -482,6 +485,13 @@ mod interface_name_tests {
     fn long_name_is_cut_at_15_bytes_and_ends_with_nul() {
         let f = interface_name_field("/tmp/a-long-file-name.pcap");
         assert_eq!(&f, b"/tmp/a-long-fil\0");
+    }
+
+    #[test]
+    fn a_character_of_several_bytes_is_not_cut() {
+        // 13 bytes of ASCII, then a character of 3 bytes that does not fit.
+        let f = interface_name_field("0123456789abc\u{3042}.pcap");
+        assert_eq!(&f, b"0123456789abc\0\0\0");
     }
 
     #[test]
