@@ -7,7 +7,6 @@ use crate::common::{
     FlowLookupMode, FlowTracker, TimeVal, TrackLevel,
 };
 use crate::expire::update_flow_expiry;
-use crate::exporter::export_common::ipfix_get_max_l4_payload_size;
 use crate::exporter::psamp::{PsampDatagram, parse_psamp_datagram, send_psamp};
 use crate::exporter::{NetflowTarget, SendParameter, send_flows};
 use crate::format::format_flow_brief;
@@ -300,8 +299,9 @@ pub fn spawn_psamp_receiver(
     // The read times out, so that a shutdown request is seen when no datagram comes.
     let _ = socket.set_read_timeout(Some(std::time::Duration::from_millis(200)));
     thread::spawn(move || {
-        // As C: a datagram longer than a softflowd message (--max-l4-payload-size) is cut.
-        let mut buf = vec![0u8; ipfix_get_max_l4_payload_size()];
+        // RFC 7011 section 10: any IPFIX message, whatever --max-l4-payload-size is.  The
+        // Length field of the header has 16 bits.
+        let mut buf = vec![0u8; usize::from(u16::MAX)];
         while !graceful_shutdown.load(std::sync::atomic::Ordering::SeqCst) {
             match socket.recv(&mut buf) {
                 Ok(received) => match parse_psamp_datagram(&buf[..received]) {
