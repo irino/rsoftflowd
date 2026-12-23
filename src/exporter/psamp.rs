@@ -150,7 +150,8 @@ pub fn send_psamp(
     // Note: Retain RFC-compliant NTP fraction calculation ((tv_usec * 2^32) / 1,000,000).
     // The C implementation includes a non-compliant +1µs offset quirk ((tv_usec + 1) * 2^32 / 1,000,000).
     let ntp_sec = (tv.tv_sec + 2208988800) as u32;
-    let ntp_frac = ((tv.tv_usec as u64 * (1u64 << 32)) / 1_000_000) as u32;
+    // observationTimeMicroseconds: the low 11 bits are zero (RFC 7011 section 6.1.9).
+    let ntp_frac = (((tv.tv_usec as u64 * (1u64 << 32)) / 1_000_000) as u32) & !0x7ff;
     packet.write_u32::<BigEndian>(ntp_sec).unwrap();
     packet.write_u32::<BigEndian>(ntp_frac).unwrap();
 

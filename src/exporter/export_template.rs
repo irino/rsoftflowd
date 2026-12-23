@@ -116,12 +116,12 @@ pub(super) fn build_templates(
             fields.push(FieldSpecEncoder {
                 ie: 156,
                 length: 8,
-                encoder: enc_flowStartMicroSeconds,
+                encoder: enc_flowStartNanoSeconds,
             });
             fields.push(FieldSpecEncoder {
                 ie: 157,
                 length: 8,
-                encoder: enc_flowEndMicroSeconds,
+                encoder: enc_flowEndNanoSeconds,
             });
         } else {
             fields.push(FieldSpecEncoder {

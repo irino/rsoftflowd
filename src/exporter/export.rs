@@ -154,11 +154,25 @@ pub(super) fn enc_flowEndMilliSeconds(dst: &mut [u8], _length: usize, ctx: &Expo
 
 pub(super) fn enc_flowStartMicroSeconds(dst: &mut [u8], _length: usize, ctx: &ExportCtx) {
     let ntp = conv_unix_to_ntp(ctx.flow.flow_start);
+    // RFC 7011 section 6.1.9: the low 11 bits of the fraction are zero.
+    let val = ((ntp.second as u64) << 32) | ((ntp.fraction & !0x7ff) as u64);
+    dst[..8].copy_from_slice(&val.to_be_bytes());
+}
+
+pub(super) fn enc_flowStartNanoSeconds(dst: &mut [u8], _length: usize, ctx: &ExportCtx) {
+    let ntp = conv_unix_to_ntp(ctx.flow.flow_start);
     let val = ((ntp.second as u64) << 32) | (ntp.fraction as u64);
     dst[..8].copy_from_slice(&val.to_be_bytes());
 }
 
 pub(super) fn enc_flowEndMicroSeconds(dst: &mut [u8], _length: usize, ctx: &ExportCtx) {
+    let ntp = conv_unix_to_ntp(ctx.flow.flow_last);
+    // RFC 7011 section 6.1.9: the low 11 bits of the fraction are zero.
+    let val = ((ntp.second as u64) << 32) | ((ntp.fraction & !0x7ff) as u64);
+    dst[..8].copy_from_slice(&val.to_be_bytes());
+}
+
+pub(super) fn enc_flowEndNanoSeconds(dst: &mut [u8], _length: usize, ctx: &ExportCtx) {
     let ntp = conv_unix_to_ntp(ctx.flow.flow_last);
     let val = ((ntp.second as u64) << 32) | (ntp.fraction as u64);
     dst[..8].copy_from_slice(&val.to_be_bytes());

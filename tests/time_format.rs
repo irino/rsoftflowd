@@ -62,8 +62,13 @@ fn micro_and_nano_have_their_own_elements() {
         let count = usize::from(BigEndian::read_u16(&packet[22..]));
         let mut at = 24;
         let mut times = Vec::new();
+        // The offset of the first time field in a Data Record.
+        let mut offset = 0;
         for _ in 0..count {
             let ie = BigEndian::read_u16(&packet[at..]);
+            if times.is_empty() && !(150..=157).contains(&ie) {
+                offset += usize::from(BigEndian::read_u16(&packet[at + 2..]));
+            }
             // An element of an enterprise has its number after the length.
             at += if ie & 0x8000 != 0 { 8 } else { 4 };
             if (150..=157).contains(&ie) {
@@ -71,5 +76,14 @@ fn micro_and_nano_have_their_own_elements() {
             }
         }
         assert_eq!(times, expected);
+
+        // The Data Set of the IPv4 flow Template.  Only the microseconds have the low 11 bits
+        // of the fraction cleared (RFC 7011 section 6.1.9).
+        let mut set = 16;
+        while BigEndian::read_u16(&packet[set..]) != 1024 {
+            set += usize::from(BigEndian::read_u16(&packet[set + 2..]));
+        }
+        let fraction = BigEndian::read_u32(&packet[set + 4 + offset + 4..]);
+        assert_eq!(fraction & 0x7ff == 0, format == b'M', "{fraction:#x}");
     }
 }
