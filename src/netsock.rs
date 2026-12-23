@@ -58,7 +58,14 @@ pub fn setup_export_targets(
                     std::process::exit(1);
                 }
             } else {
-                match addr_str.to_socket_addrs() {
+                let normalized = match crate::cli_errors::normalize_collector_addr(addr_str) {
+                    Some(n) => n,
+                    None => {
+                        log::error!("Invalid collector address: {}", addr_str);
+                        std::process::exit(1);
+                    }
+                };
+                match normalized.to_socket_addrs() {
                     Ok(mut addrs) => {
                         if let Some(socket_addr) = addrs.next() {
                             let socket = match connsock(

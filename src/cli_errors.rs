@@ -279,20 +279,83 @@ pub enum HostPortError {
     NoAddresses(String),
 }
 
-pub fn validate_hostport(s: &str) -> Result<(), HostPortError> {
-    // C: there must be a ':', something after it, and something in the argument before it.
-    let (host, port) = match s.rfind(':') {
-        Some(idx) if idx + 1 < s.len() && !s.is_empty() => (&s[..idx], &s[idx + 1..]),
-        _ => return Err(HostPortError::Invalid),
-    };
-    // C: a numeric port that is too big for 16 bits (or for the number) is refused.
-    if port.starts_with(|c: char| c.is_ascii_digit())
-        && port.bytes().all(|b| b.is_ascii_digit())
-        && !matches!(port.parse::<u64>(), Ok(n) if n <= 65535)
-    {
-        return Err(HostPortError::Invalid);
+pub fn normalize_collector_addr(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
     }
-    let resolved = s
+    let (host, port) = if s.starts_with('[') {
+        let idx = s.find(']')?;
+        let host = &s[1..idx];
+        let rest = &s[idx + 1..];
+        let port = if rest.is_empty() {
+            "4739"
+        } else if let Some(p) = rest.strip_prefix(':') {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            if let Ok(n) = p.parse::<u64>() {
+                if n > 65535 {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+            p
+        } else {
+            return None;
+        };
+        (host, port)
+    } else if let Some(last_idx) = s.rfind(':') {
+        let host_part = &s[..last_idx];
+        let port_part = &s[last_idx + 1..];
+        let is_ipv6_without_brackets = host_part.matches(':').count() >= 1;
+        if is_ipv6_without_brackets {
+            let is_valid_port = !port_part.is_empty()
+                && port_part.bytes().all(|b| b.is_ascii_digit())
+                && port_part.parse::<u64>().is_ok_and(|n| n <= 65535);
+            let is_valid_ipv6 = host_part.parse::<std::net::Ipv6Addr>().is_ok();
+            if is_valid_port && is_valid_ipv6 {
+                (host_part, port_part)
+            } else if s.parse::<std::net::Ipv6Addr>().is_ok() {
+                (s, "4739")
+            } else {
+                return None;
+            }
+        } else {
+            if host_part.is_empty() || port_part.is_empty() {
+                return None;
+            }
+            if !port_part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            if let Ok(n) = port_part.parse::<u64>() {
+                if n > 65535 {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+            (host_part, port_part)
+        }
+    } else {
+        (s, "4739")
+    };
+
+    if host.contains(':') && !host.starts_with('[') {
+        Some(format!("[{host}]:{port}"))
+    } else {
+        Some(format!("{host}:{port}"))
+    }
+}
+
+pub fn validate_hostport(s: &str) -> Result<(), HostPortError> {
+    let normalized = normalize_collector_addr(s).ok_or(HostPortError::Invalid)?;
+    let (host, port) = match normalized.rfind(':') {
+        Some(idx) => (&normalized[..idx], &normalized[idx + 1..]),
+        None => ("", ""),
+    };
+    let resolved = normalized
         .to_socket_addrs()
         .is_ok_and(|mut addrs| addrs.next().is_some());
     if resolved {
@@ -353,4 +416,47 @@ pub fn validate_options(args: &RsoftflowdArgs) -> Option<UdpSocket> {
         die_usage("-i, -r or -R option not specified.\n");
     }
     rsock
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_collector_addr() {
+        assert_eq!(
+            normalize_collector_addr("127.0.0.1"),
+            Some("127.0.0.1:4739".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("127.0.0.1:9"),
+            Some("127.0.0.1:9".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("localhost"),
+            Some("localhost:4739".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("localhost:4739"),
+            Some("localhost:4739".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("::1"),
+            Some("[::1]:4739".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("2001:db8::1"),
+            Some("[2001:db8::1]:4739".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("[::1]"),
+            Some("[::1]:4739".to_string())
+        );
+        assert_eq!(
+            normalize_collector_addr("[::1]:9"),
+            Some("[::1]:9".to_string())
+        );
+        assert_eq!(normalize_collector_addr("127.0.0.1:65536"), None);
+        assert_eq!(normalize_collector_addr(""), None);
+    }
 }
