@@ -93,6 +93,7 @@ rsoftflowd の現状を、C 版 (softflowd) と比べた記録です。各項目
 | D30 | シャットダウン (SIGINT、SIGTERM、`softflowctl shutdown`) 時に、テーブルに残ったフローが export されなかった | 2026-11-15 | 解消 | Export the flows left in the table at shutdown again | 2026-11-15、compat の "live on lo, burst over -m 10" で 60 件中 60 件 (修正前は 50 件以下) |
 | D31 | 両端が同じアドレス (`lo` など): C は 1 つの Biflow にし、Rust は 2 つのフローにする | 2026-11-15 | 解消 | Handle same-address Biflow in FlowKey::canonical() using port comparison | 2026-11-15、統合テスト `test_d31_same_address_biflow` (旧コードで失敗) |
 | D66 | `-l` の PSAMP: Template が 1 つの宛先にだけ送られ、他の宛先には Template より先に Data が届くことがあった (C は全宛先に送る) | 2026-12-22 | 解消 | Send the PSAMP template to every destination with -l | 2026-12-22、統合テスト `psamp_with_loadbalance` (旧コードで失敗) |
+| D71 | `-A nano` が flowStartNanoseconds (156) と flowEndNanoseconds (157) ではなく、マイクロ秒の 154、155 を出力した | 2026-12-23 | 解消 | Use the nanoseconds elements with -A nano | 2026-12-23、統合テスト `micro_and_nano_have_their_own_elements` (旧コードで失敗) |
 | R1 | `AGENTS.md` がリポジトリの実態と合わない | 2026-11-02 | 解消 | 0006 Update AGENTS.md and the README of the Rust version to the current policy | 2026-11-02、リポジトリと照合 |
 | R2 | CI に Rust のジョブがない | 2026-11-02 | 解消 | 0004 Add a CI job that checks the format, clippy and the tests of the Rust version | 2026-11-02、クリーンな checkout で同じコマンドをローカル実行 |
 | R3 | `cargo fmt --check` が失敗する | 2026-11-02 | 解消 | 0002 Format the Rust version with cargo fmt | 2026-11-02、ローカル |

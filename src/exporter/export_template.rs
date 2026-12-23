@@ -101,7 +101,7 @@ pub(super) fn build_templates(
                 length: 8,
                 encoder: enc_flowEndMilliSeconds,
             });
-        } else if version == 10 && (param.time_format == b'M' || param.time_format == b'n') {
+        } else if version == 10 && param.time_format == b'M' {
             fields.push(FieldSpecEncoder {
                 ie: 154,
                 length: 8,
@@ -109,6 +109,17 @@ pub(super) fn build_templates(
             });
             fields.push(FieldSpecEncoder {
                 ie: 155,
+                length: 8,
+                encoder: enc_flowEndMicroSeconds,
+            });
+        } else if version == 10 && param.time_format == b'n' {
+            fields.push(FieldSpecEncoder {
+                ie: 156,
+                length: 8,
+                encoder: enc_flowStartMicroSeconds,
+            });
+            fields.push(FieldSpecEncoder {
+                ie: 157,
                 length: 8,
                 encoder: enc_flowEndMicroSeconds,
             });
