@@ -1725,6 +1725,6 @@ mod tests {
         let flow = table.flows.values().next().unwrap();
         let mut out = Vec::new();
         e.encode_record(flow, 0, &param(), &mut out);
-        assert_eq!(out, [0x12, 0x34, 0x56, 0x00, 0xc8, 0x9a, 0xbc, 0xde]);
+        assert_eq!(out, [0x12, 0x34, 0x56, 0x00, 0x00, 0x9a, 0xbc, 0xde]);
     }
 }

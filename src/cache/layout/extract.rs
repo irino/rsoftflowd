@@ -153,7 +153,9 @@ pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> 
         56 => Some(Value::Mac(p.src_mac)),
         57 => Some(Value::Mac(p.dst_mac)),
         58 => Some(Value::U16(p.vlan_id)),
-        59 => Some(Value::U16(p.vlan_id)),
+        // As C: postVlanId is the VLAN id of the other end of the packet, which a frame
+        // does not have.
+        59 => Some(Value::U16(0)),
         60 => v4.then_some(Value::U8(4)).or(v6.then_some(Value::U8(6))),
         70..=79 => p.mpls_labels.get(usize::from(id - 70)).map(|label| {
             let bytes = label.to_be_bytes();
@@ -371,7 +373,7 @@ mod tests {
     fn post_vlan_id_and_mpls_label_stack_sections() {
         let mut p = ipv4_tcp();
         p.mpls_labels = vec![0x1234_5678, 0x9abc_def0];
-        assert_eq!(extract(59, &p), Some(Value::U16(100)));
+        assert_eq!(extract(59, &p), Some(Value::U16(0)));
         assert_eq!(extract(70, &p), Some(Value::MplsLabel([0x12, 0x34, 0x56])));
         assert_eq!(extract(71, &p), Some(Value::MplsLabel([0x9a, 0xbc, 0xde])));
         assert_eq!(extract(72, &p), None);
