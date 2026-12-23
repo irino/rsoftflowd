@@ -443,8 +443,10 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         } else {
             sp.target.send_multi_destinations(&packet)
         };
-        if result.is_err() {
-            return -1;
+        match result {
+            // RFC 7011 section 10.4: account for the records that a destination did not get.
+            Ok(failed) => sp.param.flows_dropped += failed as u64 * records as u64,
+            Err(_) => return -1,
         }
 
         num_packets += 1;

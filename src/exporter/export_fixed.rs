@@ -218,12 +218,10 @@ fn send_fixed_packet(sp: &mut SendParameter, packet: &mut [u8], offset: usize, c
     let count_bytes = count.to_be_bytes();
     packet[2..4].copy_from_slice(&count_bytes);
     log::debug!("Sending flow packet len = {offset}");
-    if sp
-        .target
-        .send_multi_destinations(&packet[..offset])
-        .is_err()
-    {
-        return -1;
+    match sp.target.send_multi_destinations(&packet[..offset]) {
+        // RFC 7011 section 10.4: account for the records that a destination did not get.
+        Ok(failed) => sp.param.flows_dropped += failed as u64 * count as u64,
+        Err(_) => return -1,
     }
     sp.param.flows_exported += count as u64;
     0

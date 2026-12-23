@@ -81,14 +81,15 @@ static PACKETS_SENT: AtomicU64 = AtomicU64::new(0);
 impl NetflowTarget {
     /// Sends the packet to every destination, or with `-l` to the next one in turn.
     ///
-    /// Original: `send_multi_destinations()` in `sender.c`.
-    pub fn send_multi_destinations(&self, packet: &[u8]) -> std::io::Result<()> {
+    /// Original: `send_multi_destinations()` in `sender.c`.  Returns the number of destinations
+    /// that did not get the packet; with -l their failure is an error.
+    pub fn send_multi_destinations(&self, packet: &[u8]) -> std::io::Result<usize> {
         self.send_packet(packet, self.is_loadbalance)
     }
 
     /// Sends the packet to every destination also with `-l`: the template packet that C sends
     /// alone (`export_common.c`, `send_multi_destinations()` with `is_loadbalance` 0).
-    pub fn send_to_every_destination(&self, packet: &[u8]) -> std::io::Result<()> {
+    pub fn send_to_every_destination(&self, packet: &[u8]) -> std::io::Result<usize> {
         self.send_packet(packet, false)
     }
 
@@ -103,13 +104,14 @@ impl NetflowTarget {
         data_records: u64,
         loadbalance: bool,
         destination_records: &mut Vec<u64>,
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<usize> {
         if self.destinations.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         destination_records.resize(self.destinations.len(), 0);
         let sent = PACKETS_SENT.load(Ordering::Relaxed);
         let next = (sent % self.destinations.len() as u64) as usize;
+        let mut failed = 0;
         for (i, dest) in self.destinations.iter().enumerate() {
             if loadbalance && i != next {
                 continue;
@@ -118,20 +120,24 @@ impl NetflowTarget {
             packet[8..12].copy_from_slice(&sequence.to_be_bytes());
             destination_records[i] += data_records;
             let result = dest.socket.send(packet);
-            // As send_packet(): only the failure of the one destination of -l is reported.
+            // As send_packet(): the failure of the one destination of -l is an error, and the
+            // failures of the others are counted.
             if loadbalance {
                 result?;
+            } else if result.is_err() {
+                failed += 1;
             }
         }
         PACKETS_SENT.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        Ok(failed)
     }
 
-    fn send_packet(&self, packet: &[u8], loadbalance: bool) -> std::io::Result<()> {
+    fn send_packet(&self, packet: &[u8], loadbalance: bool) -> std::io::Result<usize> {
         if self.destinations.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
 
+        let mut failed = 0;
         if loadbalance {
             let sent = PACKETS_SENT.load(Ordering::Relaxed);
             let idx = (sent % self.destinations.len() as u64) as usize;
@@ -139,11 +145,13 @@ impl NetflowTarget {
         } else {
             for dest in &self.destinations {
                 // Clear errors on the socket if any, similar to getsockopt(SO_ERROR)
-                let _ = dest.socket.send(packet);
+                if dest.socket.send(packet).is_err() {
+                    failed += 1;
+                }
             }
         }
         PACKETS_SENT.fetch_add(1, Ordering::Relaxed);
-        Ok(())
+        Ok(failed)
     }
 }
 

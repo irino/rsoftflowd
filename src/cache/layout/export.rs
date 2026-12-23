@@ -707,6 +707,7 @@ pub fn send_layout_flows(
     let mut sent: u32 = 0;
     let version = encoder.version;
     for message in messages {
+        let message_records = message.data_records;
         let result = if version == 10 {
             let mut bytes = message.bytes;
             target.send_ipfix(
@@ -720,8 +721,10 @@ pub fn send_layout_flows(
         } else {
             target.send_multi_destinations(&message.bytes)
         };
-        if result.is_err() {
-            return -1;
+        match result {
+            // RFC 7011 section 10.4: account for the records that a destination did not get.
+            Ok(failed) => param.flows_dropped += failed as u64 * message_records,
+            Err(_) => return -1,
         }
         sent += 1;
     }
