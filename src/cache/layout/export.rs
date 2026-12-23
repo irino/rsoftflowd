@@ -15,6 +15,7 @@ use crate::cache::layout::pairs::counterpart;
 use crate::cache::layout::table::{LayoutFlow, firsts, largest};
 use crate::common::FlowTrackParameters;
 use crate::exporter::NetflowTarget;
+use crate::exporter::export_common::conv_unix_to_ntp;
 use crate::exporter::export_common::{
     IPFIX_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID, export_build_flow_header,
     ipfix_get_max_l4_payload_size, template_refresh_packets, template_refresh_seconds,
@@ -763,12 +764,12 @@ fn milliseconds(time: crate::common::TimeVal) -> u128 {
     time.tv_sec as u128 * 1000 + (time.tv_usec / 1000) as u128
 }
 
-/// NTP timestamp (64 bits) with the lower 11 bits of the fraction cleared (RFC 7011 section 6.1.9,
-/// `dateTimeMicroseconds`).
+/// The NTP timestamp of `dateTimeMicroseconds`, with the lower 11 bits of the fraction cleared
+/// (RFC 7011 section 6.1.9).  The value is that of the fixed Templates and of C, which convert
+/// with `conv_unix_to_ntp()`.
 fn microseconds(time: crate::common::TimeVal) -> u128 {
-    let second = (time.tv_sec as u64).wrapping_add(0x83AA_7E80) as u32;
-    let fraction = (((time.tv_usec as u64) * (1u64 << 32) / 1_000_000) as u32) & !0x7ff;
-    u128::from((u64::from(second) << 32) | u64::from(fraction))
+    let ntp = conv_unix_to_ntp(time);
+    u128::from((u64::from(ntp.second) << 32) | u64::from(ntp.fraction & !0x7ff))
 }
 
 /// Appends `value` as an unsigned integer of `length` octets.  A value that does not fit is the
@@ -1696,7 +1697,9 @@ mod tests {
         assert_eq!(second, 1_700_000_000u32.wrapping_add(0x83AA_7E80));
         // Lower 11 bits of the fraction MUST be zero (RFC 7011 section 6.1.9).
         assert_eq!(fraction & 0x7ff, 0);
-        // 0.500001 s is just above 2^31.
+        // 0.500001 s is just above 2^31.  As C, (usec + 1) is converted, so that a collector
+        // that cuts the fraction reads the same microsecond.
+        assert_eq!((u64::from(fraction) * 1_000_000) >> 32, 500_001);
         assert!((0x8000_0000..0x8001_0000).contains(&fraction));
     }
 
