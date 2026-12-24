@@ -25,6 +25,7 @@ use rsoftflowd::daemon_setup::{
 };
 use rsoftflowd::expire::*;
 use rsoftflowd::exporter::NetflowTarget;
+use rsoftflowd::exporter::export_common::IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE;
 use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
 use rsoftflowd::format::format_ethermac;
 use rsoftflowd::netsock::setup_export_targets;
@@ -851,6 +852,18 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     if let (Some(path), Some(_)) = (args.config.as_deref(), config.as_ref()) {
         log::info!("Read the configuration file {path}");
+    }
+    // RFC 7011 section 10.3.3: over UDP, an unknown path MTU calls for messages of at most
+    // 512 octets.  Warn only about a size that was asked for.
+    if let Some(size) = args.max_l4_payload_size
+        && size as usize > IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE
+        && version == 10
+        && !is_psamp
+        && args.transport_protocol.eq_ignore_ascii_case("udp")
+    {
+        log::warn!(
+            "Maximum L4 payload size {size} exceeds {IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE} octets: make sure that IPFIX messages fit in the path MTU (RFC 7011)"
+        );
     }
     let cap_src = args
         .pcap_file

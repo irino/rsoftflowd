@@ -137,3 +137,38 @@ fn test_d34_a_plus_sign_zeros_and_the_units_are_taken() {
         assert_accepted(option, value);
     }
 }
+
+/// A size over 512 octets that is given for IPFIX over UDP is warned about.
+#[test]
+fn test_warning_about_a_large_payload_size() {
+    let cases: [(&[&str], bool); 5] = [
+        (&["-v", "10"], false),
+        (&["-v", "10", "--max-l4-payload-size", "512"], false),
+        (&["-v", "10", "--max-l4-payload-size", "513"], true),
+        (&["-v", "9", "--max-l4-payload-size", "513"], false),
+        (&["-v", "psamp", "--max-l4-payload-size", "513"], false),
+    ];
+    let path = std::env::temp_dir().join(format!("rsoftflowd-warn-{}.pcap", std::process::id()));
+    // A capture file of Ethernet without packets.
+    let mut pcap = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+    pcap.extend_from_slice(&[0; 8]);
+    pcap.extend_from_slice(&65535u32.to_le_bytes());
+    pcap.extend_from_slice(&1u32.to_le_bytes());
+    std::fs::write(&path, pcap).unwrap();
+    for (args, warned) in cases {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+            .args(["-d", "-c", "none", "-n", "127.0.0.1:9", "-r"])
+            .arg(&path)
+            .args(args)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {text}");
+        assert_eq!(
+            text.contains("exceeds 512 octets"),
+            warned,
+            "{args:?}: {text}"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
+}

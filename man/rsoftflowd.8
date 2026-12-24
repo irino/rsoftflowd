@@ -188,7 +188,7 @@ exclude
 .RE
 .TP
 \fB\-\-max\-l4\-payload\-size\fR \fI<bytes>\fR
-Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507 (default: 1428)
+Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507 (default: 1428). A size over 512 given for IPFIX over UDP is logged as a warning.
 .TP
 \fB\-I\fR, \fB\-\-reinit\-interval\fR \fI<seconds>\fR
 Specify seconds for reinitialize boot time
