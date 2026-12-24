@@ -55,8 +55,8 @@ NetFlow export packet version (1|5|9|10|psamp)
 psamp
 .RE
 .TP
-\fB\-n\fR, \fB\-\-netflow\-dest\fR \fI<host:port>\fR
-Send Cisco NetFlow(tm)\-compatible packets to host:port
+\fB\-n\fR, \fB\-\-netflow\-dest\fR \fI<host[:port]>\fR
+Send Cisco NetFlow(tm)\-compatible packets to host[:port]. Without a port, 4739 is used.
 .TP
 \fB\-L\fR, \fB\-\-hoplimit\fR \fI<hoplimit>\fR
 Set TTL/hoplimit for export datagrams

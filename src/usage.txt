@@ -7,8 +7,8 @@ This is {prog} version {version}. Valid commandline options:
                           Specify named timeout
   -m, --max-flows max_flows
                           Specify maximum number of flows to track (1 or more, default 8192)
-  -n, --netflow-dest host:port
-                          Send Cisco NetFlow(tm)-compatible packets to host:port
+  -n, --netflow-dest host[:port]
+                          Send Cisco NetFlow(tm)-compatible packets to host[:port]
   -p, --pidfile pidfile   Record pid in specified file
                           (default: /var/run/softflowd.pid)
   -c, --control-socket socketfile
