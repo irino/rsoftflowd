@@ -61,7 +61,7 @@ fn test_d34_a_number_with_anything_but_digits_is_refused() {
         ),
         (
             "--max-l4-payload-size",
-            &["5x", "abc", "1023", "65508", "-1", ""],
+            &["5x", "abc", "511", "65508", "-1", ""],
             "Invalid maximum L4 payload size\n\n",
         ),
         ("-s", &["3x", "abc", "-1", ""], "Invalid sampling rate\n\n"),

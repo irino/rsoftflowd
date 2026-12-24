@@ -96,7 +96,7 @@ fn test_the_default_is_1428_and_the_limits_are_those_of_c() {
     let _guard = TEST_LOCK.lock().unwrap();
     assert_eq!(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE, 1428);
     assert_eq!(ipfix_get_max_l4_payload_size(), 1428);
-    assert_eq!(IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE, 1024);
+    assert_eq!(IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE, 512);
     assert_eq!(IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE, 65507);
 }
 
@@ -125,6 +125,27 @@ fn test_ipfix_and_netflow_v9_packets_follow_the_size() {
             counts[0] > counts[1] && counts[1] >= counts[2],
             "{counts:?}"
         );
+    }
+    ipfix_set_max_l4_payload_size(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE);
+}
+
+#[test]
+fn test_templates_are_split_at_the_smallest_size() {
+    let _guard = TEST_LOCK.lock().unwrap();
+    ipfix_set_max_l4_payload_size(IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE);
+    for (version, header) in [(10u32, 16), (9, 20)] {
+        let mut template_sets = 0;
+        for datagram in export_flows(version) {
+            assert!(datagram.len() <= IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE);
+            let mut pos = header;
+            while pos + 4 <= datagram.len() {
+                let set_id = u16::from_be_bytes([datagram[pos], datagram[pos + 1]]);
+                template_sets += usize::from(set_id < 4);
+                pos += usize::from(u16::from_be_bytes([datagram[pos + 2], datagram[pos + 3]]));
+            }
+        }
+        // Four Template Sets and one Options Template Set.
+        assert_eq!(template_sets, 5, "version {version}");
     }
     ipfix_set_max_l4_payload_size(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE);
 }

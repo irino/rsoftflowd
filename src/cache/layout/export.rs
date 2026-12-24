@@ -373,32 +373,53 @@ impl LayoutEncoder {
     /// Appends the Template Set that holds the Template Records (RFC 7011 section 3.4.1, RFC
     /// 3954 section 5.2).  Returns how many Template Records.
     pub fn put_template(&self, packet: &mut Vec<u8>) -> usize {
-        let set_start = packet.len();
+        let mut records = 0;
+        for (set, count) in self.template_sets(usize::MAX) {
+            packet.extend_from_slice(&set);
+            records += count;
+        }
+        records
+    }
+
+    /// The Template Sets, each of at most `room` octets, with their numbers of Template
+    /// Records.  A record that is larger than `room` has a Set of its own.
+    fn template_sets(&self, room: usize) -> Vec<(Vec<u8>, usize)> {
         let set_id = if self.version == 10 {
             IPFIX_TEMPLATE_SET_ID
         } else {
             NETFLOW9_TEMPLATE_SET_ID
         };
-        packet.extend_from_slice(&set_id.to_be_bytes());
-        packet.extend_from_slice(&0u16.to_be_bytes());
+        let mut header = set_id.to_be_bytes().to_vec();
+        header.extend_from_slice(&0u16.to_be_bytes());
+        let mut sets = Vec::new();
+        let mut set = header.clone();
         let mut records = 0;
         for variant in self.variants.iter().flatten() {
-            packet.extend_from_slice(&variant.template_id.to_be_bytes());
-            packet.extend_from_slice(&(variant.fields.len() as u16).to_be_bytes());
+            let mut record = Vec::new();
+            record.extend_from_slice(&variant.template_id.to_be_bytes());
+            record.extend_from_slice(&(variant.fields.len() as u16).to_be_bytes());
             for field in &variant.fields {
                 if field.reverse {
-                    packet.extend_from_slice(&(field.id | ENTERPRISE_BIT).to_be_bytes());
-                    packet.extend_from_slice(&field.length.to_be_bytes());
-                    packet.extend_from_slice(&REVERSE_ENTERPRISE_NUMBER.to_be_bytes());
+                    record.extend_from_slice(&(field.id | ENTERPRISE_BIT).to_be_bytes());
+                    record.extend_from_slice(&field.length.to_be_bytes());
+                    record.extend_from_slice(&REVERSE_ENTERPRISE_NUMBER.to_be_bytes());
                 } else {
-                    packet.extend_from_slice(&field.id.to_be_bytes());
-                    packet.extend_from_slice(&field.length.to_be_bytes());
+                    record.extend_from_slice(&field.id.to_be_bytes());
+                    record.extend_from_slice(&field.length.to_be_bytes());
                 }
             }
+            // The Set is padded to a multiple of 4 octets at the end.
+            if records > 0 && set.len() + record.len() + 3 > room {
+                pad_and_close_set(&mut set, 0);
+                sets.push((std::mem::replace(&mut set, header.clone()), records));
+                records = 0;
+            }
+            set.extend_from_slice(&record);
             records += 1;
         }
-        pad_and_close_set(packet, set_start);
-        records
+        pad_and_close_set(&mut set, 0);
+        sets.push((set, records));
+        sets
     }
 
     /// The sides that are the forward direction of the records of `flow`.
@@ -509,6 +530,8 @@ impl LayoutEncoder {
         let mut messages = Vec::new();
         let mut exported = 0;
         let mut j = 0;
+        // Set when the Template was sent alone, so that the next message has the flow.
+        let mut retry = false;
         let mut record = Vec::with_capacity(self.record_len().max(1) * 2);
         // The flows of a Template go together: a Data Set has the records of one Template.  The
         // order of the flows of a Template is kept.
@@ -524,8 +547,24 @@ impl LayoutEncoder {
             let mut packet = Vec::with_capacity(max_payload);
             export_build_flow_header(&mut packet, self.version, param);
             let mut template_records = 0;
-            if clock.due() {
-                template_records = self.put_template(&mut packet);
+            if !std::mem::take(&mut retry) && clock.due() {
+                let header_len = packet.len();
+                for (set, count) in self.template_sets(max_payload.saturating_sub(header_len)) {
+                    // End the message when the next Set does not fit (RFC 7011 section
+                    // 10.3.3).
+                    if template_records > 0 && packet.len() + set.len() > max_payload {
+                        self.close_message(&mut packet, 0, template_records, param, v9_sequence);
+                        messages.push(Message {
+                            bytes: std::mem::take(&mut packet),
+                            to_every_destination: true,
+                            data_records: 0,
+                        });
+                        export_build_flow_header(&mut packet, self.version, param);
+                        template_records = 0;
+                    }
+                    packet.extend_from_slice(&set);
+                    template_records += count;
+                }
                 clock.sent();
                 if templates_to_every_destination {
                     self.close_message(&mut packet, 0, template_records, param, v9_sequence);
@@ -555,12 +594,14 @@ impl LayoutEncoder {
                 taken += 1;
             }
             if taken == 0 {
-                // The first flow does not fit in an empty message: it is not exported.  A
-                // message that has the Template is still sent.
+                // The flow does not fit after the Template: send the Template alone and try
+                // again.  A flow that does not fit in an empty message is not exported.
                 packet.truncate(set_start);
-                param.flows_dropped += 1;
-                j += 1;
-                if template_records > 0 {
+                if template_records == 0 {
+                    param.flows_dropped += 1;
+                    j += 1;
+                } else {
+                    retry = true;
                     self.close_message(&mut packet, 0, template_records, param, v9_sequence);
                     messages.push(Message {
                         bytes: packet,
@@ -1382,6 +1423,21 @@ mod tests {
         // A record does not fit in a message of this size: the flows are dropped.
         let (_, p, exported) = build_counted(&e, &flows, 40, &mut clock(16), false);
         assert_eq!((exported, p.flows_dropped), (0, 2));
+    }
+
+    #[test]
+    fn a_flow_that_does_not_fit_after_the_template_is_sent_in_the_next_message() {
+        let e = encoder(&uni_specs(), 10);
+        let flows = flows_of(&uni_specs(), &[(tcp(A, B, 0x10, 100, 0), 60)]);
+        let mut template = Vec::new();
+        e.put_template(&mut template);
+        // Room for the header, the Template and less than a Data Record.  The Template is due
+        // with every message.
+        let size = 16 + template.len() + 4;
+        let (messages, p, exported) = build_counted(&e, &flows, size, &mut clock(1), false);
+        assert_eq!((exported, p.flows_dropped), (1, 0));
+        assert_eq!(messages.len(), 2);
+        assert!(messages.iter().all(|m| m.bytes.len() <= size));
     }
 
     #[test]

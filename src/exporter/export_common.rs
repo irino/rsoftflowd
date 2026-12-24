@@ -18,9 +18,9 @@ pub const IPFIX_DEFAULT_TEMPLATE_INTERVAL: i32 = 16;
 /// The default of the largest L4 payload size in octets of an IPFIX, NetFlow v9 or PSAMP packet.
 /// `--max-l4-payload-size` changes it at run time (`ipfix_set_max_l4_payload_size()`).
 pub const IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE: usize = 1428;
-/// The smallest value of `--max-l4-payload-size`: the templates, the option record and a flow
-/// record of the largest template must fit in a packet.
-pub const IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE: usize = 1024;
+/// The smallest value of `--max-l4-payload-size` (RFC 7011 section 10.3.3).  Templates that do
+/// not fit in one message are sent in several.
+pub const IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE: usize = 512;
 /// The largest value of `--max-l4-payload-size`: the largest UDP payload over IPv4.
 pub const IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE: usize = 65507;
 
@@ -249,6 +249,36 @@ pub fn interface_name_field(name: &str) -> [u8; INTERFACE_NAME_FIELD_LEN] {
     field
 }
 
+/// Sends a message that holds only Template and Options Sets to every destination.
+fn send_template_packet(
+    sp: &mut SendParameter,
+    packet: &mut [u8],
+    version: u16,
+    records: u16,
+    data_records: u64,
+    sequence: &AtomicU32,
+) {
+    if version == 10 {
+        let total_len = packet.len() as u16;
+        packet[2..4].copy_from_slice(&total_len.to_be_bytes());
+    } else {
+        packet[2..4].copy_from_slice(&records.to_be_bytes());
+        let seq = sequence.fetch_add(1, Ordering::Relaxed);
+        packet[12..16].copy_from_slice(&seq.to_be_bytes());
+    }
+    log::debug!("Sending flow packet len = {}", packet.len());
+    if version == 10 {
+        let _ = sp.target.send_ipfix(
+            packet,
+            data_records,
+            false,
+            &mut sp.param.ipfix_destination_records,
+        );
+    } else {
+        let _ = sp.target.send_to_every_destination(packet);
+    }
+}
+
 /// Original: `send_ipfix_flows()` in `export_common.c`; the loop that writes a flow is
 /// `ipfix_flow_to_flowset()` of `export_template.c`.
 pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> i32 {
@@ -263,6 +293,8 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
     }
 
     let max_l4_payload_size = ipfix_get_max_l4_payload_size();
+    // Room in a message; a multiple of 4 so that Set padding always fits.
+    let capacity = max_l4_payload_size & !3;
     let mut num_packets = 0;
     let mut j = 0;
     static SEQUENCE: AtomicU32 = AtomicU32::new(1);
@@ -274,38 +306,57 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let mut packet = Vec::with_capacity(max_l4_payload_size);
         let _ = export_build_flow_header(&mut packet, version, sp.param);
 
-        // What put_templates() writes: the Template Records of the four flow templates, one
-        // Options Template Record and one Options Data Record.  The last one is a Data Record
-        // of IPFIX too.
+        // The records of this message other than flow records: all of them, and the Options
+        // Data Records among them, which are Data Records of IPFIX too.
         let mut template_records = 0u16;
         let mut option_data_records = 0u64;
 
         if get_pkts_until_template() <= 0 || template_timeout_passed() {
-            put_templates(&mut packet, &tmpls, bi_flag, version, sp);
+            // The templates may not fit in one message: build them aside, then copy them Set
+            // by Set, sending a message whenever the next Set does not fit (RFC 7011 section
+            // 10.3.3).  Each of these Sets holds one record.
+            let mut sets = Vec::new();
+            put_templates(&mut sets, &tmpls, bi_flag, version, sp);
             templates_were_sent();
-            template_records = TMPLMAX as u16 + 2;
-            option_data_records = 1;
+
+            let mut pos = 0;
+            while pos < sets.len() {
+                let set_id = u16::from_be_bytes([sets[pos], sets[pos + 1]]);
+                let set_len = usize::from(u16::from_be_bytes([sets[pos + 2], sets[pos + 3]]));
+                if template_records > 0 && packet.len() + set_len > capacity {
+                    send_template_packet(
+                        sp,
+                        &mut packet,
+                        version,
+                        template_records,
+                        option_data_records,
+                        &SEQUENCE,
+                    );
+                    num_packets += 1;
+                    template_records = 0;
+                    option_data_records = 0;
+                    packet.clear();
+                    let _ = export_build_flow_header(&mut packet, version, sp.param);
+                }
+                packet.extend_from_slice(&sets[pos..pos + set_len]);
+                template_records += 1;
+                // A Set ID from 256 is a Data Set: the Options Data Record.
+                if set_id >= IPFIX_SOFTFLOWD_OPTION_TEMPLATE_ID {
+                    option_data_records += 1;
+                }
+                pos += set_len;
+            }
 
             if sp.target.is_loadbalance && sp.target.destinations.len() > 1 {
-                let total_len = packet.len() as u16;
-                if version == 10 {
-                    packet[2..4].copy_from_slice(&total_len.to_be_bytes());
-                } else {
-                    packet[2..4].copy_from_slice(&template_records.to_be_bytes());
-                    let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-                    packet[12..16].copy_from_slice(&seq.to_be_bytes());
-                }
-                log::debug!("Sending flow packet len = {}", packet.len());
-                if version == 10 {
-                    let _ = sp.target.send_ipfix(
-                        &mut packet,
-                        option_data_records,
-                        false,
-                        &mut sp.param.ipfix_destination_records,
-                    );
-                } else {
-                    let _ = sp.target.send_to_every_destination(&packet);
-                }
+                // Template-only message.
+                send_template_packet(
+                    sp,
+                    &mut packet,
+                    version,
+                    template_records,
+                    option_data_records,
+                    &SEQUENCE,
+                );
                 template_records = 0;
                 option_data_records = 0;
                 packet.clear();
@@ -335,7 +386,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                     packet[dh_off + 2..dh_off + 4].copy_from_slice(&set_len.to_be_bytes());
                 }
 
-                if packet.len() + 4 > max_l4_payload_size {
+                if packet.len() + 4 > capacity {
                     dh_offset = None;
                     break;
                 }
@@ -381,7 +432,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                 flow_written += 1;
             }
 
-            if flow_written == 0 || packet.len() + flow_bytes.len() > max_l4_payload_size {
+            if flow_written == 0 || packet.len() + flow_bytes.len() > capacity {
                 if last_valid > 0 {
                     packet.truncate(last_valid);
                     dh_offset = None;

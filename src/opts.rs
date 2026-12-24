@@ -368,12 +368,12 @@ pub struct RsoftflowdArgs {
     )]
     pub mpls_octets: String,
 
-    /// Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 1024 to 65507
+    /// Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507
     #[arg(
         overrides_with = "max_l4_payload_size",
         long = "max-l4-payload-size",
         value_name = "bytes",
-        help = "Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 1024 to 65507 (default: 1428)"
+        help = "Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507 (default: 1428)"
     )]
     pub max_l4_payload_size: Option<u32>,
 

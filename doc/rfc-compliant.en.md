@@ -156,7 +156,7 @@ Variable-length information elements are not used, so not applicable (―).
 | 10.2.4 | Attempt reconnection after SCTP disconnection | SHOULD | × | Connects only at startup (C, Rust) |
 | 10.3.2 | Attach UDP checksum | MUST | ○ | OS default behavior (unverified) |
 | 10.3.3 | Configure not to exceed PMTU | MUST | △ | Size can be specified, but PMTU is not checked |
-| 10.3.3 | Max 512 octets if PMTU unknown | SHOULD | × | Default is 1428. Minimum specifiable limit is 1024 |
+| 10.3.3 | Max 512 octets if PMTU unknown | SHOULD | △ | Default is 1428. Sizes down to 512 can be specified; templates that do not fit are sent in several messages |
 | 10.4.1 | Count discarded records in TCP | MUST | △ | c-0010, cpp-0007, 0075 (awaiting), adds unsent records to drop count per destination. Not reported to Collector. PSAMP not counted |
 
 ## Chapters 11 and 12 Security and Management
