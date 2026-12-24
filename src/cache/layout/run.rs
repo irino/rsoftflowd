@@ -53,6 +53,11 @@ impl LayoutRun {
         })
     }
 
+    /// Sets the interface index for `ingressInterface` (10) and `egressInterface` (14).
+    pub fn set_if_index(&mut self, if_index: u16) {
+        self.encoder.if_index = u32::from(if_index);
+    }
+
     pub fn summary(&self) -> LayoutSummary {
         LayoutSummary {
             active_flows: self.table.flows.len() + self.table.pending.len(),

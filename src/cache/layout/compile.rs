@@ -13,10 +13,12 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-pub(crate) const AGGREGATES: [u16; 12] = [1, 2, 6, 21, 22, 136, 150, 151, 152, 153, 154, 155];
+pub(crate) const AGGREGATES: [u16; 15] = [
+    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155,
+];
 
 /// The elements of a flow as a whole.  They have no reverse.
-const WHOLE_FLOW: [u16; 9] = [21, 22, 136, 150, 151, 152, 153, 154, 155];
+const WHOLE_FLOW: [u16; 12] = [10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155];
 
 /// The length in octets of a fixed-size Information Element, including the MPLS label stack
 /// sections (70 to 79), which are `octetArray` in the registry and 3 octets (Label, Exp and S) in
@@ -802,5 +804,25 @@ mod tests {
             ..Default::default()
         };
         assert!(compile(&[rev], TableMode::Bi).is_err());
+    }
+
+    #[test]
+    fn interface_and_direction_elements_are_aggregates_without_reverse() {
+        let ok = [
+            field("in", "ingressInterface", false),
+            field("out", "egressInterface", false),
+            field("dir", "flowDirection", false),
+        ];
+        assert!(compile(&ok, TableMode::Uni).is_ok());
+        for name in ["ingressInterface", "egressInterface", "flowDirection"] {
+            assert!(compile(&[field("x", name, true)], TableMode::Uni).is_err());
+            let rev = FieldSpec {
+                name: "rx".to_string(),
+                ie_name: Some(name.to_string()),
+                enterprise_number: Some(REVERSE_ENTERPRISE_NUMBER),
+                ..Default::default()
+            };
+            assert!(compile(&[rev], TableMode::Bi).is_err());
+        }
     }
 }

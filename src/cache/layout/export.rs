@@ -13,11 +13,11 @@ use crate::cache::layout::compile::{AGGREGATES, Field, Layout, REVERSE_ENTERPRIS
 use crate::cache::layout::extract::Value;
 use crate::cache::layout::pairs::counterpart;
 use crate::cache::layout::table::{LayoutFlow, firsts, largest};
-use crate::common::FlowTrackParameters;
+use crate::common::{FlowTrackParameters, TrackLevel};
 use crate::exporter::NetflowTarget;
-use crate::exporter::export_common::conv_unix_to_ntp;
 use crate::exporter::export_common::{
-    IPFIX_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID, export_build_flow_header,
+    IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, IPFIX_TEMPLATE_SET_ID,
+    NETFLOW9_TEMPLATE_SET_ID, conv_unix_to_ntp, export_build_flow_header,
     ipfix_get_max_l4_payload_size, template_refresh_packets, template_refresh_seconds,
     template_resend_generation,
 };
@@ -117,6 +117,12 @@ enum Source {
     EndMilliseconds,
     StartMicroseconds,
     EndMicroseconds,
+    IngressInterface,
+    EgressInterface,
+    FlowDirection {
+        src_mac: Option<usize>,
+        dst_mac: Option<usize>,
+    },
     EndReason,
 }
 
@@ -208,6 +214,8 @@ pub struct LayoutEncoder {
     pub version: u16,
     pub record_mode: RecordMode,
     pub orientation: Orientation,
+    /// The interface index for `ingressInterface` (10) and `egressInterface` (14).
+    pub if_index: u32,
     /// By IPV4, ICMPV4, IPV6, ICMPV6; a Layout that is not split has the first only.
     variants: [Option<Variant>; 4],
     /// `None` when the Layout is not split.
@@ -328,6 +336,7 @@ impl LayoutEncoder {
                 RecordMode::Split
             },
             orientation: Orientation::Initiator,
+            if_index: 0,
             variants,
             axes: split.then_some(axes),
         })
@@ -490,6 +499,12 @@ impl LayoutEncoder {
                 Source::EndMilliseconds => write_uint(milliseconds(flow.flow_last), length, out),
                 Source::StartMicroseconds => write_uint(microseconds(flow.flow_start), length, out),
                 Source::EndMicroseconds => write_uint(microseconds(flow.flow_last), length, out),
+                Source::IngressInterface | Source::EgressInterface => {
+                    write_uint(u128::from(self.if_index), length, out)
+                }
+                Source::FlowDirection { src_mac, dst_mac } => {
+                    out.push(flow_direction(flow, forward, src_mac, dst_mac, param))
+                }
                 Source::EndReason => out.push(flow.flow_end_reason),
             }
         }
@@ -787,8 +802,14 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
         1 => Source::Octets,
         2 => Source::Packets,
         6 => Source::TcpFlags,
+        10 => Source::IngressInterface,
+        14 => Source::EgressInterface,
         21 => Source::EndSysUpTime,
         22 => Source::StartSysUpTime,
+        61 => Source::FlowDirection {
+            src_mac: place_of(56),
+            dst_mac: place_of(57),
+        },
         136 => Source::EndReason,
         150 => Source::StartSeconds,
         151 => Source::EndSeconds,
@@ -814,6 +835,30 @@ fn milliseconds(time: crate::common::TimeVal) -> u128 {
 fn microseconds(time: crate::common::TimeVal) -> u128 {
     let ntp = conv_unix_to_ntp(time);
     u128::from((u64::from(ntp.second) << 32) | u64::from(ntp.fraction & !0x7ff))
+}
+
+/// `flowDirection` (IE 61), matching `ipfix_flow_direction()` in `export_common.rs`.
+fn flow_direction(
+    flow: &LayoutFlow,
+    forward: usize,
+    src_mac: Option<usize>,
+    dst_mac: Option<usize>,
+    param: &FlowTrackParameters,
+) -> u8 {
+    if param.direction_mac_set
+        && param.track_level >= TrackLevel::FullVlanEther
+        && let Some(dir_mac) = param.direction_mac
+        && let (Some(src), Some(dst)) = (src_mac, dst_mac)
+    {
+        let (src, dst) = if forward == 1 { (dst, src) } else { (src, dst) };
+        if flow.key[src..src + 6] == dir_mac {
+            return IPFIX_FLOWDIRECTION_EGRESS;
+        }
+        if flow.key[dst..dst + 6] == dir_mac {
+            return IPFIX_FLOWDIRECTION_INGRESS;
+        }
+    }
+    forward as u8
 }
 
 /// Appends `value` as an unsigned integer of `length` octets.  A value that does not fit is the
@@ -1785,5 +1830,57 @@ mod tests {
         let mut out = Vec::new();
         e.encode_record(flow, 0, &param(), &mut out);
         assert_eq!(out, [0x12, 0x34, 0x56, 0x00, 0x00, 0x9a, 0xbc, 0xde]);
+    }
+
+    #[test]
+    fn interface_and_flow_direction_are_encoded() {
+        let specs = [
+            field("sm", "sourceMacAddress", true),
+            field("dm", "postDestinationMacAddress", true),
+            field("in", "ingressInterface", false),
+            field("out", "egressInterface", false),
+            field("dir", "flowDirection", false),
+        ];
+        let layout = compile(&specs, crate::cache::layout::compile::TableMode::Bi).unwrap();
+        let mut e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, false).unwrap();
+        e.if_index = 42;
+        let mut table = LayoutFlowTable::new(&layout);
+        let p = ParsedPacket {
+            af: 2,
+            protocol: 6,
+            src_mac: [0x00, 0x11, 0x22, 0x33, 0x44, 0x55],
+            dst_mac: [0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb],
+            length: 64,
+            ..Default::default()
+        };
+        table.process(&p, 64, &param());
+        let flow = table.flows.values().next().unwrap();
+
+        let mut p_egress = param();
+        p_egress.track_level = TrackLevel::FullVlanEther;
+        p_egress.direction_mac_set = true;
+        p_egress.direction_mac = Some([0x00, 0x11, 0x22, 0x33, 0x44, 0x55]);
+        let mut out = Vec::new();
+        e.encode_record(flow, 0, &p_egress, &mut out);
+        assert_eq!(
+            &out[12..],
+            [0, 0, 0, 42, 0, 0, 0, 42, IPFIX_FLOWDIRECTION_EGRESS]
+        );
+
+        // Reversing forward swaps the MAC pair, so the same flow is ingress.
+        out.clear();
+        e.encode_record(flow, 1, &p_egress, &mut out);
+        assert_eq!(
+            &out[12..],
+            [0, 0, 0, 42, 0, 0, 0, 42, IPFIX_FLOWDIRECTION_INGRESS]
+        );
+
+        // Without direction_mac, flowDirection falls back to the forward side index.
+        out.clear();
+        e.encode_record(flow, 0, &param(), &mut out);
+        assert_eq!(out[20], 0);
+        out.clear();
+        e.encode_record(flow, 1, &param(), &mut out);
+        assert_eq!(out[20], 1);
     }
 }

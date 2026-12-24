@@ -690,7 +690,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|layout| (layout, rsoftflowd::config::apply::path_split(config)))
     }) {
         Some((layout, split)) => match LayoutRun::new(&layout, version as u16, split) {
-            Ok(run) => Some(run),
+            Ok(mut run) => {
+                run.set_if_index(if_index);
+                Some(run)
+            }
             Err(e) => {
                 eprintln!("rsoftflowd: cannot use the configuration file: {e}");
                 std::process::exit(1);
