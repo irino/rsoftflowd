@@ -250,6 +250,8 @@ fn die_clap_error(command: &clap::Command, e: &clap::Error, argv: &[std::ffi::Os
                 "pcap-buffer-size" => die_usage("Invalid pcap buffer size\n\n"),
                 "psamp-port" => die_usage("Invalid -R port\n\n"),
                 "max-l4-payload-size" => die_usage("Invalid maximum L4 payload size\n\n"),
+                "template-refresh-packets" => die_usage("Invalid template refresh packets\n\n"),
+                "template-refresh-seconds" => die_usage("Invalid template refresh seconds\n\n"),
                 "mpls-labels" => die_usage("Invalid number of MPLS label (1 to 10)\n\n"),
                 "mpls-octets" => die_usage("Invalid MPLS octets mode (include or exclude)\n\n"),
                 "netflow-version" => {
@@ -381,6 +383,16 @@ pub fn validate_options(args: &RsoftflowdArgs) -> Option<UdpSocket> {
         && !(1..=10).contains(&labels)
     {
         die_usage("Invalid number of MPLS label (1 to 10)\n\n");
+    }
+    if let Some(packets) = args.template_refresh_packets
+        && !(1..=i32::MAX as u32).contains(&packets)
+    {
+        die_usage("Invalid template refresh packets\n\n");
+    }
+    if let Some(seconds) = args.template_refresh_timeout
+        && seconds > i32::MAX as u32
+    {
+        die_usage("Invalid template refresh seconds\n\n");
     }
     if let Some(size) = args.max_l4_payload_size {
         if !(IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE..=IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE)

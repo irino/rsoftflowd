@@ -242,8 +242,16 @@ fn apply_exporter(
         errors.push("exportingProcess: a template refresh of 0 is not supported".to_string());
     }
     if first.protocol == "udp" {
-        args.template_refresh_packets = packets;
-        args.template_refresh_timeout = Some(timeout.unwrap_or(TEMPLATE_REFRESH_TIMEOUT));
+        if packets.is_some() {
+            warnings.overrides(args, "template_refresh_packets", "--template-refresh-packets");
+            args.template_refresh_packets = packets;
+        }
+        if timeout.is_some() {
+            warnings.overrides(args, "template_refresh_timeout", "--template-refresh-seconds");
+            args.template_refresh_timeout = timeout;
+        } else if args.template_refresh_timeout.is_none() {
+            args.template_refresh_timeout = Some(TEMPLATE_REFRESH_TIMEOUT);
+        }
     }
 
     let mut hosts = Vec::new();

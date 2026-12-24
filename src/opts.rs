@@ -43,14 +43,6 @@ pub struct RsoftflowdArgs {
     #[arg(skip)]
     pub from_command_line: Vec<String>,
 
-    /// `templateRefreshPacket` of `--config`: packets between two sendings of the templates.
-    #[arg(skip)]
-    pub template_refresh_packets: Option<u32>,
-
-    /// `templateRefreshTimeout` of `--config`: seconds after which the templates are sent again.
-    #[arg(skip)]
-    pub template_refresh_timeout: Option<u32>,
-
     /// Specify interface to listen on (\[idx:\]interface)
     #[arg(
         short = 'i',
@@ -376,6 +368,26 @@ pub struct RsoftflowdArgs {
         help = "Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507 (default: 1428). A size over 512 given for IPFIX over UDP is logged as a warning."
     )]
     pub max_l4_payload_size: Option<u32>,
+
+    /// Send templates again after this many data packets (`templateRefreshPacket` of
+    /// `--config`)
+    #[arg(
+        overrides_with = "template_refresh_packets",
+        long = "template-refresh-packets",
+        value_name = "packets",
+        help = "Send templates again after this many data packets (default: 16)"
+    )]
+    pub template_refresh_packets: Option<u32>,
+
+    /// Send templates again with data after this time (`templateRefreshTimeout` of
+    /// `--config`)
+    #[arg(
+        overrides_with = "template_refresh_timeout",
+        long = "template-refresh-seconds",
+        value_name = "seconds",
+        help = "Send templates again with data after this time (default: 0, disabled)"
+    )]
+    pub template_refresh_timeout: Option<u32>,
 
     /// Specify seconds for reinitialize boot time
     #[arg(

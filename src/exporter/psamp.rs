@@ -3,11 +3,14 @@
 
 use crate::common::{FlowTrackParameters, TimeVal};
 use crate::exporter::NetflowTarget;
-use crate::exporter::export_common::ipfix_get_max_l4_payload_size;
+use crate::exporter::export_common::{
+    ipfix_get_max_l4_payload_size, template_refresh_packets, template_refresh_seconds,
+};
 use byteorder::{BigEndian, WriteBytesExt};
 use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::Instant;
 
 const PSAMP_SOFTFLOWD_TEMPLATE_ID: u16 = 3072;
 const PSAMP_SELECTION_SEQUENCE_ID: u16 = 301;
@@ -28,6 +31,7 @@ pub fn psamp_datalinkframe_size() -> usize {
 /// The Data Records sent to each destination: the Sequence Numbers.
 static PSAMP_DESTINATION_RECORDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static PSAMP_PKTS_UNTIL_TEMPLATE: AtomicI32 = AtomicI32::new(-1);
+static PSAMP_TEMPLATE_SENT: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Puts the sequence number and the template counter back to the values of a new process.
 /// The tests use it, so that they do not depend on what the other tests exported before.
@@ -97,10 +101,17 @@ pub fn send_psamp(
 
     let mut send_template = false;
     let current_pkts = PSAMP_PKTS_UNTIL_TEMPLATE.load(Ordering::Relaxed);
-    if current_pkts <= 0 {
+    let mut template_sent = PSAMP_TEMPLATE_SENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let timeout = u64::from(template_refresh_seconds());
+    let expired = timeout > 0 && template_sent.is_some_and(|at| at.elapsed().as_secs() >= timeout);
+    if current_pkts <= 0 || expired {
         send_template = true;
-        PSAMP_PKTS_UNTIL_TEMPLATE.store(16, Ordering::Relaxed);
+        PSAMP_PKTS_UNTIL_TEMPLATE.store(template_refresh_packets(), Ordering::Relaxed);
+        *template_sent = Some(Instant::now());
     }
+    drop(template_sent);
     PSAMP_PKTS_UNTIL_TEMPLATE.fetch_sub(1, Ordering::Relaxed);
 
     let now = crate::exporter::get_active_now(param);

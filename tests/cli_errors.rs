@@ -31,7 +31,7 @@ fn test_d26_help_writes_the_usage_of_c_to_stderr_and_exits_with_0() {
             ),
             "{flag}: {text}"
         );
-        assert_eq!(text.lines().count(), 70, "{flag}");
+        assert_eq!(text.lines().count(), 76, "{flag}");
     }
 }
 

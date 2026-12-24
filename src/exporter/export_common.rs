@@ -302,6 +302,8 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
     // used again for the next flow, not allocated for each flow.
     let mut flow_bytes: Vec<u8> = Vec::with_capacity(256);
 
+    // Set when the templates left no room for a record: send it first.
+    let mut skip_template = false;
     while j < num_flows {
         let mut packet = Vec::with_capacity(max_l4_payload_size);
         let _ = export_build_flow_header(&mut packet, version, sp.param);
@@ -311,7 +313,9 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let mut template_records = 0u16;
         let mut option_data_records = 0u64;
 
-        if get_pkts_until_template() <= 0 || template_timeout_passed() {
+        let with_template = !std::mem::take(&mut skip_template)
+            && (get_pkts_until_template() <= 0 || template_timeout_passed());
+        if with_template {
             // The templates may not fit in one message: build them aside, then copy them Set
             // by Set, sending a message whenever the next Set does not fit (RFC 7011 section
             // 10.3.3).  Each of these Sets holds one record.
@@ -502,6 +506,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
 
         num_packets += 1;
         decrement_pkts_until_template();
+        skip_template = i == 0 && with_template;
         j += i;
     }
 

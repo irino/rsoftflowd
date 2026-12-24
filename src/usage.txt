@@ -51,6 +51,12 @@ This is {prog} version {version}. Valid commandline options:
   --max-l4-payload-size bytes
                           Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet,
                           from 512 to 65507 (default: 1428)
+  --template-refresh-packets packets
+                          Send templates again after this many data packets
+                          (default: 16)
+  --template-refresh-seconds seconds
+                          Send templates again with data after this time
+                          (default: 0, disabled)
   -I, --reinit-interval seconds
                           Specify seconds for reinitialize boot time
   -g, --gauge-cpu-clock   Gauge cpu clock (total and export) for benchmark
