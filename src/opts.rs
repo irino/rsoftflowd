@@ -149,13 +149,13 @@ pub struct RsoftflowdArgs {
     )]
     pub netflow_version: String,
 
-    /// Send Cisco NetFlow(tm)-compatible packets to host:port
+    /// Send Cisco NetFlow(tm)-compatible packets to host[:port]
     #[arg(
         short = 'n',
         long = "netflow-dest",
-        value_name = "host:port",
+        value_name = "host[:port]",
         overrides_with = "collector",
-        help = "Send Cisco NetFlow(tm)-compatible packets to host:port"
+        help = "Send Cisco NetFlow(tm)-compatible packets to host[:port]. Without a port, 4739 is used."
     )]
     pub collector: Option<String>,
 
@@ -373,7 +373,7 @@ pub struct RsoftflowdArgs {
         overrides_with = "max_l4_payload_size",
         long = "max-l4-payload-size",
         value_name = "bytes",
-        help = "Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507 (default: 1428)"
+        help = "Largest L4 payload size of an IPFIX, NetFlow v9 or PSAMP packet, from 512 to 65507 (default: 1428). A size over 512 given for IPFIX over UDP is logged as a warning."
     )]
     pub max_l4_payload_size: Option<u32>,
 
