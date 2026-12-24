@@ -870,11 +870,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_deref()
         .unwrap_or_else(|| args.interface.as_deref().unwrap_or(""));
     for dest in &targets.destinations {
-        let (host, serv) = if let Some(idx) = dest.arg.rfind(':') {
-            (&dest.arg[..idx], &dest.arg[idx + 1..])
-        } else {
-            (&dest.arg[..], "")
-        };
+        // The argument of -n may have no port: show the one that is used.
+        let shown = rsoftflowd::cli_errors::normalize_collector_addr(&dest.arg)
+            .unwrap_or_else(|| dest.arg.clone());
+        let (host, serv) = shown.rsplit_once(':').unwrap_or((shown.as_str(), ""));
+        let host = host.trim_start_matches('[').trim_end_matches(']');
         log::info!("Exporting flows from {} to [{}]:{}", cap_src, host, serv);
     }
     // As C: the boot time (SysUptime) is the time of the start of the main loop.
