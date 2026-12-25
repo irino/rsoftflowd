@@ -4,7 +4,8 @@
 use crate::common::{FlowTrackParameters, TimeVal};
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
-    ipfix_get_max_l4_payload_size, template_refresh_packets, template_refresh_seconds,
+    ipfix_get_max_l4_payload_size, template_initial_count, template_refresh_packets,
+    template_refresh_seconds,
 };
 use byteorder::{BigEndian, WriteBytesExt};
 use std::io::Write;
@@ -106,7 +107,12 @@ pub fn send_psamp(
         .unwrap_or_else(|e| e.into_inner());
     let timeout = u64::from(template_refresh_seconds());
     let expired = timeout > 0 && template_sent.is_some_and(|at| at.elapsed().as_secs() >= timeout);
+    // The number of template messages; see `ipfix_set_template_initial_count()`.
+    let mut copies = 1;
     if current_pkts <= 0 || expired {
+        if template_sent.is_none() {
+            copies = template_initial_count();
+        }
         send_template = true;
         PSAMP_PKTS_UNTIL_TEMPLATE.store(template_refresh_packets(), Ordering::Relaxed);
         *template_sent = Some(Instant::now());
@@ -134,7 +140,9 @@ pub fn send_psamp(
         packet[2] = (len >> 8) as u8;
         packet[3] = (len & 0xFF) as u8;
         // Every destination needs the template, also with -l (as C does).
-        let _ = target.send_ipfix(&mut packet, 0, false, &mut destination_records);
+        for _ in 0..copies {
+            let _ = target.send_ipfix(&mut packet, 0, false, &mut destination_records);
+        }
         packet.clear();
     }
 

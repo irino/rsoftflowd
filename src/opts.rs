@@ -369,6 +369,15 @@ pub struct RsoftflowdArgs {
     )]
     pub max_l4_payload_size: Option<u32>,
 
+    /// Send templates this many times before the first data, over UDP
+    #[arg(
+        overrides_with = "template_initial_count",
+        long = "template-initial-count",
+        value_name = "count",
+        help = "Send templates this many times before the first data, over UDP (default: 1)"
+    )]
+    pub template_initial_count: Option<u32>,
+
     /// Send templates again after this many data packets (`templateRefreshPacket` of
     /// `--config`)
     #[arg(

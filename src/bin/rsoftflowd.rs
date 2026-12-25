@@ -26,6 +26,7 @@ use rsoftflowd::daemon_setup::{
 use rsoftflowd::expire::*;
 use rsoftflowd::exporter::NetflowTarget;
 use rsoftflowd::exporter::export_common::IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE;
+use rsoftflowd::exporter::export_common::ipfix_set_template_initial_count;
 use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
 use rsoftflowd::format::format_ethermac;
 use rsoftflowd::netsock::setup_export_targets;
@@ -672,6 +673,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracker.param.report_lack_of_resources = config.is_some();
 
     ipfix_set_template_refresh(args.template_refresh_packets, args.template_refresh_timeout);
+    // Copies of the templates only help where they can be lost: over UDP.
+    if args.transport_protocol.eq_ignore_ascii_case("udp") {
+        ipfix_set_template_initial_count(args.template_initial_count);
+    }
 
     let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
     let is_psamp = args.netflow_version.to_lowercase() == "psamp";

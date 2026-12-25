@@ -18,8 +18,8 @@ use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
     IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, IPFIX_TEMPLATE_SET_ID,
     NETFLOW9_TEMPLATE_SET_ID, conv_unix_to_ntp, export_build_flow_header,
-    ipfix_get_max_l4_payload_size, template_refresh_packets, template_refresh_seconds,
-    template_resend_generation,
+    ipfix_get_max_l4_payload_size, template_initial_count, template_refresh_packets,
+    template_refresh_seconds, template_resend_generation,
 };
 
 /// The first Template ID that a Layout can have (RFC 7011: 256 and up are Data Sets).
@@ -564,10 +564,32 @@ impl LayoutEncoder {
             let mut template_records = 0;
             if !std::mem::take(&mut retry) && clock.due() {
                 let header_len = packet.len();
-                for (set, count) in self.template_sets(max_payload.saturating_sub(header_len)) {
-                    // End the message when the next Set does not fit (RFC 7011 section
-                    // 10.3.3).
-                    if template_records > 0 && packet.len() + set.len() > max_payload {
+                let sets = self.template_sets(max_payload.saturating_sub(header_len));
+                let copies = clock.copies();
+                for _ in 0..copies {
+                    for (set, count) in &sets {
+                        // End the message when the next Set does not fit (RFC 7011 section
+                        // 10.3.3).
+                        if template_records > 0 && packet.len() + set.len() > max_payload {
+                            self.close_message(
+                                &mut packet,
+                                0,
+                                template_records,
+                                param,
+                                v9_sequence,
+                            );
+                            messages.push(Message {
+                                bytes: std::mem::take(&mut packet),
+                                to_every_destination: true,
+                                data_records: 0,
+                            });
+                            export_build_flow_header(&mut packet, self.version, param);
+                            template_records = 0;
+                        }
+                        packet.extend_from_slice(set);
+                        template_records += *count;
+                    }
+                    if templates_to_every_destination || copies > 1 {
                         self.close_message(&mut packet, 0, template_records, param, v9_sequence);
                         messages.push(Message {
                             bytes: std::mem::take(&mut packet),
@@ -577,20 +599,8 @@ impl LayoutEncoder {
                         export_build_flow_header(&mut packet, self.version, param);
                         template_records = 0;
                     }
-                    packet.extend_from_slice(&set);
-                    template_records += count;
                 }
                 clock.sent();
-                if templates_to_every_destination {
-                    self.close_message(&mut packet, 0, template_records, param, v9_sequence);
-                    messages.push(Message {
-                        bytes: std::mem::take(&mut packet),
-                        to_every_destination: true,
-                        data_records: 0,
-                    });
-                    export_build_flow_header(&mut packet, self.version, param);
-                    template_records = 0;
-                }
             }
             let set_start = packet.len();
             packet.extend_from_slice(&template_id.to_be_bytes());
@@ -684,6 +694,10 @@ pub struct Message {
 pub trait TemplateClock {
     /// Whether the next message has the Template.
     fn due(&mut self) -> bool;
+    /// The messages in which to put the Template now.
+    fn copies(&mut self) -> u32 {
+        1
+    }
     /// The Template was put in a message.
     fn sent(&mut self);
     /// A message was made.
@@ -727,6 +741,13 @@ impl TemplateClock for LayoutClock {
                 .sent_at
                 .is_some_and(|at| at.elapsed().as_secs() >= u64::from(seconds));
         self.left <= 0 || timed_out || self.resend_seen != template_resend_generation()
+    }
+    fn copies(&mut self) -> u32 {
+        if self.sent_at.is_none() {
+            template_initial_count()
+        } else {
+            1
+        }
     }
     fn sent(&mut self) {
         self.left = template_refresh_packets();
@@ -1468,6 +1489,34 @@ mod tests {
         // A record does not fit in a message of this size: the flows are dropped.
         let (_, p, exported) = build_counted(&e, &flows, 40, &mut clock(16), false);
         assert_eq!((exported, p.flows_dropped), (0, 2));
+    }
+
+    /// A clock that asks for the Template in three messages before the first data.
+    struct ThreeCopies;
+
+    impl TemplateClock for ThreeCopies {
+        fn due(&mut self) -> bool {
+            true
+        }
+        fn copies(&mut self) -> u32 {
+            3
+        }
+        fn sent(&mut self) {}
+        fn packet_done(&mut self) {}
+    }
+
+    #[test]
+    fn copies_of_the_template_are_sent_in_messages_of_their_own() {
+        let e = encoder(&uni_specs(), 10);
+        let flows = flows_of(&uni_specs(), &[(tcp(A, B, 0x10, 100, 0), 60)]);
+        let (messages, _, exported) = build_counted(&e, &flows, 1428, &mut ThreeCopies, false);
+        assert_eq!((exported, messages.len()), (1, 4));
+        assert!(messages[..3].iter().all(|m| m.to_every_destination));
+        assert!(
+            messages[1..3]
+                .iter()
+                .all(|m| m.bytes[16..] == messages[0].bytes[16..])
+        );
     }
 
     #[test]

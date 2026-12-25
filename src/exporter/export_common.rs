@@ -41,6 +41,8 @@ static IPFIX_PKTS_UNTIL_TEMPLATE: AtomicI32 = AtomicI32::new(-1);
 static IPFIX_TEMPLATE_INTERVAL: AtomicI32 = AtomicI32::new(IPFIX_DEFAULT_TEMPLATE_INTERVAL);
 /// Seconds; 0 means that the templates are not sent again because of time.
 static IPFIX_TEMPLATE_TIMEOUT: AtomicU32 = AtomicU32::new(0);
+/// Template messages before the first data (`--template-initial-count`).
+static IPFIX_TEMPLATE_INITIAL_COUNT: AtomicU32 = AtomicU32::new(1);
 static IPFIX_TEMPLATE_SENT: Mutex<Option<Instant>> = Mutex::new(None);
 /// Counts the requests to send the templates again (`ipfix_resend_template()`).
 static IPFIX_RESEND_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -71,6 +73,17 @@ pub fn ipfix_set_template_refresh(packets: Option<u32>, timeout: Option<u32>) {
         IPFIX_TEMPLATE_INTERVAL.store(packets, Ordering::Relaxed);
     }
     IPFIX_TEMPLATE_TIMEOUT.store(timeout.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Sets how often the templates are sent before the first data; 1 when not given, which sends
+/// them once, with the data.
+pub fn ipfix_set_template_initial_count(count: Option<u32>) {
+    IPFIX_TEMPLATE_INITIAL_COUNT.store(count.unwrap_or(1), Ordering::Relaxed);
+}
+
+/// The template messages before the first data (see `ipfix_set_template_initial_count()`).
+pub fn template_initial_count() -> u32 {
+    IPFIX_TEMPLATE_INITIAL_COUNT.load(Ordering::Relaxed)
 }
 
 /// Whether `timeout` seconds have passed since the templates were sent.
@@ -321,13 +334,47 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
             // 10.3.3).  Each of these Sets holds one record.
             let mut sets = Vec::new();
             put_templates(&mut sets, &tmpls, bi_flag, version, sp);
+            // RFC 7011 section 8.4: before the first data, the templates can be sent several
+            // times in messages of their own.
+            let never_sent = IPFIX_TEMPLATE_SENT.lock().is_ok_and(|sent| sent.is_none());
+            let copies = if never_sent {
+                template_initial_count()
+            } else {
+                1
+            };
             templates_were_sent();
 
-            let mut pos = 0;
-            while pos < sets.len() {
-                let set_id = u16::from_be_bytes([sets[pos], sets[pos + 1]]);
-                let set_len = usize::from(u16::from_be_bytes([sets[pos + 2], sets[pos + 3]]));
-                if template_records > 0 && packet.len() + set_len > capacity {
+            for _ in 0..copies {
+                let mut pos = 0;
+                while pos < sets.len() {
+                    let set_id = u16::from_be_bytes([sets[pos], sets[pos + 1]]);
+                    let set_len = usize::from(u16::from_be_bytes([sets[pos + 2], sets[pos + 3]]));
+                    if template_records > 0 && packet.len() + set_len > capacity {
+                        send_template_packet(
+                            sp,
+                            &mut packet,
+                            version,
+                            template_records,
+                            option_data_records,
+                            &SEQUENCE,
+                        );
+                        num_packets += 1;
+                        template_records = 0;
+                        option_data_records = 0;
+                        packet.clear();
+                        let _ = export_build_flow_header(&mut packet, version, sp.param);
+                    }
+                    packet.extend_from_slice(&sets[pos..pos + set_len]);
+                    template_records += 1;
+                    // A Set ID from 256 is a Data Set: the Options Data Record.
+                    if set_id >= IPFIX_SOFTFLOWD_OPTION_TEMPLATE_ID {
+                        option_data_records += 1;
+                    }
+                    pos += set_len;
+                }
+
+                if copies > 1 || (sp.target.is_loadbalance && sp.target.destinations.len() > 1) {
+                    // Template-only message.
                     send_template_packet(
                         sp,
                         &mut packet,
@@ -336,35 +383,14 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                         option_data_records,
                         &SEQUENCE,
                     );
-                    num_packets += 1;
+                    if copies > 1 {
+                        num_packets += 1;
+                    }
                     template_records = 0;
                     option_data_records = 0;
                     packet.clear();
                     let _ = export_build_flow_header(&mut packet, version, sp.param);
                 }
-                packet.extend_from_slice(&sets[pos..pos + set_len]);
-                template_records += 1;
-                // A Set ID from 256 is a Data Set: the Options Data Record.
-                if set_id >= IPFIX_SOFTFLOWD_OPTION_TEMPLATE_ID {
-                    option_data_records += 1;
-                }
-                pos += set_len;
-            }
-
-            if sp.target.is_loadbalance && sp.target.destinations.len() > 1 {
-                // Template-only message.
-                send_template_packet(
-                    sp,
-                    &mut packet,
-                    version,
-                    template_records,
-                    option_data_records,
-                    &SEQUENCE,
-                );
-                template_records = 0;
-                option_data_records = 0;
-                packet.clear();
-                let _ = export_build_flow_header(&mut packet, version, sp.param);
             }
         }
 
