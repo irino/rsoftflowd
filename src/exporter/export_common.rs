@@ -42,6 +42,19 @@ pub const TMPLICMPV6: usize = 3;
 pub const TMPLMAX: usize = 4;
 
 static IPFIX_PKTS_UNTIL_TEMPLATE: AtomicI32 = AtomicI32::new(-1);
+static NETFLOW9_SEQUENCE: AtomicU32 = AtomicU32::new(1);
+
+pub(crate) fn netflow9_load_sequence() -> u32 {
+    NETFLOW9_SEQUENCE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn netflow9_store_sequence(seq: u32) {
+    NETFLOW9_SEQUENCE.store(seq, Ordering::Relaxed);
+}
+
+pub(crate) fn netflow9_get_next_sequence() -> u32 {
+    NETFLOW9_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
 static IPFIX_TEMPLATE_INTERVAL: AtomicI32 = AtomicI32::new(IPFIX_DEFAULT_TEMPLATE_INTERVAL);
 /// Seconds; 0 means that the templates are not sent again because of time.
 static IPFIX_TEMPLATE_TIMEOUT: AtomicU32 = AtomicU32::new(0);
@@ -286,14 +299,13 @@ fn send_template_packet(
     version: u16,
     records: u16,
     data_records: u64,
-    sequence: &AtomicU32,
 ) {
     if version == 10 {
         let total_len = packet.len() as u16;
         packet[2..4].copy_from_slice(&total_len.to_be_bytes());
     } else {
         packet[2..4].copy_from_slice(&records.to_be_bytes());
-        let seq = sequence.fetch_add(1, Ordering::Relaxed);
+        let seq = netflow9_get_next_sequence();
         packet[12..16].copy_from_slice(&seq.to_be_bytes());
     }
     log::debug!("Sending flow packet len = {}", packet.len());
@@ -327,7 +339,6 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
     let capacity = max_l4_payload_size & !3;
     let mut num_packets = 0;
     let mut j = 0;
-    static SEQUENCE: AtomicU32 = AtomicU32::new(1);
     // The records of a flow are built here and copied into the packet; the buffer is
     // used again for the next flow, not allocated for each flow.
     let mut flow_bytes: Vec<u8> = Vec::with_capacity(256);
@@ -374,7 +385,6 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                             version,
                             template_records,
                             option_data_records,
-                            &SEQUENCE,
                         );
                         num_packets += 1;
                         template_records = 0;
@@ -399,7 +409,6 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                         version,
                         template_records,
                         option_data_records,
-                        &SEQUENCE,
                     );
                     if copies > 1 {
                         num_packets += 1;
@@ -420,7 +429,6 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                     version,
                     template_records,
                     option_data_records,
-                    &SEQUENCE,
                 );
                 num_packets += 1;
             }
@@ -543,7 +551,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
             // RFC 3954 section 5.1: the count is of all the records.
             let count = records as u16 + template_records;
             packet[2..4].copy_from_slice(&count.to_be_bytes());
-            let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let seq = netflow9_get_next_sequence();
             packet[12..16].copy_from_slice(&seq.to_be_bytes());
         }
         log::debug!("Sending flow packet len = {}", packet.len());

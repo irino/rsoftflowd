@@ -979,8 +979,7 @@ pub fn send_layout_flows(
     param: &mut FlowTrackParameters,
     clock: &mut LayoutClock,
 ) -> i32 {
-    static V9_SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
-    let mut sequence = V9_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
+    let mut sequence = crate::exporter::export_common::netflow9_load_sequence();
     let to_every = target.is_loadbalance && target.destinations.len() > 1;
     let (messages, exported) = encoder.build_packets(
         flows,
@@ -990,7 +989,7 @@ pub fn send_layout_flows(
         to_every,
         &mut sequence,
     );
-    V9_SEQUENCE.store(sequence, std::sync::atomic::Ordering::Relaxed);
+    crate::exporter::export_common::netflow9_store_sequence(sequence);
     let mut sent: u32 = 0;
     let version = encoder.version;
     for message in messages {
