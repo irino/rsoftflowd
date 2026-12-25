@@ -569,7 +569,7 @@ fn template_and_data_ids(run: &Run) -> (Vec<u16>, Vec<u16>) {
                     templates.push(BigEndian::read_u16(&body[at..]));
                     at += 4 + 4 * usize::from(BigEndian::read_u16(&body[at + 2..]));
                 }
-            } else {
+            } else if id >= 512 {
                 data.push(id);
             }
         }

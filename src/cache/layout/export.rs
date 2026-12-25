@@ -15,9 +15,11 @@ use crate::cache::layout::pairs::counterpart;
 use crate::cache::layout::table::{LayoutFlow, firsts, largest};
 use crate::common::{FlowTrackParameters, TrackLevel};
 use crate::exporter::NetflowTarget;
+use crate::exporter::export::write_exporter_address;
 use crate::exporter::export_common::{
-    IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, IPFIX_TEMPLATE_SET_ID,
-    NETFLOW9_TEMPLATE_SET_ID, conv_unix_to_ntp, export_build_flow_header,
+    IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, IPFIX_OPTION_TEMPLATE_SET_ID,
+    IPFIX_TEMPLATE_SET_ID, NETFLOW9_OPTION_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID,
+    conv_unix_to_ntp, export_build_flow_header, interface_name_field,
     ipfix_get_max_l4_payload_size, template_initial_count, template_refresh_packets,
     template_refresh_seconds, template_resend_generation,
 };
@@ -52,23 +54,33 @@ const PROTOCOL_IDENTIFIER: u16 = 4;
 const IPPROTO_ICMP: u8 = 1;
 const IPPROTO_ICMPV6: u8 = 58;
 
-/// The Template IDs of the Templates of a Layout, in the order IPv4, ICMP, IPv6, ICMPv6.
+/// The Template IDs of the Templates of a Layout, in the order IPv4, ICMP, IPv6, ICMPv6,
+/// and the Option Template ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TemplateIds(pub [u16; 4]);
+pub struct TemplateIds {
+    pub ids: [u16; 4],
+    pub option_id: u16,
+}
 
 impl TemplateIds {
-    /// `base`, `base + 1`, `base + 2` and `base + 3`.
+    /// `base`, `base + 1`, `base + 2` and `base + 3`, with option ID `256`.
     pub const fn consecutive(base: u16) -> Self {
-        TemplateIds([base, base + 1, base + 2, base + 3])
+        TemplateIds {
+            ids: [base, base + 1, base + 2, base + 3],
+            option_id: 256,
+        }
     }
 
     /// The IDs that the exporter of the command line has (and the Preset keeps).
-    pub const SOFTFLOWD: TemplateIds = TemplateIds([
-        crate::exporter::export_common::IPFIX_SOFTFLOWD_V4_TEMPLATE_ID,
-        crate::exporter::export_common::IPFIX_SOFTFLOWD_ICMPV4_TEMPLATE_ID,
-        crate::exporter::export_common::IPFIX_SOFTFLOWD_V6_TEMPLATE_ID,
-        crate::exporter::export_common::IPFIX_SOFTFLOWD_ICMPV6_TEMPLATE_ID,
-    ]);
+    pub const SOFTFLOWD: TemplateIds = TemplateIds {
+        ids: [
+            crate::exporter::export_common::IPFIX_SOFTFLOWD_V4_TEMPLATE_ID,
+            crate::exporter::export_common::IPFIX_SOFTFLOWD_ICMPV4_TEMPLATE_ID,
+            crate::exporter::export_common::IPFIX_SOFTFLOWD_V6_TEMPLATE_ID,
+            crate::exporter::export_common::IPFIX_SOFTFLOWD_ICMPV6_TEMPLATE_ID,
+        ],
+        option_id: crate::exporter::export_common::IPFIX_SOFTFLOWD_OPTION_TEMPLATE_ID,
+    };
 }
 
 /// How the flows of a table become records.
@@ -216,7 +228,9 @@ pub struct LayoutEncoder {
     pub orientation: Orientation,
     /// The interface index for `ingressInterface` (10) and `egressInterface` (14).
     pub if_index: u32,
-    /// By IPV4, ICMPV4, IPV6, ICMPV6; a Layout that is not split has the first only.
+    /// The Template ID for Options Template / Data.
+    pub option_template_id: u16,
+    /// By IPV4, ICMPV4, IPV6, ICMPv6; a Layout that is not split has the first only.
     variants: [Option<Variant>; 4],
     /// `None` when the Layout is not split.
     axes: Option<Axes>,
@@ -241,7 +255,12 @@ impl LayoutEncoder {
         if version != 9 && version != 10 {
             return Err(format!("version {version} has no templates"));
         }
-        if let Some(id) = ids.0.iter().find(|&&id| id < FIRST_TEMPLATE_ID) {
+        if let Some(id) = ids
+            .ids
+            .iter()
+            .chain(std::iter::once(&ids.option_id))
+            .find(|&&id| id < FIRST_TEMPLATE_ID)
+        {
             return Err(format!("template ID {id} is below 256"));
         }
         if version == 9
@@ -311,7 +330,7 @@ impl LayoutEncoder {
                 }
             }
             for index in wanted {
-                let variant = Variant::new(ids.0[index], index, family_offset.is_some(), &fields);
+                let variant = Variant::new(ids.ids[index], index, family_offset.is_some(), &fields);
                 if version == 9
                     && let Some(field) = variant.fields.iter().find(|f| !netflow9_has(f.id))
                 {
@@ -323,7 +342,7 @@ impl LayoutEncoder {
                 variants[index] = Some(variant);
             }
         } else {
-            variants[0] = Some(Variant::new(ids.0[0], IPV4, false, &fields));
+            variants[0] = Some(Variant::new(ids.ids[0], IPV4, false, &fields));
         }
         Ok(LayoutEncoder {
             version,
@@ -337,6 +356,7 @@ impl LayoutEncoder {
             },
             orientation: Orientation::Initiator,
             if_index: 0,
+            option_template_id: ids.option_id,
             variants,
             axes: split.then_some(axes),
         })
@@ -382,8 +402,9 @@ impl LayoutEncoder {
     /// Appends the Template Set that holds the Template Records (RFC 7011 section 3.4.1, RFC
     /// 3954 section 5.2).  Returns how many Template Records.
     pub fn put_template(&self, packet: &mut Vec<u8>) -> usize {
+        let param = FlowTrackParameters::default();
         let mut records = 0;
-        for (set, count) in self.template_sets(usize::MAX) {
+        for (set, count, _is_option_data) in self.template_sets(usize::MAX, &param) {
             packet.extend_from_slice(&set);
             records += count;
         }
@@ -391,8 +412,12 @@ impl LayoutEncoder {
     }
 
     /// The Template Sets, each of at most `room` octets, with their numbers of Template
-    /// Records.  A record that is larger than `room` has a Set of its own.
-    fn template_sets(&self, room: usize) -> Vec<(Vec<u8>, usize)> {
+    /// Records and whether it is an option data set.  A record that is larger than `room` has a Set of its own.
+    fn template_sets(
+        &self,
+        room: usize,
+        param: &FlowTrackParameters,
+    ) -> Vec<(Vec<u8>, usize, bool)> {
         let set_id = if self.version == 10 {
             IPFIX_TEMPLATE_SET_ID
         } else {
@@ -420,14 +445,126 @@ impl LayoutEncoder {
             // The Set is padded to a multiple of 4 octets at the end.
             if records > 0 && set.len() + record.len() + 3 > room {
                 pad_and_close_set(&mut set, 0);
-                sets.push((std::mem::replace(&mut set, header.clone()), records));
+                sets.push((std::mem::replace(&mut set, header.clone()), records, false));
                 records = 0;
             }
             set.extend_from_slice(&record);
             records += 1;
         }
         pad_and_close_set(&mut set, 0);
-        sets.push((set, records));
+        sets.push((set, records, false));
+
+        // Add Option Template and Option Data
+        let mut opt_set = Vec::new();
+        if self.version == 9 {
+            // NetFlow v9 Option Template (Set ID: 1)
+            let opt_tmpl_start = 0;
+            opt_set.extend_from_slice(&NETFLOW9_OPTION_TEMPLATE_SET_ID.to_be_bytes());
+            opt_set.extend_from_slice(&0u16.to_be_bytes());
+            opt_set.extend_from_slice(&self.option_template_id.to_be_bytes());
+            opt_set.extend_from_slice(&4u16.to_be_bytes()); // scope_length
+            opt_set.extend_from_slice(&12u16.to_be_bytes()); // option_length (3 fields * 4 = 12)
+
+            opt_set.extend_from_slice(&2u16.to_be_bytes()); // scope: interface
+            opt_set.extend_from_slice(&4u16.to_be_bytes());
+
+            opt_set.extend_from_slice(&34u16.to_be_bytes()); // samplingInterval
+            opt_set.extend_from_slice(&4u16.to_be_bytes());
+            opt_set.extend_from_slice(&35u16.to_be_bytes()); // samplingAlgorithm
+            opt_set.extend_from_slice(&1u16.to_be_bytes());
+            opt_set.extend_from_slice(&82u16.to_be_bytes()); // interfaceName
+            opt_set.extend_from_slice(&16u16.to_be_bytes());
+
+            pad_and_close_set(&mut opt_set, opt_tmpl_start);
+            sets.push((opt_set, 1, false));
+
+            // NetFlow v9 Option Data Record (Set ID: 256)
+            let mut opt_data_set = Vec::new();
+            let opt_data_start = 0;
+            opt_data_set.extend_from_slice(&self.option_template_id.to_be_bytes());
+            opt_data_set.extend_from_slice(&0u16.to_be_bytes());
+
+            opt_data_set.extend_from_slice(&self.if_index.to_be_bytes());
+            let rate = if param.sample_rate > 1 {
+                param.sample_rate
+            } else {
+                1
+            };
+            opt_data_set.extend_from_slice(&rate.to_be_bytes());
+            opt_data_set.push(1); // samplingAlgorithm: deterministic (1)
+            opt_data_set.extend_from_slice(&interface_name_field(&param.interface_name));
+
+            pad_and_close_set(&mut opt_data_set, opt_data_start);
+            sets.push((opt_data_set, 1, true));
+        } else {
+            // IPFIX Option Template (Set ID: 3)
+            let opt_tmpl_start = 0;
+            opt_set.extend_from_slice(&IPFIX_OPTION_TEMPLATE_SET_ID.to_be_bytes());
+            opt_set.extend_from_slice(&0u16.to_be_bytes());
+            opt_set.extend_from_slice(&self.option_template_id.to_be_bytes());
+            opt_set.extend_from_slice(&10u16.to_be_bytes());
+            opt_set.extend_from_slice(&1u16.to_be_bytes());
+
+            opt_set.extend_from_slice(&143u16.to_be_bytes()); // meteringProcessId
+            opt_set.extend_from_slice(&4u16.to_be_bytes());
+
+            let opt_fields: [(u16, u16); 9] = [
+                (160, 8),  // systemInitTimeMilliseconds
+                (305, 4),  // samplingPacketInterval
+                (306, 4),  // samplingPacketSpace
+                (304, 2),  // selectorAlgorithm
+                (82, 16),  // interfaceName
+                (130, 4),  // exporterIPv4Address
+                (131, 16), // exporterIPv6Address
+                (403, 4),  // originalExporterIPv4Address
+                (404, 16), // originalExporterIPv6Address
+            ];
+            for (ie, len) in opt_fields {
+                opt_set.extend_from_slice(&ie.to_be_bytes());
+                opt_set.extend_from_slice(&len.to_be_bytes());
+            }
+            pad_and_close_set(&mut opt_set, opt_tmpl_start);
+            sets.push((opt_set, 1, false));
+
+            // IPFIX Option Data Record (Set ID: 256)
+            let mut opt_data_set = Vec::new();
+            let opt_data_start = 0;
+            opt_data_set.extend_from_slice(&self.option_template_id.to_be_bytes());
+            opt_data_set.extend_from_slice(&0u16.to_be_bytes());
+
+            let pid = std::process::id();
+            opt_data_set.extend_from_slice(&pid.to_be_bytes());
+
+            let boot_ms = (param.system_boot_time.tv_sec as u64) * 1000
+                + (param.system_boot_time.tv_usec as u64) / 1000;
+            opt_data_set.extend_from_slice(&boot_ms.to_be_bytes());
+
+            let interval: u32 = 1;
+            let space = if param.sample_rate > 0 {
+                param.sample_rate - 1
+            } else {
+                0
+            };
+            opt_data_set.extend_from_slice(&interval.to_be_bytes());
+            opt_data_set.extend_from_slice(&space.to_be_bytes());
+
+            opt_data_set.extend_from_slice(&1u16.to_be_bytes());
+            opt_data_set.extend_from_slice(&interface_name_field(&param.interface_name));
+
+            let mut exporter_addr = [0u8; 4 + 16 + 4 + 16];
+            for (offset, length) in [(0, 4), (4, 16), (20, 4), (24, 16)] {
+                write_exporter_address(
+                    &param.exporter_addrs,
+                    &mut exporter_addr[offset..offset + length],
+                    length,
+                );
+            }
+            opt_data_set.extend_from_slice(&exporter_addr);
+
+            pad_and_close_set(&mut opt_data_set, opt_data_start);
+            sets.push((opt_data_set, 1, true));
+        }
+
         sets
     }
 
@@ -562,12 +699,13 @@ impl LayoutEncoder {
             let mut packet = Vec::with_capacity(max_payload);
             export_build_flow_header(&mut packet, self.version, param);
             let mut template_records = 0;
+            let mut option_data_records = 0u64;
             if !std::mem::take(&mut retry) && clock.due() {
                 let header_len = packet.len();
-                let sets = self.template_sets(max_payload.saturating_sub(header_len));
+                let sets = self.template_sets(max_payload.saturating_sub(header_len), param);
                 let copies = clock.copies();
                 for _ in 0..copies {
-                    for (set, count) in &sets {
+                    for (set, count, is_option_data) in &sets {
                         // End the message when the next Set does not fit (RFC 7011 section
                         // 10.3.3).
                         if template_records > 0 && packet.len() + set.len() > max_payload {
@@ -575,29 +713,50 @@ impl LayoutEncoder {
                                 &mut packet,
                                 0,
                                 template_records,
+                                option_data_records,
                                 param,
                                 v9_sequence,
                             );
                             messages.push(Message {
                                 bytes: std::mem::take(&mut packet),
                                 to_every_destination: true,
-                                data_records: 0,
+                                data_records: option_data_records,
                             });
+                            if self.version == 10 {
+                                param.ipfix_data_records += option_data_records;
+                            }
                             export_build_flow_header(&mut packet, self.version, param);
                             template_records = 0;
+                            option_data_records = 0;
                         }
                         packet.extend_from_slice(set);
-                        template_records += *count;
+                        if *is_option_data {
+                            template_records += 1;
+                            option_data_records += 1;
+                        } else {
+                            template_records += *count;
+                        }
                     }
                     if templates_to_every_destination || copies > 1 {
-                        self.close_message(&mut packet, 0, template_records, param, v9_sequence);
+                        self.close_message(
+                            &mut packet,
+                            0,
+                            template_records,
+                            option_data_records,
+                            param,
+                            v9_sequence,
+                        );
                         messages.push(Message {
                             bytes: std::mem::take(&mut packet),
                             to_every_destination: true,
-                            data_records: 0,
+                            data_records: option_data_records,
                         });
+                        if self.version == 10 {
+                            param.ipfix_data_records += option_data_records;
+                        }
                         export_build_flow_header(&mut packet, self.version, param);
                         template_records = 0;
+                        option_data_records = 0;
                     }
                 }
                 clock.sent();
@@ -627,7 +786,7 @@ impl LayoutEncoder {
                     j += 1;
                 } else {
                     retry = true;
-                    self.close_message(&mut packet, 0, template_records, param, v9_sequence);
+                    self.close_message(&mut packet, 0, template_records, 0, param, v9_sequence);
                     messages.push(Message {
                         bytes: packet,
                         to_every_destination: false,
@@ -638,7 +797,14 @@ impl LayoutEncoder {
                 continue;
             }
             pad_and_close_set(&mut packet, set_start);
-            self.close_message(&mut packet, records, template_records, param, v9_sequence);
+            self.close_message(
+                &mut packet,
+                records,
+                template_records,
+                0,
+                param,
+                v9_sequence,
+            );
             param.records_sent += records as u64;
             param.ipfix_data_records += records as u64;
             messages.push(Message {
@@ -662,6 +828,7 @@ impl LayoutEncoder {
         packet: &mut [u8],
         data_records: usize,
         template_records: usize,
+        option_data_records: u64,
         param: &FlowTrackParameters,
         v9_sequence: &mut u32,
     ) {
@@ -677,6 +844,7 @@ impl LayoutEncoder {
             packet[12..16].copy_from_slice(&v9_sequence.to_be_bytes());
             *v9_sequence = v9_sequence.wrapping_add(1);
         }
+        let _ = option_data_records;
     }
 }
 
@@ -989,7 +1157,7 @@ mod tests {
     fn encoder(specs: &[FieldSpec], version: u16) -> LayoutEncoder {
         LayoutEncoder::new(
             &layout(specs),
-            TemplateIds::consecutive(256),
+            TemplateIds::consecutive(512),
             version,
             false,
         )
@@ -1090,7 +1258,7 @@ mod tests {
         encoder: &LayoutEncoder,
         flows: &[LayoutFlow],
         max_payload: usize,
-        clock: &mut TestClock,
+        clock: &mut dyn TemplateClock,
         to_every: bool,
     ) -> (Vec<Message>, FlowTrackParameters, usize) {
         let mut param = param();
@@ -1143,9 +1311,9 @@ mod tests {
         let mut packet = Vec::new();
         e.put_template(&mut packet);
         let sets = sets(&packet, 0);
-        assert_eq!(sets.len(), 1);
+        assert_eq!(sets.len(), 3);
         assert_eq!(sets[0].0, 2);
-        assert_eq!(be16(&sets[0].1, 0), 256);
+        assert_eq!(be16(&sets[0].1, 0), 512);
         let expected: Vec<(u16, u16, Option<u32>)> = [
             (4, 1),
             (8, 4),
@@ -1190,9 +1358,9 @@ mod tests {
         assert_eq!(be32(m, 8), 0);
         assert_eq!(be32(m, 12), 77);
         let sets = sets(m, 16);
-        assert_eq!(sets.len(), 2);
+        assert_eq!(sets.len(), 4);
         assert_eq!(sets[0].0, 2);
-        assert_eq!(sets[1].0, 256);
+        assert_eq!(sets[3].0, 512);
         let mut expected = vec![6, 10, 0, 0, 1, 10, 0, 0, 2];
         expected.extend(1234u16.to_be_bytes());
         expected.extend(80u16.to_be_bytes());
@@ -1204,8 +1372,8 @@ mod tests {
         expected.push(1);
         // The record, and the padding of the set to 4 octets.
         let record_len = expected.len();
-        assert_eq!(&sets[1].1[..record_len], expected.as_slice());
-        assert!(sets[1].1[record_len..].iter().all(|&b| b == 0));
+        assert_eq!(&sets[3].1[..record_len], expected.as_slice());
+        assert!(sets[3].1[record_len..].iter().all(|&b| b == 0));
         assert_eq!(p.records_sent, 1);
     }
 
@@ -1222,6 +1390,7 @@ mod tests {
         assert_eq!(e.record_mode, RecordMode::Single);
         let (messages, _) = build(&e, &flows, 1400, &mut clock(16), false);
         let sets = sets(&messages[0].bytes, 16);
+        let data_set = sets.iter().find(|s| s.0 == 512).unwrap();
         // The Template has the Reverse Information Elements: the enterprise bit and 29305.
         assert_eq!(
             template_fields(&sets[0].1, true)[5..],
@@ -1240,12 +1409,13 @@ mod tests {
         expected.extend(100u64.to_be_bytes());
         expected.push(0x12);
         expected.push(0x12);
-        assert_eq!(&sets[1].1[..expected.len()], expected.as_slice());
+        assert_eq!(&data_set.1[..expected.len()], expected.as_slice());
 
         // With the lower side as the forward direction, as the flows of the options do.
         e.orientation = Orientation::LowerSide;
         let (messages, _) = build(&e, &flows, 1400, &mut clock(16), false);
         let sets = super::tests::sets(&messages[0].bytes, 16);
+        let data_set = sets.iter().find(|s| s.0 == 512).unwrap();
         let mut expected = vec![6, 10, 0, 0, 1, 10, 0, 0, 2];
         expected.extend(1234u16.to_be_bytes());
         expected.extend(80u16.to_be_bytes());
@@ -1253,7 +1423,7 @@ mod tests {
         expected.extend(100u64.to_be_bytes());
         expected.push(0x12);
         expected.push(0x12);
-        assert_eq!(&sets[1].1[..expected.len()], expected.as_slice());
+        assert_eq!(&data_set.1[..expected.len()], expected.as_slice());
     }
 
     #[test]
@@ -1267,7 +1437,8 @@ mod tests {
         let (messages, p) = build(&e, &flows, 1400, &mut clock(16), false);
         assert_eq!(p.records_sent, 2);
         let sets = sets(&messages[0].bytes, 16);
-        let body = &sets[1].1;
+        let data_set = sets.iter().find(|s| s.0 == 512).unwrap();
+        let body = &data_set.1;
         let record_len = e.record_len();
         // The first record has the lower side (A) as the source, the second has B.
         assert_eq!(&body[1..5], [10, 0, 0, 1]);
@@ -1315,7 +1486,11 @@ mod tests {
         let mut sequence = 1;
         let (messages, _) =
             e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
-        let body = &sets(&messages[0].bytes, 16)[1].1;
+        let data_set = sets(&messages[0].bytes, 16)
+            .into_iter()
+            .find(|s| s.0 == 512)
+            .unwrap();
+        let body = &data_set.1;
         let mut expected = vec![6, 10, 0, 0, 1, 10, 0, 0, 2];
         expected.extend(600_500u32.to_be_bytes());
         expected.extend(602_001u32.to_be_bytes());
@@ -1355,10 +1530,10 @@ mod tests {
             assert_eq!(templates, usize::from(index == 0), "message {index}");
             let data: usize = sets
                 .iter()
-                .filter(|(id, _)| *id == 256)
+                .filter(|(id, _)| *id >= 512)
                 .map(|(_, body)| body.len() / e.record_len())
                 .sum();
-            before += data as u32;
+            before += message.data_records as u32;
             records += data;
         }
         assert_eq!(records, 40);
@@ -1392,14 +1567,14 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert!(messages[0].to_every_destination);
         let sets0 = sets(&messages[0].bytes, 16);
-        assert_eq!(sets0.len(), 1);
+        assert_eq!(sets0.len(), 3);
         assert_eq!(sets0[0].0, 2);
         assert!(!messages[1].to_every_destination);
         let sets1 = sets(&messages[1].bytes, 16);
         assert_eq!(sets1.len(), 1);
-        assert_eq!(sets1[0].0, 256);
-        // The Template Message has no Data Record, so the Data Message has the sequence 0.
-        assert_eq!(be32(&messages[1].bytes, 8), 0);
+        assert_eq!(sets1[0].0, 512);
+        // The Template Message has 1 Option Data Record, so the Data Message has the sequence 1.
+        assert_eq!(be32(&messages[1].bytes, 8), 1);
         assert_eq!(p.records_sent, 1);
     }
 
@@ -1421,13 +1596,15 @@ mod tests {
             e.build_packets(&refs, &mut p, &mut clock(16), 1400, false, &mut sequence);
         let m = &messages[0].bytes;
         assert_eq!(be16(m, 0), 9);
-        // The count is of the Template Record and the Data Record.
-        assert_eq!(be16(m, 2), 2);
+        // The count is of the Template Record, Option Template Record, Option Data Record and Data Record.
+        assert_eq!(be16(m, 2), 4);
         assert_eq!(be32(m, 12), 7);
         assert_eq!(sequence, 8);
         let sets = sets(m, 20);
         assert_eq!(sets[0].0, 0);
-        assert_eq!(sets[1].0, 256);
+        assert_eq!(sets[1].0, 1);
+        assert_eq!(sets[2].0, 256);
+        assert_eq!(sets[3].0, 512);
         // v9 has no enterprise bit, and the fields are the same.
         assert_eq!(template_fields(&sets[0].1, false).len(), 11);
     }
@@ -1436,7 +1613,7 @@ mod tests {
     fn what_netflow_v9_cannot_export() {
         let large = LayoutEncoder::new(
             &layout(&uni_specs()),
-            TemplateIds::consecutive(256),
+            TemplateIds::consecutive(512),
             9,
             false,
         );
@@ -1538,7 +1715,7 @@ mod tests {
     fn a_bidirectional_layout_without_a_reverse_field_makes_a_record_for_each_direction() {
         use crate::cache::layout::compile::TableMode;
         let layout = compile(&uni_specs(), TableMode::Bi).unwrap();
-        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, false).unwrap();
+        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(512), 10, false).unwrap();
         assert_eq!(e.record_mode, RecordMode::Split);
         let mut table = LayoutFlowTable::new(&layout);
         table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
@@ -1555,7 +1732,7 @@ mod tests {
         use crate::cache::layout::compile::TableMode;
         let layout = compile(&bi_specs(), TableMode::Uni).unwrap();
         assert_eq!(layout.warnings.len(), 2, "{:?}", layout.warnings);
-        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, false).unwrap();
+        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(512), 10, false).unwrap();
         assert_eq!(e.record_mode, RecordMode::Single);
         let mut table = LayoutFlowTable::new(&layout);
         table.process(&tcp(A, B, 0x02, 1, 0), 60, &param());
@@ -1567,7 +1744,8 @@ mod tests {
         let (messages, p) = build(&e, &flows, 1400, &mut clock(16), false);
         assert_eq!(p.records_sent, 2);
         let sets = sets(&messages[0].bytes, 16);
-        let record = &sets[1].1[..e.record_len()];
+        let data_set = sets.iter().find(|s| s.0 == 512).unwrap();
+        let record = &data_set.1[..e.record_len()];
         // bi_specs() ends with octets, reverse octets, flags and reverse flags (8 + 8 + 1 + 1).
         let tail = &record[e.record_len() - 18..];
         assert_eq!(u64::from_be_bytes(tail[..8].try_into().unwrap()), 60);
@@ -1590,7 +1768,7 @@ mod tests {
             icmp_type_code_as_destination_transport_port: false,
         };
         let layout = compile(&specs, settings).unwrap();
-        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, false).unwrap();
+        let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(512), 10, false).unwrap();
         // The address family that the table adds to the key is not a field of the record.
         assert_eq!(e.record_len(), 1 + 16 + 16 + 8);
         let mut table = LayoutFlowTable::new(&layout);
@@ -1722,7 +1900,7 @@ mod tests {
         let mut data = std::collections::BTreeMap::new();
         for message in &messages {
             for (id, body) in sets(&message.bytes, 16) {
-                if id >= 256 {
+                if id >= 512 {
                     data.insert(id, body);
                 }
             }
@@ -1757,7 +1935,11 @@ mod tests {
             [(512, vec![27, 28, 7, 11, 4, 1, 6])]
         );
         // The IPv4 flows have the mapped addresses (the IANA registry does not define that).
-        let data = &sets(&messages[0].bytes, 16)[1].1;
+        let data_set = sets(&messages[0].bytes, 16)
+            .into_iter()
+            .find(|s| s.0 == 512)
+            .unwrap();
+        let data = &data_set.1;
         let mapped: std::net::Ipv6Addr = "::ffff:10.0.0.1".parse().unwrap();
         assert_eq!(data[..16], mapped.octets());
     }
@@ -1799,22 +1981,27 @@ mod tests {
         assert_eq!(ids, [512, 513]);
         // Nothing to split: one Template, and the first ID.
         let layout = split_layout(&split_specs("4", true), false, false);
-        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, true).unwrap();
+        let e = LayoutEncoder::new(&layout, SPLIT_IDS, 10, false).unwrap();
         let mut packet = Vec::new();
-        assert_eq!(e.put_template(&mut packet), 1);
+        assert_eq!(e.put_template(&mut packet), 3);
         assert_eq!(templates_of_set(&packet), [512]);
     }
 
     /// The Template IDs of a Template Set that starts at the beginning of `set`.
     fn templates_of_set(set: &[u8]) -> Vec<u16> {
-        let (mut at, mut out) = (4, Vec::new());
-        while at + 4 <= set.len() {
-            let count = usize::from(be16(set, at + 2));
-            if count == 0 {
-                break;
+        let mut out = Vec::new();
+        for (id, body) in sets(set, 0) {
+            if id == 2 || id == 0 {
+                let mut at = 0;
+                while at + 4 <= body.len() {
+                    let count = usize::from(be16(&body, at + 2));
+                    if count == 0 {
+                        break;
+                    }
+                    out.push(be16(&body, at));
+                    at += 4 + 4 * count;
+                }
             }
-            out.push(be16(set, at));
-            at += 4 + 4 * count;
         }
         out
     }
@@ -1834,8 +2021,8 @@ mod tests {
 
     #[test]
     fn the_ids_of_the_exporter_of_the_command_line_are_kept_for_the_preset() {
-        assert_eq!(TemplateIds::SOFTFLOWD.0, [1024, 1025, 2048, 2049]);
-        assert_eq!(TemplateIds::consecutive(512).0, [512, 513, 514, 515]);
+        assert_eq!(TemplateIds::SOFTFLOWD.ids, [1024, 1025, 2048, 2049]);
+        assert_eq!(TemplateIds::consecutive(512).ids, [512, 513, 514, 515]);
     }
 
     #[test]

@@ -259,7 +259,7 @@ pub(super) fn enc_samplingAlgorithm(dst: &mut [u8], _length: usize, _ctx: &Expor
 /// when there is none.
 ///
 /// Original: export.c (`enc_exporterAddress()`, `enc_originalExporterAddress()`)
-pub(super) fn write_exporter_address(addrs: &[SocketAddr], dst: &mut [u8], length: usize) {
+pub(crate) fn write_exporter_address(addrs: &[SocketAddr], dst: &mut [u8], length: usize) {
     dst[..length].fill(0);
     for addr in addrs {
         match addr.ip() {
