@@ -16,11 +16,13 @@
 //! The counters of the export are kept by the thread in its own copy of the parameters and are
 //! published to the main thread with atomic stores once per batch.  There is no lock.
 use crate::common::{Flow, FlowTrackParameters, TimeVal};
+use crate::exporter::export_common::send_idle_templates;
 use crate::exporter::{Destination, NetflowTarget, SendParameter, send_flows};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// The number of batches that wait for the thread.
 const QUEUE_BATCHES: usize = 16;
@@ -74,20 +76,30 @@ impl ExportWorker {
             is_loadbalance,
         };
         let handle = std::thread::spawn(move || {
-            while let Ok(Message::Batch(batch)) = rx.recv() {
-                param.system_boot_time = batch.system_boot_time;
-                param.last_packet_time = batch.last_packet_time;
-                let flow_refs: Vec<&Flow> = batch.flows.iter().collect();
-                let sp = SendParameter {
-                    flows: &flow_refs,
-                    target: &target,
-                    ifidx: batch.ifidx,
-                    param: &mut param,
-                    verbose: batch.verbose,
-                };
-                // As in the expiry without -M: a failure counts two for each flow.
-                if send_flows(sp) <= 0 {
-                    param.flows_dropped += batch.flows.len() as u64 * 2;
+            // What the last batch had, for templates that are sent without flows.
+            let (mut ifidx, mut verbose) = (0, false);
+            loop {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(Message::Batch(batch)) => {
+                        param.system_boot_time = batch.system_boot_time;
+                        param.last_packet_time = batch.last_packet_time;
+                        (ifidx, verbose) = (batch.ifidx, batch.verbose);
+                        let flow_refs: Vec<&Flow> = batch.flows.iter().collect();
+                        let sp = SendParameter {
+                            flows: &flow_refs,
+                            target: &target,
+                            ifidx: batch.ifidx,
+                            param: &mut param,
+                            verbose: batch.verbose,
+                        };
+                        if send_flows(sp) <= 0 {
+                            param.flows_dropped += batch.flows.len() as u64 * 2;
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        send_idle_templates(&target, &mut param, ifidx, verbose);
+                    }
+                    Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 }
                 published
                     .flows_exported

@@ -14,6 +14,7 @@ use crate::cache::layout::table::{LayoutFlow, LayoutFlowTable, Outcome, current_
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
+use crate::exporter::export_common::ipfix_idle_templates;
 use crate::packet_parser::ParsedPacket;
 
 /// The first Template ID of the data of a Layout of a configuration file.  RFC 7011 keeps the IDs
@@ -109,6 +110,16 @@ impl LayoutRun {
             .table
             .expire_over_limit(mode, current_sec(param), param);
         self.finish(flows, targets, param)
+    }
+
+    /// Sends the Template alone when it is old enough (RFC 7011 section 8.4).
+    pub fn send_idle_template(&mut self, targets: &NetflowTarget, param: &mut FlowTrackParameters) {
+        if ipfix_idle_templates()
+            && self.clock.timed_out()
+            && send_layout_flows(&self.encoder, &[], targets, param, &mut self.clock) < 0
+        {
+            log::error!("Unable to send templates");
+        }
     }
 
     /// Whether a flow is due now.

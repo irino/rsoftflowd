@@ -2,11 +2,13 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 use crate::common::{Flow, FlowTrackParameters, TimeVal};
+use crate::exporter::NetflowTarget;
 use crate::exporter::SendParameter;
 use crate::exporter::export::{ExportCtx, emit_group};
 use crate::exporter::export_template::{build_templates, put_templates};
+use crate::exporter::send_flows;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 pub const IPFIX_SOFTFLOWD_V4_TEMPLATE_ID: u16 = 1024;
@@ -15,6 +17,8 @@ pub const IPFIX_SOFTFLOWD_V6_TEMPLATE_ID: u16 = 2048;
 pub const IPFIX_SOFTFLOWD_ICMPV6_TEMPLATE_ID: u16 = 2049;
 pub const IPFIX_SOFTFLOWD_OPTION_TEMPLATE_ID: u16 = 256;
 pub const IPFIX_DEFAULT_TEMPLATE_INTERVAL: i32 = 16;
+/// Seconds after which templates are sent again.
+pub const IPFIX_DEFAULT_TEMPLATE_TIMEOUT: u32 = 600;
 /// The default of the largest L4 payload size in octets of an IPFIX, NetFlow v9 or PSAMP packet.
 /// `--max-l4-payload-size` changes it at run time (`ipfix_set_max_l4_payload_size()`).
 pub const IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE: usize = 1428;
@@ -73,6 +77,19 @@ pub fn ipfix_set_template_refresh(packets: Option<u32>, timeout: Option<u32>) {
         IPFIX_TEMPLATE_INTERVAL.store(packets, Ordering::Relaxed);
     }
     IPFIX_TEMPLATE_TIMEOUT.store(timeout.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Whether the templates are sent again after the time even while there is no data.
+static IPFIX_IDLE_TEMPLATES: AtomicBool = AtomicBool::new(false);
+
+/// Enables `send_idle_templates()` and its siblings; for a live export over UDP.
+pub fn ipfix_set_idle_templates(enabled: bool) {
+    IPFIX_IDLE_TEMPLATES.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether the templates are sent while there is no data.
+pub fn ipfix_idle_templates() -> bool {
+    IPFIX_IDLE_TEMPLATES.load(Ordering::Relaxed)
 }
 
 /// Sets how often the templates are sent before the first data; 1 when not given, which sends
@@ -317,7 +334,8 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
 
     // Set when the templates left no room for a record: send it first.
     let mut skip_template = false;
-    while j < num_flows {
+    // Without flows only the templates are sent (`send_idle_templates()`).
+    while j < num_flows || num_flows == 0 {
         let mut packet = Vec::with_capacity(max_l4_payload_size);
         let _ = export_build_flow_header(&mut packet, version, sp.param);
 
@@ -392,6 +410,21 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
                     let _ = export_build_flow_header(&mut packet, version, sp.param);
                 }
             }
+        }
+
+        if num_flows == 0 {
+            if template_records > 0 {
+                send_template_packet(
+                    sp,
+                    &mut packet,
+                    version,
+                    template_records,
+                    option_data_records,
+                    &SEQUENCE,
+                );
+                num_packets += 1;
+            }
+            break;
         }
 
         let mut dh_offset: Option<usize> = None;
@@ -540,6 +573,29 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
     sp.param.packets_sent += num_packets as u64;
 
     num_packets
+}
+
+/// Sends the NetFlow v9 or IPFIX templates alone when they are old enough (RFC 7011
+/// section 8.4).  Nothing is sent before they were sent with data.
+pub fn send_idle_templates(
+    target: &NetflowTarget,
+    param: &mut FlowTrackParameters,
+    ifidx: u16,
+    verbose: bool,
+) {
+    if !ipfix_idle_templates() || !matches!(target.version, 9 | 10) || !template_timeout_passed() {
+        return;
+    }
+    let sp = SendParameter {
+        flows: &[],
+        target,
+        ifidx,
+        param,
+        verbose,
+    };
+    if send_flows(sp) < 0 {
+        log::warn!("Unable to send templates");
+    }
 }
 
 pub fn send_netflow_v9(sp: &mut SendParameter) -> i32 {

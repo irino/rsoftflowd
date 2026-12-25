@@ -685,7 +685,8 @@ impl LayoutEncoder {
         // Set when the Template was sent alone, so that the next message has the flow.
         let mut retry = false;
         let mut record = Vec::with_capacity(self.record_len().max(1) * 2);
-        while j < flows.len() {
+        // Without flows only the Template is sent (`send_layout_templates()`).
+        while j < flows.len() || flows.is_empty() {
             let mut packet = Vec::with_capacity(max_payload);
             export_build_flow_header(&mut packet, self.version, param);
             let mut template_records = 0;
@@ -744,6 +745,22 @@ impl LayoutEncoder {
                     }
                 }
                 clock.sent();
+            }
+
+            if flows.is_empty() {
+                if template_records > 0 {
+                    self.close_message(&mut packet, 0, template_records, param, v9_sequence);
+                    if self.version == 10 {
+                        param.ipfix_data_records += option_data_records;
+                    }
+                    messages.push(Message {
+                        bytes: packet,
+                        to_every_destination: true,
+                        data_records: option_data_records,
+                        option_data_records,
+                    });
+                }
+                break;
             }
 
             let mut i = 0;
@@ -913,14 +930,20 @@ impl Default for LayoutClock {
     }
 }
 
-impl TemplateClock for LayoutClock {
-    fn due(&mut self) -> bool {
+impl LayoutClock {
+    /// Whether the Template was sent and `--template-refresh-seconds` passed since then.
+    pub fn timed_out(&self) -> bool {
         let seconds = template_refresh_seconds();
-        let timed_out = seconds > 0
+        seconds > 0
             && self
                 .sent_at
-                .is_some_and(|at| at.elapsed().as_secs() >= u64::from(seconds));
-        self.left <= 0 || timed_out || self.resend_seen != template_resend_generation()
+                .is_some_and(|at| at.elapsed().as_secs() >= u64::from(seconds))
+    }
+}
+
+impl TemplateClock for LayoutClock {
+    fn due(&mut self) -> bool {
+        self.left <= 0 || self.timed_out() || self.resend_seen != template_resend_generation()
     }
     fn copies(&mut self) -> u32 {
         if self.sent_at.is_none() {

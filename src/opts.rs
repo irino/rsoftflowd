@@ -394,7 +394,7 @@ pub struct RsoftflowdArgs {
         overrides_with = "template_refresh_timeout",
         long = "template-refresh-seconds",
         value_name = "seconds",
-        help = "Send templates again with data after this time (default: 0, disabled)"
+        help = "Send templates again after this time, over UDP also without data (default: 600, 0 disables)"
     )]
     pub template_refresh_timeout: Option<u32>,
 

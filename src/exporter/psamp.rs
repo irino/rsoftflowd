@@ -4,8 +4,8 @@
 use crate::common::{FlowTrackParameters, TimeVal};
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
-    ipfix_get_max_l4_payload_size, template_initial_count, template_refresh_packets,
-    template_refresh_seconds,
+    ipfix_get_max_l4_payload_size, ipfix_idle_templates, template_initial_count,
+    template_refresh_packets, template_refresh_seconds,
 };
 use byteorder::{BigEndian, WriteBytesExt};
 use std::io::Write;
@@ -90,6 +90,54 @@ fn write_psamp_template(packet: &mut Vec<u8>) {
         .unwrap();
 }
 
+/// Sends the PSAMP template message `copies` times to every destination.
+fn send_template_message(
+    target: &NetflowTarget,
+    now: TimeVal,
+    copies: u32,
+    destination_records: &mut Vec<u64>,
+) {
+    let mut packet = Vec::with_capacity(64);
+    packet.write_u16::<BigEndian>(10).unwrap(); // Version (IPFIX)
+    packet.write_u16::<BigEndian>(0).unwrap(); // Length (fill at end)
+    packet.write_u32::<BigEndian>(now.tv_sec as u32).unwrap();
+    packet.write_u32::<BigEndian>(0).unwrap(); // Sequence Number: send_ipfix() sets it
+    packet.write_u32::<BigEndian>(0).unwrap(); // Observation Domain ID
+
+    write_psamp_template(&mut packet);
+
+    let len = packet.len() as u16;
+    packet[2] = (len >> 8) as u8;
+    packet[3] = (len & 0xFF) as u8;
+    // Every destination needs the template, also with -l (as C does).
+    for _ in 0..copies {
+        let _ = target.send_ipfix(&mut packet, 0, false, destination_records);
+    }
+}
+
+/// Sends the template alone when it is old enough (RFC 7011 section 8.4).  Nothing is sent
+/// before it was sent with data.
+pub fn send_psamp_idle_template(target: &NetflowTarget, param: &FlowTrackParameters) {
+    let timeout = u64::from(template_refresh_seconds());
+    if !ipfix_idle_templates() || timeout == 0 {
+        return;
+    }
+    let mut template_sent = PSAMP_TEMPLATE_SENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if !template_sent.is_some_and(|at| at.elapsed().as_secs() >= timeout) {
+        return;
+    }
+    PSAMP_PKTS_UNTIL_TEMPLATE.store(template_refresh_packets(), Ordering::Relaxed);
+    *template_sent = Some(Instant::now());
+    drop(template_sent);
+    let mut destination_records = PSAMP_DESTINATION_RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let now = crate::exporter::get_active_now(param);
+    send_template_message(target, now, 1, &mut destination_records);
+}
+
 pub fn send_psamp(
     pkt: &[u8],
     caplen: u32,
@@ -127,23 +175,7 @@ pub fn send_psamp(
 
     if send_template {
         // Send a template packet first
-        packet.clear();
-        packet.write_u16::<BigEndian>(10).unwrap(); // Version (IPFIX)
-        packet.write_u16::<BigEndian>(0).unwrap(); // Length (fill at end)
-        packet.write_u32::<BigEndian>(now.tv_sec as u32).unwrap();
-        packet.write_u32::<BigEndian>(0).unwrap(); // Sequence Number: send_ipfix() sets it
-        packet.write_u32::<BigEndian>(0).unwrap(); // Observation Domain ID
-
-        write_psamp_template(&mut packet);
-
-        let len = packet.len() as u16;
-        packet[2] = (len >> 8) as u8;
-        packet[3] = (len & 0xFF) as u8;
-        // Every destination needs the template, also with -l (as C does).
-        for _ in 0..copies {
-            let _ = target.send_ipfix(&mut packet, 0, false, &mut destination_records);
-        }
-        packet.clear();
+        send_template_message(target, now, copies, &mut destination_records);
     }
 
     // Prepare PSAMP data packet

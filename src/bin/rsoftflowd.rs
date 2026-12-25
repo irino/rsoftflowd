@@ -28,6 +28,10 @@ use rsoftflowd::exporter::NetflowTarget;
 use rsoftflowd::exporter::export_common::IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE;
 use rsoftflowd::exporter::export_common::ipfix_set_template_initial_count;
 use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
+use rsoftflowd::exporter::export_common::{
+    IPFIX_DEFAULT_TEMPLATE_TIMEOUT, ipfix_set_idle_templates, send_idle_templates,
+};
+use rsoftflowd::exporter::psamp::send_psamp_idle_template;
 use rsoftflowd::format::format_ethermac;
 use rsoftflowd::netsock::setup_export_targets;
 use rsoftflowd::opts::{
@@ -577,6 +581,16 @@ fn run_main_loop(
             expiry_wakeup = wait.map(|ms| Instant::now() + Duration::from_millis(ms));
         }
 
+        // The templates are sent again while there is no data.  With -M the export thread
+        // does it.
+        if tracker.param.is_psamp {
+            send_psamp_idle_template(&targets, &tracker.param);
+        } else if let Some(layout) = layout_run.as_mut() {
+            layout.send_idle_template(&targets, &mut tracker.param);
+        } else if !tracker.param.use_thread {
+            send_idle_templates(&targets, &mut tracker.param, if_index, false);
+        }
+
         // Small sleep to yield CPU in live mode, unless we processed packets
         if packets_processed_this_loop == 0 {
             thread::sleep(Duration::from_millis(1));
@@ -672,10 +686,16 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracker.param.report_lack_of_resources = config.is_some();
 
-    ipfix_set_template_refresh(args.template_refresh_packets, args.template_refresh_timeout);
+    ipfix_set_template_refresh(
+        args.template_refresh_packets,
+        args.template_refresh_timeout
+            .or(Some(IPFIX_DEFAULT_TEMPLATE_TIMEOUT)),
+    );
     // Copies of the templates only help where they can be lost: over UDP.
     if args.transport_protocol.eq_ignore_ascii_case("udp") {
         ipfix_set_template_initial_count(args.template_initial_count);
+        // RFC 7011 section 8.4: also without data, unless a file is read.
+        ipfix_set_idle_templates(args.pcap_file.is_none());
     }
 
     let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";

@@ -58,8 +58,8 @@ This is {prog} version {version}. Valid commandline options:
                           Send templates again after this many data packets
                           (default: 16)
   --template-refresh-seconds seconds
-                          Send templates again with data after this time
-                          (default: 0, disabled)
+                          Send templates again after this time, over UDP
+                          also without data (default: 600, 0 disables)
   -I, --reinit-interval seconds
                           Specify seconds for reinitialize boot time
   -g, --gauge-cpu-clock   Gauge cpu clock (total and export) for benchmark
