@@ -713,7 +713,6 @@ impl LayoutEncoder {
                                 &mut packet,
                                 0,
                                 template_records,
-                                option_data_records,
                                 param,
                                 v9_sequence,
                             );
@@ -721,6 +720,7 @@ impl LayoutEncoder {
                                 bytes: std::mem::take(&mut packet),
                                 to_every_destination: true,
                                 data_records: option_data_records,
+                                option_data_records,
                             });
                             if self.version == 10 {
                                 param.ipfix_data_records += option_data_records;
@@ -738,18 +738,12 @@ impl LayoutEncoder {
                         }
                     }
                     if templates_to_every_destination || copies > 1 {
-                        self.close_message(
-                            &mut packet,
-                            0,
-                            template_records,
-                            option_data_records,
-                            param,
-                            v9_sequence,
-                        );
+                        self.close_message(&mut packet, 0, template_records, param, v9_sequence);
                         messages.push(Message {
                             bytes: std::mem::take(&mut packet),
                             to_every_destination: true,
                             data_records: option_data_records,
+                            option_data_records,
                         });
                         if self.version == 10 {
                             param.ipfix_data_records += option_data_records;
@@ -786,31 +780,29 @@ impl LayoutEncoder {
                     j += 1;
                 } else {
                     retry = true;
-                    self.close_message(&mut packet, 0, template_records, 0, param, v9_sequence);
+                    self.close_message(&mut packet, 0, template_records, param, v9_sequence);
+                    if self.version == 10 {
+                        param.ipfix_data_records += option_data_records;
+                    }
                     messages.push(Message {
                         bytes: packet,
                         to_every_destination: false,
-                        data_records: 0,
+                        data_records: option_data_records,
+                        option_data_records,
                     });
                     clock.packet_done();
                 }
                 continue;
             }
             pad_and_close_set(&mut packet, set_start);
-            self.close_message(
-                &mut packet,
-                records,
-                template_records,
-                0,
-                param,
-                v9_sequence,
-            );
+            self.close_message(&mut packet, records, template_records, param, v9_sequence);
             param.records_sent += records as u64;
-            param.ipfix_data_records += records as u64;
+            param.ipfix_data_records += records as u64 + option_data_records;
             messages.push(Message {
                 bytes: packet,
                 to_every_destination: false,
-                data_records: records as u64,
+                data_records: records as u64 + option_data_records,
+                option_data_records,
             });
             clock.packet_done();
             j += taken;
@@ -828,7 +820,6 @@ impl LayoutEncoder {
         packet: &mut [u8],
         data_records: usize,
         template_records: usize,
-        option_data_records: u64,
         param: &FlowTrackParameters,
         v9_sequence: &mut u32,
     ) {
@@ -844,7 +835,6 @@ impl LayoutEncoder {
             packet[12..16].copy_from_slice(&v9_sequence.to_be_bytes());
             *v9_sequence = v9_sequence.wrapping_add(1);
         }
-        let _ = option_data_records;
     }
 }
 
@@ -856,6 +846,8 @@ pub struct Message {
     pub to_every_destination: bool,
     /// The number of Data Records, for the Sequence Number of each destination.
     pub data_records: u64,
+    /// Those of `data_records` that are Options Data Records and not flow records.
+    pub option_data_records: u64,
 }
 
 /// When the Template is sent again (the rule is that of `send_ipfix_flows()`).
@@ -952,7 +944,7 @@ pub fn send_layout_flows(
     let mut sent: u32 = 0;
     let version = encoder.version;
     for message in messages {
-        let message_records = message.data_records;
+        let message_records = message.data_records - message.option_data_records;
         let result = if version == 10 {
             let mut bytes = message.bytes;
             target.send_ipfix(
@@ -1680,6 +1672,21 @@ mod tests {
         }
         fn sent(&mut self) {}
         fn packet_done(&mut self) {}
+    }
+
+    #[test]
+    fn the_options_data_record_is_counted_in_the_message_that_has_it() {
+        let e = encoder(&uni_specs(), 10);
+        let flows = flows_of(&uni_specs(), &[(tcp(A, B, 0x10, 100, 0), 60)]);
+        let (messages, p, _) = build_counted(&e, &flows, 1428, &mut clock(100), false);
+        let options = sets(&messages[0].bytes, 16)
+            .iter()
+            .filter(|(id, _)| (256..512).contains(id))
+            .count() as u64;
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].option_data_records, options);
+        assert_eq!(messages[0].data_records, 1 + options);
+        assert_eq!(p.ipfix_data_records, 1 + options);
     }
 
     #[test]
