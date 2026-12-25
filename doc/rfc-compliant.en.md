@@ -76,7 +76,7 @@ Categories: "Decided" for requested items, "Proposal" for items tentatively assi
 | 2 | Send Template multiple times before Data (8.4), with a configurable count that defaults to 1 | Done | Done | Decided |
 | 2 | Resend Template even when there is no data to send (8.4) | Done | Done | Decided |
 | 2 | Use 4739 when port is omitted (10.1), for all versions | Done | Done | Decided |
-| 2 | Record sequence number gaps received (9) | To do | To do | Proposal |
+| 2 | Record sequence number gaps on reception (9), selectable in the collector and disabled by default | Done | Done | Decided |
 | 3 | Interpret Template with `-R` and handle unknown IEs (8, 9) | Keep fixed format | To do | Proposal |
 | 3 | SCTP reconnection (10.2.4) | Not supported | To do | Proposal |
 | 3 | PMTU discovery (10.3.3) | Not supported | To do | Proposal |
@@ -163,7 +163,7 @@ Variable-length information elements are not used, so not applicable (―).
 | 9 | Listen for connections from Exporter | MUST | ○ | UDP only |
 | 8, 9 | Save received Templates and interpret using them | MUST | × | Does not read Templates, assumes fixed format of ID 3072 |
 | 9 | Accept padding, record unknown IEs | MUST | × | Due to fixed format |
-| 9 | Record sequence number gaps | SHOULD | × | Does not check sequence numbers |
+| 9 | Record sequence number gaps | SHOULD | △ | `--log-sequence-gaps` of the collector (disabled by default). `-R` does not record them |
 | 9.1 | Discard and record malformed messages | MUST / SHOULD | △ | Inspects Length and discards. C++ does not record |
 
 ## Chapter 10 Transport
