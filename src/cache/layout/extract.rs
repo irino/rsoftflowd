@@ -176,6 +176,24 @@ pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> 
     }
 }
 
+/// A zero value of the standard type of Information Element `id`.
+pub fn zero_value(id: u16) -> Value {
+    if let Some(entry) = crate::ie::by_id(id) {
+        match entry.ty {
+            crate::ie::IeType::Unsigned8 => Value::U8(0),
+            crate::ie::IeType::Unsigned16 => Value::U16(0),
+            crate::ie::IeType::Unsigned32 => Value::U32(0),
+            crate::ie::IeType::Ipv4Address => Value::Ipv4(std::net::Ipv4Addr::UNSPECIFIED),
+            crate::ie::IeType::Ipv6Address => Value::Ipv6(std::net::Ipv6Addr::UNSPECIFIED),
+            crate::ie::IeType::MacAddress => Value::Mac([0; 6]),
+            crate::ie::IeType::OctetArray => Value::MplsLabel([0; 3]),
+            _ => Value::U8(0),
+        }
+    } else {
+        Value::U8(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

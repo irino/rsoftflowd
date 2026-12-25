@@ -91,6 +91,8 @@ pub struct Settings {
     /// `destinationTransportPort` (11) as `type * 256 + code` and `sourceTransportPort` (7) as 0
     /// (not defined by the IPFIX information model).
     pub icmp_type_code_as_destination_transport_port: bool,
+    /// Whether a missing value for a key field is treated as 0 instead of NotMatching.
+    pub zero_missing_keys: bool,
 }
 
 /// A mode alone is the settings of the strict Layout.
@@ -100,6 +102,18 @@ impl From<TableMode> for Settings {
             mode,
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
+            zero_missing_keys: false,
+        }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            mode: TableMode::Uni,
+            ipv4_map_ipv6: false,
+            icmp_type_code_as_destination_transport_port: false,
+            zero_missing_keys: false,
         }
     }
 }
@@ -116,6 +130,8 @@ pub struct Layout {
     /// ICMP and ICMPv6 packets have `destinationTransportPort` as `type * 256 + code` and
     /// `sourceTransportPort` as 0.
     pub icmp_type_code_as_destination_transport_port: bool,
+    /// Whether missing key values are treated as 0.
+    pub zero_missing_keys: bool,
     /// What is accepted and is not as it should be, for the log at the start.
     pub warnings: Vec<String>,
 }
@@ -286,6 +302,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             ipv4_map_ipv6: settings.ipv4_map_ipv6 && has_v6_keys,
             icmp_type_code_as_destination_transport_port: settings
                 .icmp_type_code_as_destination_transport_port,
+            zero_missing_keys: settings.zero_missing_keys,
             warnings,
         })
     } else {
@@ -318,6 +335,7 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
                     ipv4_map_ipv6: layout.ipv4_map_ipv6_or_default(),
                     icmp_type_code_as_destination_transport_port: layout
                         .icmp_type_code_as_destination_transport_port_or_default(),
+                    zero_missing_keys: false,
                 };
                 (fields, settings)
             })
@@ -690,6 +708,7 @@ mod tests {
             mode,
             ipv4_map_ipv6,
             icmp_type_code_as_destination_transport_port: false,
+            zero_missing_keys: false,
         }
     }
 

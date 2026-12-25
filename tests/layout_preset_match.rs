@@ -185,6 +185,7 @@ fn preset_layout_records_byte_match_legacy() {
         mode: TableMode::Bi,
         ipv4_map_ipv6: false,
         icmp_type_code_as_destination_transport_port: false,
+        zero_missing_keys: true,
     };
     let layout = compile(&specs, settings).unwrap();
     let mut encoder = LayoutEncoder::new(&layout, TemplateIds::SOFTFLOWD, 10, false).unwrap();

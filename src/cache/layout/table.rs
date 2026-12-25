@@ -98,6 +98,7 @@ struct Plan {
     /// The largest value that the counters of octets and of packets can hold.
     octet_limit: u128,
     packet_limit: u128,
+    zero_missing_keys: bool,
 }
 
 /// The largest value of an unsigned integer of `length` octets.
@@ -193,6 +194,7 @@ impl Plan {
             },
             octet_limit,
             packet_limit,
+            zero_missing_keys: layout.zero_missing_keys,
         }
     }
 }
@@ -268,9 +270,16 @@ impl LayoutFlowTable {
     ) -> Outcome {
         let mut values = Vec::with_capacity(self.plan.keys.len());
         for &id in &self.plan.keys {
-            let Some(value) = extract_with(id, packet, self.plan.options) else {
-                self.stats.not_matching += 1;
-                return Outcome::NotMatching;
+            let value = match extract_with(id, packet, self.plan.options) {
+                Some(v) => v,
+                None => {
+                    if self.plan.zero_missing_keys {
+                        crate::cache::layout::extract::zero_value(id)
+                    } else {
+                        self.stats.not_matching += 1;
+                        return Outcome::NotMatching;
+                    }
+                }
             };
             values.push(value);
         }
@@ -1189,7 +1198,7 @@ mod tests {
         let settings = crate::cache::layout::compile::Settings {
             mode,
             ipv4_map_ipv6,
-            icmp_type_code_as_destination_transport_port: false,
+            ..Default::default()
         };
         LayoutFlowTable::new(&compile(&v6_specs(), settings).expect("the Layout is valid"))
     }
@@ -1237,7 +1246,7 @@ mod tests {
         let settings = crate::cache::layout::compile::Settings {
             mode: TableMode::Uni,
             ipv4_map_ipv6: true,
-            icmp_type_code_as_destination_transport_port: false,
+            ..Default::default()
         };
         let mut t = LayoutFlowTable::new(&compile(&specs, settings).unwrap());
         let v4 = packet(17, ("10.0.0.1", 1), ("10.0.0.2", 2), 0, 100);
@@ -1288,6 +1297,7 @@ mod tests {
                 mode: TableMode::Uni,
                 ipv4_map_ipv6: false,
                 icmp_type_code_as_destination_transport_port: on,
+                ..Default::default()
             };
             LayoutFlowTable::new(&compile(specs, settings).expect("the Layout is valid"))
         };

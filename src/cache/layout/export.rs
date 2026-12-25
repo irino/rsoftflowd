@@ -570,7 +570,14 @@ impl LayoutEncoder {
 
     /// The sides that are the forward direction of the records of `flow`.
     fn forward_sides(&self, flow: &LayoutFlow) -> Vec<usize> {
-        match self.record_mode {
+        let variant = self.variant_of(flow);
+        let is_icmp = variant == ICMPV4 || variant == ICMPV6;
+        let mode = if is_icmp {
+            RecordMode::Split
+        } else {
+            self.record_mode
+        };
+        match mode {
             RecordMode::Single => vec![match self.orientation {
                 Orientation::Initiator => usize::from(flow.initiator),
                 Orientation::LowerSide => 0,
@@ -1815,7 +1822,7 @@ mod tests {
         let settings = Settings {
             mode: TableMode::Uni,
             ipv4_map_ipv6: true,
-            icmp_type_code_as_destination_transport_port: false,
+            ..Default::default()
         };
         let layout = compile(&specs, settings).unwrap();
         let e = LayoutEncoder::new(&layout, TemplateIds::consecutive(512), 10, false).unwrap();
@@ -1861,6 +1868,7 @@ mod tests {
             mode: TableMode::Uni,
             ipv4_map_ipv6,
             icmp_type_code_as_destination_transport_port: icmp,
+            ..Default::default()
         };
         compile(specs, settings).expect("the Layout is valid")
     }
