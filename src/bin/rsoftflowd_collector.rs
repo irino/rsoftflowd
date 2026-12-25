@@ -9,7 +9,8 @@
 #![forbid(unsafe_code)]
 use clap::Parser;
 use rsoftflowd::collector::{
-    COLLECTOR_CSV_HEADER, CollectorDecoder, csv_row, datagram_to_text, text_timestamp,
+    COLLECTOR_CSV_HEADER, CollectorDecoder, SequenceTracker, csv_row, datagram_to_text,
+    text_timestamp,
 };
 use socket2::{Domain, Socket, Type};
 use std::io::Write;
@@ -41,6 +42,9 @@ struct Args {
     /// Print the text lines of collector.pl instead of CSV (errors go to standard error)
     #[arg(short = 't', long)]
     text: bool,
+    /// Report gaps in the sequence numbers to standard error
+    #[arg(long)]
+    log_sequence_gaps: bool,
 }
 
 /// Opens the UDP socket: the receive buffer is large, and a read wakes up twice a second, to see
@@ -92,6 +96,7 @@ fn main() {
     }
 
     let mut decoder = CollectorDecoder::new();
+    let mut sequences = SequenceTracker::default();
     let mut buf = vec![0u8; 65535];
     let (stdout, stderr) = (std::io::stdout(), std::io::stderr());
     let (mut out, mut err) = (stdout.lock(), stderr.lock());
@@ -134,6 +139,12 @@ fn main() {
                 .iter()
                 .try_for_each(|f| writeln!(out, "{}", csv_row(f)))
         };
+        if args.log_sequence_gaps
+            && let Some(gap) = sequences.check(&decoder, data, from)
+        {
+            // A closed standard error only loses the report.
+            let _ = writeln!(err, "{} {gap}", text_timestamp());
+        }
         if result.and_then(|()| out.flush()).is_err() {
             std::process::exit(1);
         }

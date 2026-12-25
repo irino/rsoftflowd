@@ -233,3 +233,28 @@ fn test_templates_belong_to_the_exporter() {
     assert!(d.feed(&golden("v9_data_only"), "192.0.2.10").is_empty());
     assert_eq!(d.notes().len(), 1);
 }
+
+/// A lost datagram is reported as a gap, once.
+#[test]
+fn test_sequence_gap() {
+    use rsoftflowd::collector::{CollectorDecoder, SequenceTracker};
+    // An IPFIX message without sets: it has no Data Record.
+    let message = |seq: u32| {
+        let mut m = vec![0, 10, 0, 16, 0, 0, 0, 0];
+        m.extend_from_slice(&seq.to_be_bytes());
+        m.extend_from_slice(&[0; 4]);
+        m
+    };
+    let from = "127.0.0.1:1000".parse().unwrap();
+    let mut decoder = CollectorDecoder::new();
+    let mut tracker = SequenceTracker::default();
+    let reported: Vec<bool> = [5, 5, 9, 9]
+        .into_iter()
+        .map(|seq| {
+            let data = message(seq);
+            decoder.feed(&data, "127.0.0.1");
+            tracker.check(&decoder, &data, from).is_some()
+        })
+        .collect();
+    assert_eq!(reported, [false, false, true, false]);
+}

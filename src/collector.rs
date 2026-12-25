@@ -11,6 +11,7 @@
 //! Original: `softflowd_collector.c`.
 use chrono::{Local, TimeZone};
 use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
 
 /// The header line of the CSV output.
 ///
@@ -193,6 +194,62 @@ pub struct CollectorDecoder {
     sysinits: HashMap<(String, u32), u64>,
     notes: Vec<String>,
     header: Option<CollectorHeader>,
+    /// Data Records of the last datagram.
+    records: u32,
+    /// A data set of the last datagram had no template, so that not all were counted.
+    records_unknown: bool,
+}
+
+/// Exporter address and source port, observation domain and version of a sequence.
+type SequenceKey = (SocketAddr, u32, u16);
+
+/// The sequence numbers expected next, for `--log-sequence-gaps` (RFC 7011 section 9).
+#[derive(Debug, Default)]
+pub struct SequenceTracker {
+    next: HashMap<SequenceKey, u32>,
+}
+
+impl SequenceTracker {
+    /// Checks the datagram that `decoder` has just decoded, and describes a gap.
+    ///
+    /// IPFIX counts Data Records, `NetFlow` v5 counts flows and `NetFlow` v9 counts datagrams.
+    /// Nothing is expected after an IPFIX message whose records could not all be counted.
+    ///
+    /// Original: `check_sequence()`.
+    pub fn check(
+        &mut self,
+        decoder: &CollectorDecoder,
+        data: &[u8],
+        from: SocketAddr,
+    ) -> Option<String> {
+        let header = decoder.header()?;
+        let seq = header.seq?;
+        let (domain, step) = match header.version {
+            10 => (be32(data, 12), decoder.records),
+            9 => (be32(data, 16), 1),
+            // Engine type and engine ID; the count of flows.
+            _ => (u32::from(be16(data, 20)), u32::from(be16(data, 2))),
+        };
+        let key = (from, domain, header.version);
+        let gap = self
+            .next
+            .get(&key)
+            .filter(|&&expected| expected != seq)
+            .map(|expected| {
+                format!(
+                    "Sequence gap (v.{}, {} port {}, domain {domain}): expected {expected}, got {seq}",
+                    header.version,
+                    from.ip(),
+                    from.port()
+                )
+            });
+        if header.version == 10 && decoder.records_unknown {
+            self.next.remove(&key);
+        } else {
+            self.next.insert(key, seq.wrapping_add(step));
+        }
+        gap
+    }
 }
 
 fn be16(b: &[u8], off: usize) -> u16 {
@@ -501,6 +558,8 @@ impl CollectorDecoder {
     pub fn feed(&mut self, data: &[u8], exporter: &str) -> Vec<CollectorFlow> {
         self.notes.clear();
         self.header = None;
+        self.records = 0;
+        self.records_unknown = false;
         if data.len() < 16 {
             // Shorter than the header of any version.
             self.notes
@@ -703,6 +762,7 @@ impl CollectorDecoder {
         is_options: bool,
         set: &DataSet,
         out: &mut Vec<CollectorFlow>,
+        records: &mut u32,
     ) -> Result<(), Stop> {
         let blen = body.len();
         let variable = tmpl.fields.iter().any(|s| s.len == VARIABLE_LEN);
@@ -745,6 +805,7 @@ impl CollectorDecoder {
                 });
                 off += flen;
             }
+            *records += 1;
             if is_options {
                 for field in &rec {
                     if field.field_type == T_SYSTEM_INIT_MS && field.value.len() == 8 {
@@ -869,7 +930,15 @@ impl CollectorDecoder {
                         "No template {fsid} (v.9, domain {domain}): data set dropped"
                     )),
                     Some(t) if !t.options => {
-                        Self::decode_records(&mut self.sysinits, body, t, false, &set, out)?;
+                        Self::decode_records(
+                            &mut self.sysinits,
+                            body,
+                            t,
+                            false,
+                            &set,
+                            out,
+                            &mut self.records,
+                        )?;
                     }
                     Some(_) => {}
                 }
@@ -962,11 +1031,22 @@ impl CollectorDecoder {
                 self.decode_ipfix_templates(body, exporter, domain, sid == 3)?;
             } else if sid >= 256 {
                 match self.templates.get(&(10, exporter.to_string(), domain, sid)) {
-                    None => self.notes.push(format!(
-                        "No template {sid} (v.10, domain {domain}): data set dropped"
-                    )),
+                    None => {
+                        self.records_unknown = true;
+                        self.notes.push(format!(
+                            "No template {sid} (v.10, domain {domain}): data set dropped"
+                        ));
+                    }
                     Some(t) => {
-                        Self::decode_records(&mut self.sysinits, body, t, t.options, &set, out)?;
+                        Self::decode_records(
+                            &mut self.sysinits,
+                            body,
+                            t,
+                            t.options,
+                            &set,
+                            out,
+                            &mut self.records,
+                        )?;
                     }
                 }
             }
