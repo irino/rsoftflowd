@@ -685,17 +685,7 @@ impl LayoutEncoder {
         // Set when the Template was sent alone, so that the next message has the flow.
         let mut retry = false;
         let mut record = Vec::with_capacity(self.record_len().max(1) * 2);
-        // The flows of a Template go together: a Data Set has the records of one Template.  The
-        // order of the flows of a Template is kept.
-        let mut by_template: Vec<(usize, &LayoutFlow)> =
-            flows.iter().map(|&f| (self.variant_of(f), f)).collect();
-        by_template.sort_by_key(|&(variant, _)| variant);
-        while j < by_template.len() {
-            let current = by_template[j].0;
-            let template_id = self.variants[current]
-                .as_ref()
-                .expect("the Template of a flow exists")
-                .template_id;
+        while j < flows.len() {
             let mut packet = Vec::with_capacity(max_payload);
             export_build_flow_header(&mut packet, self.version, param);
             let mut template_records = 0;
@@ -755,26 +745,47 @@ impl LayoutEncoder {
                 }
                 clock.sent();
             }
-            let set_start = packet.len();
-            packet.extend_from_slice(&template_id.to_be_bytes());
-            packet.extend_from_slice(&0u16.to_be_bytes());
-            let mut records = 0;
-            let mut taken = 0;
-            while j + taken < by_template.len() && by_template[j + taken].0 == current {
+
+            let mut i = 0;
+            let mut last_variant: Option<usize> = None;
+            let mut set_start = 0;
+            let mut records_in_message = 0;
+
+            while j + i < flows.len() {
+                let flow = flows[j + i];
+                let variant = self.variant_of(flow);
+                let template_id = self.variants[variant]
+                    .as_ref()
+                    .expect("the Template of a flow exists")
+                    .template_id;
+
                 record.clear();
-                let count = self.encode_flow(by_template[j + taken].1, param, &mut record);
-                // The set is padded to a multiple of 4 octets at the end.
+                let count = self.encode_flow(flow, param, &mut record);
+
+                if last_variant.is_none() || Some(variant) != last_variant {
+                    if last_variant.is_some() {
+                        pad_and_close_set(&mut packet, set_start);
+                    }
+                    if packet.len() + 4 > max_payload {
+                        break;
+                    }
+                    set_start = packet.len();
+                    packet.extend_from_slice(&template_id.to_be_bytes());
+                    packet.extend_from_slice(&0u16.to_be_bytes());
+                    last_variant = Some(variant);
+                }
+
                 if packet.len() + record.len() + 3 > max_payload {
                     break;
                 }
                 packet.extend_from_slice(&record);
-                records += count;
-                taken += 1;
+                records_in_message += count;
+                i += 1;
             }
-            if taken == 0 {
+
+            if i == 0 {
                 // The flow does not fit after the Template: send the Template alone and try
                 // again.  A flow that does not fit in an empty message is not exported.
-                packet.truncate(set_start);
                 if template_records == 0 {
                     param.flows_dropped += 1;
                     j += 1;
@@ -794,19 +805,28 @@ impl LayoutEncoder {
                 }
                 continue;
             }
-            pad_and_close_set(&mut packet, set_start);
-            self.close_message(&mut packet, records, template_records, param, v9_sequence);
-            param.records_sent += records as u64;
-            param.ipfix_data_records += records as u64 + option_data_records;
+
+            if last_variant.is_some() {
+                pad_and_close_set(&mut packet, set_start);
+            }
+            self.close_message(
+                &mut packet,
+                records_in_message,
+                template_records,
+                param,
+                v9_sequence,
+            );
+            param.records_sent += records_in_message as u64;
+            param.ipfix_data_records += records_in_message as u64 + option_data_records;
             messages.push(Message {
                 bytes: packet,
                 to_every_destination: false,
-                data_records: records as u64 + option_data_records,
+                data_records: records_in_message as u64 + option_data_records,
                 option_data_records,
             });
             clock.packet_done();
-            j += taken;
-            exported += taken;
+            j += i;
+            exported += i;
         }
         (messages, exported)
     }
