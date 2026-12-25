@@ -74,7 +74,7 @@ Categories: "Decided" for requested items, "Proposal" for items tentatively assi
 | 2 | Specify Template resend interval (8.4) | Done | Done | Decided |
 | 2 | Lower limit of maximum payload length to 512 (10.3.3) | Done | Done | Decided |
 | 2 | Send Template multiple times before Data (8.4), with a configurable count that defaults to 1 | Done | Done | Decided |
-| 2 | Resend Template even when there is no data to send (8.4) | To do | To do | Proposal |
+| 2 | Resend Template even when there is no data to send (8.4) | Done | Done | Decided |
 | 2 | Use 4739 when port is omitted (10.1), for all versions | Done | Done | Decided |
 | 2 | Record sequence number gaps received (9) | To do | To do | Proposal |
 | 3 | Interpret Template with `-R` and handle unknown IEs (8, 9) | Keep fixed format | To do | Proposal |
@@ -149,7 +149,7 @@ Variable-length information elements are not used, so not applicable (―).
 | 8 | Send Options Template and related Templates in the same message | SHOULD | △ | Sent in separate messages when a small size splits the Templates |
 | 8.2 | Data Export Time must not precede Template | MUST NOT | ○ | |
 | 8.3 | Send SCTP Templates reliably with ordered delivery | MUST | ○ | Normal stream transmission |
-| 8.4 | Periodically resend Templates in UDP | MUST | △ | Every 16 messages, etc. No resending when no data is sent |
+| 8.4 | Periodically resend Templates in UDP | MUST | ○ | Every 16 messages and every 600 seconds by default; also without data on a live capture |
 | 8.4 | Can configure resend interval | MUST | ○ | `--template-refresh-packets` and `--template-refresh-seconds` |
 | 8.4 | Send Template multiple times before Data | SHOULD | △ | Once by default. Configurable with `--template-initial-count` (UDP) |
 | 8.4 | Do not send Template Withdrawal in UDP | MUST NOT | ○ | |

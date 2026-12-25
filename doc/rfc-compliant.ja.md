@@ -74,7 +74,7 @@ rsoftflowd (Rust) を softflowd (C) のスーパーセットにします。パ�
 | 2 | Template の再送間隔を指定できる (8.4) | 済 | 済 | 決定 |
 | 2 | 最大ペイロード長の下限を 512 にする (10.3.3) | 済 | 済 | 決定 |
 | 2 | Data の前に Template を複数回送る (8.4)。回数を指定でき、既定は 1 | 済 | 済 | 決定 |
-| 2 | 送るデータがない間も Template を再送する (8.4) | 実装 | 実装 | 案 |
+| 2 | 送るデータがない間も Template を再送する (8.4) | 済 | 済 | 決定 |
 | 2 | ポート省略時に 4739 を使う (10.1)。全バージョン | 済 | 済 | 決定 |
 | 2 | 受信した連番の飛びを記録する (9) | 実装 | 実装 | 案 |
 | 3 | `-R` で Template を解釈し、未知の IE を扱う (8、9) | 固定形式のまま | 実装 | 案 |
@@ -149,7 +149,7 @@ TLS 1.0、1.1 と DTLS 1.0 は [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996
 | 8 | Options Template と関連する Template は同じメッセージで送る | SHOULD | △ | 上限が小さく Template を分ける場合は、別のメッセージになる |
 | 8.2 | Data の Export Time は Template より前にしない | MUST NOT | ○ |  |
 | 8.3 | SCTP の Template は順序配送で確実に送る | MUST | ○ | 通常のストリーム送信 |
-| 8.4 | UDP では Template を定期的に再送する | MUST | △ | 16 メッセージごとなど。送るデータがない間は再送しない |
+| 8.4 | UDP では Template を定期的に再送する | MUST | ○ | 16 メッセージごとと 600 秒ごと (既定)。ライブ取り込みではデータがなくても送る |
 | 8.4 | 再送間隔を設定できる | MUST | ○ | `--template-refresh-packets` と `--template-refresh-seconds` |
 | 8.4 | Data の前に Template を複数回送る | SHOULD | △ | 既定は 1 回。`--template-initial-count` で指定できる (UDP) |
 | 8.4 | UDP で Template Withdrawal を送らない | MUST NOT | ○ |  |
