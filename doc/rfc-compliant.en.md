@@ -171,7 +171,7 @@ On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapt
 | 8.4 | Replace a different Template with the same ID | MUST | ○ | ― | Code | |
 | 8.4 | Template lifetime | MAY | ― | ― | Code | |
 | 9 | Listen for Exporters | MUST | ○ | ○ | Run | UDP only |
-| 9 | Note IEs that are not understood | MUST | × | × | Run | The enterprise number is dropped and the IE is taken as the IANA one. With IPFIX `-b`, reverse values overwrite forward ones |
+| 9 | Note IEs that are not understood | MUST | ○ | × | Run | Printed in the `x` column. Enterprise IEs are kept apart from the IANA ones; the reverse direction of `-b` is `rpkt`, `rbyt` and so on |
 | 9 | Accept padding | MUST | ○ | ― | Code | |
 | 9, 10.3.2 | Log out-of-sequence messages | SHOULD | △ | × | Run | `--log-sequence-gaps` (disabled by default) |
 | 9.1 | Discard malformed messages | MUST | × | △ | Run | Still printed when a Set is longer than the message, Length is longer than the datagram, or a variable length passes the Set. `-R` checks the first Set |
@@ -181,7 +181,7 @@ On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapt
 | 5.2 | Interpret timestamp wraparound with the current date | SHOULD | × | × | Code | Values are used as they are |
 | 10 | Handle up to 65535 octets | MUST | ○ | ○ | Code | |
 | 10.1 | Implement SCTP with PR-SCTP | MUST | × | × | Code | UDP only |
-| 10.1 | Listen on port 4739 by default | Description | × | ― | Code | Default is 2055. `-R` requires a port |
+| 10.1 | Listen on port 4739 by default | Description | ○ | ― | Run | `-R` requires a port |
 | 10.1 | Port can be changed | MUST | ○ | ○ | Run | |
 
 ## Chapter 10 Transport
