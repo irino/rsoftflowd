@@ -27,7 +27,7 @@ use std::time::Duration;
 )]
 struct Args {
     /// UDP port to listen on
-    #[arg(short = 'p', long, default_value_t = 2055)]
+    #[arg(short = 'p', long, default_value_t = 4739)]
     port: u16,
     /// Address to listen on (default: 127.0.0.1, or ::1 with -6)
     #[arg(short = 'b', long)]
