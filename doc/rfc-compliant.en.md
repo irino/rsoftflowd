@@ -174,8 +174,8 @@ On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapt
 | 9 | Note IEs that are not understood | MUST | ○ | × | Run | Printed in the `x` column. Enterprise IEs are kept apart from the IANA ones; the reverse direction of `-b` is `rpkt`, `rbyt` and so on |
 | 9 | Accept padding | MUST | ○ | ― | Code | |
 | 9, 10.3.2 | Log out-of-sequence messages | SHOULD | △ | × | Run | `--log-sequence-gaps` (disabled by default) |
-| 9.1 | Discard malformed messages | MUST | × | △ | Run | Still printed when a Set is longer than the message, Length is longer than the datagram, or a variable length passes the Set. `-R` checks the first Set |
-| 9.1 | Log malformed messages | SHOULD | △ | × | Run | Printed only with `-t`; not at all for the three cases above |
+| 9.1 | Discard malformed messages | MUST | ○ | △ | Run | A message whose lengths do not agree is dropped as a whole. `-R` checks the first Set |
+| 9.1 | Log malformed messages | SHOULD | ○ | × | Run | The reason goes to standard error |
 | 9.3 | Accept Data without its Template | SHOULD | ○ | ○ | Code | The Set is dropped |
 | 3.4.2.1 | Support the listed scope IEs | SHOULD | △ | × | Code | Only `systemInitTimeMilliseconds` is used |
 | 5.2 | Interpret timestamp wraparound with the current date | SHOULD | × | × | Code | Values are used as they are |
