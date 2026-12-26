@@ -154,17 +154,35 @@ Variable-length information elements are not used, so not applicable (―).
 | 8.4 | Send Template multiple times before Data | SHOULD | △ | Once by default. Configurable with `--template-initial-count` (UDP) |
 | 8.4 | Do not send Template Withdrawal in UDP | MUST NOT | ○ | |
 
-## Chapter 9 Receiving Side (PSAMP Reception with `-R`)
+## Receiving Side Audit (collector and `-R`)
 
-`softflowd_collector` has not been checked.
+On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapter 11 was not.
 
-| Section | Requirement | Strength | Judgment | Status |
-| --- | --- | --- | --- | --- |
-| 9 | Listen for connections from Exporter | MUST | ○ | UDP only |
-| 8, 9 | Save received Templates and interpret using them | MUST | × | Does not read Templates, assumes fixed format of ID 3072 |
-| 9 | Accept padding, record unknown IEs | MUST | × | Due to fixed format |
-| 9 | Record sequence number gaps | SHOULD | △ | `--log-sequence-gaps` of the collector (disabled by default). `-R` does not record them |
-| 9.1 | Discard and record malformed messages | MUST / SHOULD | △ | Inspects Length and discards. C++ does not record |
+"collector" means the `softflowd_collector` family of the three languages (including `--collector`), and "-R" the PSAMP reception. A row checked by "Run" had crafted messages sent to the three collectors, with the same result. A row checked by "Code" is a judgment from reading the C code.
+
+| Section | Requirement | Strength | collector | -R | Checked | Status (collector) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | Keep received Templates and decode with them | MUST | ○ | × | Code | `-R` does not read Templates and assumes the fixed format of ID 3072 |
+| 8 | Do not use Templates of another Transport Session | MUST NOT | × | ― | Run | Looked up by address only; the source port is ignored |
+| 8 | Separate Templates by Observation Domain | MUST | ○ | ― | Code | |
+| 8 | Do not assume Template and Data are in the same message | MUST NOT | ○ | ○ | Run | |
+| 8 | Properly handle Templates with repeated IEs | MUST | △ | ― | Code | The later value overwrites |
+| 8.4 | Ignore Template Withdrawals over UDP | MUST | × | ○ | Run | Replaced with an empty Template; later records are silently lost |
+| 8.4 | Replace a different Template with the same ID | MUST | ○ | ― | Code | |
+| 8.4 | Template lifetime | MAY | ― | ― | Code | |
+| 9 | Listen for Exporters | MUST | ○ | ○ | Run | UDP only |
+| 9 | Note IEs that are not understood | MUST | × | × | Run | The enterprise number is dropped and the IE is taken as the IANA one. With IPFIX `-b`, reverse values overwrite forward ones |
+| 9 | Accept padding | MUST | ○ | ― | Code | |
+| 9, 10.3.2 | Log out-of-sequence messages | SHOULD | △ | × | Run | `--log-sequence-gaps` (disabled by default) |
+| 9.1 | Discard malformed messages | MUST | × | △ | Run | Still printed when a Set is longer than the message, Length is longer than the datagram, or a variable length passes the Set. `-R` checks the first Set |
+| 9.1 | Log malformed messages | SHOULD | △ | × | Run | Printed only with `-t`; not at all for the three cases above |
+| 9.3 | Accept Data without its Template | SHOULD | ○ | ○ | Code | The Set is dropped |
+| 3.4.2.1 | Support the listed scope IEs | SHOULD | △ | × | Code | Only `systemInitTimeMilliseconds` is used |
+| 5.2 | Interpret timestamp wraparound with the current date | SHOULD | × | × | Code | Values are used as they are |
+| 10 | Handle up to 65535 octets | MUST | ○ | ○ | Code | |
+| 10.1 | Implement SCTP with PR-SCTP | MUST | × | × | Code | UDP only |
+| 10.1 | Listen on port 4739 by default | Description | × | ― | Code | Default is 2055. `-R` requires a port |
+| 10.1 | Port can be changed | MUST | ○ | ○ | Run | |
 
 ## Chapter 10 Transport
 

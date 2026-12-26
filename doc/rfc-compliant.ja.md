@@ -154,17 +154,35 @@ TLS 1.0、1.1 と DTLS 1.0 は [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996
 | 8.4 | Data の前に Template を複数回送る | SHOULD | △ | 既定は 1 回。`--template-initial-count` で指定できる (UDP) |
 | 8.4 | UDP で Template Withdrawal を送らない | MUST NOT | ○ |  |
 
-## 9 章 受信側 (`-R` の PSAMP 受信)
+## 受信側の照合 (collector と `-R`)
 
-`softflowd_collector` は確認していません。
+2026-12-26 に、RFC 7011 の 8 章から 10 章を本文と照合しました。11 章は未照合です。
 
-| 節 | 要件 | 強さ | 判定 | 現状 |
-| --- | --- | --- | --- | --- |
-| 9 | Exporter からの接続を待ち受ける | MUST | ○ | UDP だけ |
-| 8、9 | 受けた Template を保存し、それで解釈する | MUST | × | Template を読まず、ID 3072 の固定形式を仮定する |
-| 9 | パディングを受け付け、知らない IE を記録する | MUST | × | 固定形式のため |
-| 9 | 連番の飛びを記録する | SHOULD | △ | collector の `--log-sequence-gaps` (既定は無効)。`-R` は記録しない |
-| 9.1 | 壊れたメッセージを破棄して記録する | MUST / SHOULD | △ | Length を検査して破棄する。C++ は記録しない |
+「collector」は 3 言語の `softflowd_collector` 系 (`--collector` を含む)、「-R」は PSAMP の受信です。「確認」が「実行」の行は、細工したメッセージを 3 言語の collector に送り、同じ結果になりました。「コード」の行は C 版のコードを読んだ判断です。
+
+| 節 | 要件 | 強さ | collector | -R | 確認 | 現状 (collector) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | 受けた Template を保持して解釈する | MUST | ○ | × | コード | `-R` は Template を読まず、ID 3072 の固定形式を仮定する |
+| 8 | 別の Transport Session の Template を使わない | MUST NOT | × | ― | 実行 | 送信元ポートを区別せず、アドレスだけで引く |
+| 8 | Observation Domain ごとに Template を区別する | MUST | ○ | ― | コード | |
+| 8 | Template と Data が同じメッセージにあると仮定しない | MUST NOT | ○ | ○ | 実行 | |
+| 8 | 同じ IE が複数ある Template を正しく扱う | MUST | △ | ― | コード | 後の値で上書きする |
+| 8.4 | UDP の Template Withdrawal を無視する | MUST | × | ○ | 実行 | 空の Template で置き換え、以後のレコードが黙って失われる |
+| 8.4 | 同じ ID の異なる Template は置き換える | MUST | ○ | ― | コード | |
+| 8.4 | Template の有効期限を持つ | MAY | ― | ― | コード | |
+| 9 | Exporter を待ち受ける | MUST | ○ | ○ | 実行 | UDP だけ |
+| 9 | 理解できない IE を記録する | MUST | × | × | 実行 | enterprise 番号を捨てて IANA の IE として扱う。`-b` の IPFIX では逆方向の値が順方向を上書きする |
+| 9 | パディングを受け付ける | MUST | ○ | ― | コード | |
+| 9、10.3.2 | 連番の飛びや順序の乱れを記録する | SHOULD | △ | × | 実行 | `--log-sequence-gaps` (既定は無効) |
+| 9.1 | 壊れたメッセージを破棄する | MUST | × | △ | 実行 | Set がメッセージより長い、Length がデータより長い、可変長が Set を超える場合も出力する。`-R` は先頭の Set を検査する |
+| 9.1 | 壊れたメッセージを記録する | SHOULD | △ | × | 実行 | `-t` のときだけ出力する。上の 3 例は記録しない |
+| 9.3 | Template のない Data を受け付ける | SHOULD | ○ | ○ | コード | その Set を捨てる |
+| 3.4.2.1 | 指定された scope の IE に対応する | SHOULD | △ | × | コード | `systemInitTimeMilliseconds` の利用だけ |
+| 5.2 | 時刻の桁あふれを現在の日時で解釈する | SHOULD | × | × | コード | 値をそのまま使う |
+| 10 | 65535 オクテットまで扱う | MUST | ○ | ○ | コード | |
+| 10.1 | PR-SCTP を使う SCTP を実装する | MUST | × | × | コード | UDP だけ |
+| 10.1 | 既定のポート 4739 で待ち受ける | 記述 | × | ― | コード | 既定は 2055。`-R` はポートの指定が必須 |
+| 10.1 | ポートを変更できる | MUST | ○ | ○ | 実行 | |
 
 ## 10 章 トランスポート
 
