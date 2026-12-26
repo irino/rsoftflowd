@@ -163,7 +163,7 @@ TLS 1.0、1.1 と DTLS 1.0 は [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996
 | 節 | 要件 | 強さ | collector | -R | 確認 | 現状 (collector) |
 | --- | --- | --- | --- | --- | --- | --- |
 | 8 | 受けた Template を保持して解釈する | MUST | ○ | × | コード | `-R` は Template を読まず、ID 3072 の固定形式を仮定する |
-| 8 | 別の Transport Session の Template を使わない | MUST NOT | × | ― | 実行 | 送信元ポートを区別せず、アドレスだけで引く |
+| 8 | 別の Transport Session の Template を使わない | MUST NOT | ○ | ― | 実行 | IPFIX はアドレスと送信元ポートで区別する。v9 は RFC 3954 に従いアドレスと Source ID |
 | 8 | Observation Domain ごとに Template を区別する | MUST | ○ | ― | コード | |
 | 8 | Template と Data が同じメッセージにあると仮定しない | MUST NOT | ○ | ○ | 実行 | |
 | 8 | 同じ IE が複数ある Template を正しく扱う | MUST | △ | ― | コード | 後の値で上書きする |

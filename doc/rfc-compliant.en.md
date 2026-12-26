@@ -163,7 +163,7 @@ On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapt
 | Section | Requirement | Strength | collector | -R | Checked | Status (collector) |
 | --- | --- | --- | --- | --- | --- | --- |
 | 8 | Keep received Templates and decode with them | MUST | ○ | × | Code | `-R` does not read Templates and assumes the fixed format of ID 3072 |
-| 8 | Do not use Templates of another Transport Session | MUST NOT | × | ― | Run | Looked up by address only; the source port is ignored |
+| 8 | Do not use Templates of another Transport Session | MUST NOT | ○ | ― | Run | IPFIX is keyed by address and source port; v9 by address and Source ID as in RFC 3954 |
 | 8 | Separate Templates by Observation Domain | MUST | ○ | ― | Code | |
 | 8 | Do not assume Template and Data are in the same message | MUST NOT | ○ | ○ | Run | |
 | 8 | Properly handle Templates with repeated IEs | MUST | △ | ― | Code | The later value overwrites |
