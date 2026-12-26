@@ -382,21 +382,28 @@ impl LayoutEncoder {
         let Some(axes) = &self.axes else {
             return 0;
         };
-        let wanted = match axes.protocol_offset.map(|o| flow.key[o]) {
-            Some(IPPROTO_ICMP) => ICMPV4,
-            Some(IPPROTO_ICMPV6) => ICMPV6,
-            _ => match axes.family_offset {
-                Some(offset) if flow.key[offset] == 6 => IPV6,
-                Some(_) => IPV4,
-                None => axes.base_family,
-            },
+        let is_v6 = match axes.family_offset {
+            Some(offset) => flow.key[offset] == 6,
+            None => axes.base_family == IPV6,
+        };
+        let proto = axes.protocol_offset.map(|o| flow.key[o]);
+        let wanted = if is_v6 {
+            if proto == Some(IPPROTO_ICMPV6) {
+                ICMPV6
+            } else {
+                IPV6
+            }
+        } else if proto == Some(IPPROTO_ICMP) {
+            ICMPV4
+        } else {
+            IPV4
         };
         if self.variants[wanted].is_some() {
             return wanted;
         }
         // The Layout has no such Template (an ICMP flow of a family that the Layout cannot
         // have): the one that its family has.
-        let family = if wanted == ICMPV6 { IPV6 } else { IPV4 };
+        let family = if is_v6 { IPV6 } else { IPV4 };
         if self.variants[family].is_some() {
             family
         } else {

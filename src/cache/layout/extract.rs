@@ -115,8 +115,8 @@ pub fn extract_with(id: u16, packet: &ParsedPacket, options: ExtractOptions) -> 
     let v6 = p.af == AF_INET6;
     let tcp = p.has_ports && p.protocol == IPPROTO_TCP;
     let udp = p.has_ports && p.protocol == IPPROTO_UDP;
-    let icmp4 = p.has_icmp && v4 && p.protocol == IPPROTO_ICMP;
-    let icmp6 = p.has_icmp && v6 && p.protocol == IPPROTO_ICMPV6;
+    let icmp4 = p.has_icmp && p.protocol == IPPROTO_ICMP;
+    let icmp6 = p.has_icmp && p.protocol == IPPROTO_ICMPV6;
     let icmp_as_port = options.icmp_type_code_as_destination_transport_port && (icmp4 || icmp6);
     // The type and the code of ICMP are in dst_port (see ParsedPacket::has_icmp).
     let icmp_type = (p.dst_port >> 8) as u8;
