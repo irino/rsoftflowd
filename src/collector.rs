@@ -800,7 +800,8 @@ impl CollectorDecoder {
         records: &mut u32,
     ) -> Result<(), Stop> {
         let blen = body.len();
-        let variable = tmpl.fields.iter().any(|s| s.len == VARIABLE_LEN);
+        // Each variable length field takes at least one octet of a record.
+        let variable = tmpl.fields.iter().filter(|s| s.len == VARIABLE_LEN).count();
         let fixed: usize = tmpl
             .fields
             .iter()
@@ -811,7 +812,8 @@ impl CollectorDecoder {
         let mut off = 0usize;
         let mut rec: Vec<RawField> = Vec::with_capacity(tmpl.fields.len());
 
-        while off + fixed <= blen && (fixed != 0 || variable) {
+        // What is left and is shorter than any record is padding.
+        while off + fixed + variable <= blen && (fixed != 0 || variable != 0) {
             rec.clear();
             for spec in &tmpl.fields {
                 let mut flen = usize::from(spec.len);
@@ -829,11 +831,10 @@ impl CollectorDecoder {
                         off += 2;
                     }
                 }
-                let value = if off >= blen {
-                    &body[blen..]
-                } else {
-                    &body[off..off + flen.min(blen - off)]
-                };
+                if off > blen || flen > blen - off {
+                    return Err(Stop::Malformed); // the record passes the end of its set
+                }
+                let value = &body[off..off + flen];
                 rec.push(RawField {
                     field_type: spec.field_type,
                     value,
@@ -956,11 +957,10 @@ impl CollectorDecoder {
             if flen < 4 {
                 break;
             }
-            let blen = if off + flen <= len {
-                flen - 4
-            } else {
-                len - off - 4
-            };
+            if off + flen > len {
+                return Err(Stop::Malformed);
+            }
+            let blen = flen - 4;
             let body = &data[off + 4..off + 4 + blen];
             if fsid == 0 || fsid == 1 {
                 self.decode_v9_templates(body, exporter, domain, fsid == 1)?;
@@ -1056,7 +1056,12 @@ impl CollectorDecoder {
         let session = format!("{exporter} {}", self.source_port);
         let exporter = session.as_str();
         let len = data.len();
-        let end = usize::from(be16(data, 2)).min(len);
+        // A message whose lengths do not agree is discarded as a whole (RFC 7011
+        // section 9.1).
+        let end = usize::from(be16(data, 2));
+        if end < 16 || end > len {
+            return Err(Stop::Malformed);
+        }
         let (export_time, domain) = (be32(data, 4), be32(data, 12));
         self.header = Some(CollectorHeader {
             version: 10,
@@ -1073,14 +1078,10 @@ impl CollectorDecoder {
         let mut off = 16usize;
         while off + 4 <= end {
             let (sid, slen) = (be16(data, off), usize::from(be16(data, off + 2)));
-            if slen < 4 {
-                break;
+            if slen < 4 || off + slen > end {
+                return Err(Stop::Malformed);
             }
-            let blen = if off + slen <= len {
-                slen - 4
-            } else {
-                len - off - 4
-            };
+            let blen = slen - 4;
             let body = &data[off + 4..off + 4 + blen];
             if sid == 2 || sid == 3 {
                 self.decode_ipfix_templates(body, exporter, domain, sid == 3)?;

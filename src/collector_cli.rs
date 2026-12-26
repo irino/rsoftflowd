@@ -137,8 +137,15 @@ pub fn run(argv: impl IntoIterator<Item = std::ffi::OsString>) {
                 .try_for_each(|l| writeln!(err, "{l}"))
                 .and_then(|()| text.out.iter().try_for_each(|l| writeln!(out, "{l}")))
         } else {
-            decoder
-                .feed(data, &exporter)
+            let flows = decoder.feed(data, &exporter);
+            // Say why a datagram was discarded (RFC 7011 section 9.1).
+            if decoder.header().is_none() {
+                for note in decoder.notes() {
+                    // A closed standard error only loses the report.
+                    let _ = writeln!(err, "{} {note}", text_timestamp());
+                }
+            }
+            flows
                 .iter()
                 .try_for_each(|f| writeln!(out, "{}", csv_row(f)))
         };
