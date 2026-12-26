@@ -10,6 +10,7 @@
 
 use crate::cache::layout::compile::Layout;
 use crate::cache::layout::export::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
+use crate::cache::layout::preset::{PresetOptions, preset_encoder};
 use crate::cache::layout::table::{LayoutFlow, LayoutFlowTable, Outcome, current_sec};
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
@@ -34,11 +35,20 @@ pub struct LayoutSummary {
 
 pub struct LayoutRun {
     pub table: LayoutFlowTable,
-    encoder: LayoutEncoder,
+    pub(crate) encoder: LayoutEncoder,
     clock: LayoutClock,
 }
 
 impl LayoutRun {
+    pub fn preset(options: &PresetOptions) -> Result<Self, String> {
+        let (layout, encoder) = preset_encoder(options)?;
+        Ok(LayoutRun {
+            table: LayoutFlowTable::new(&layout),
+            encoder,
+            clock: LayoutClock::new(),
+        })
+    }
+
     /// `version` is the NetFlow or IPFIX version of the export, 9 or 10.  `split` is
     /// `splitSharedInformationElements` of the Exporting Process.
     pub fn new(layout: &Layout, version: u16, split: bool) -> Result<Self, String> {
@@ -147,11 +157,16 @@ impl LayoutRun {
             let protocol = self.table.protocol_of(flow);
             update_statistics(param, flow, protocol);
         }
-        let refs: Vec<&LayoutFlow> = flows.iter().collect();
-        if send_layout_flows(&self.encoder, &refs, targets, param, &mut self.clock) < 0 {
-            log::error!("Failed to export {} flows", flows.len());
+        let len = flows.len();
+        if let Some(layout_worker) = crate::exporter::export_worker::layout_worker() {
+            layout_worker.submit(flows, param);
+        } else {
+            let refs: Vec<&LayoutFlow> = flows.iter().collect();
+            if send_layout_flows(&self.encoder, &refs, targets, param, &mut self.clock) < 0 {
+                log::error!("Failed to export {} flows", len);
+            }
         }
-        flows.len()
+        len
     }
 
     /// The flows in the order of their expiry events, for the control socket.

@@ -59,7 +59,10 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
                 Err(_) => errors.push(format!("observationPoint: snapLength {length} is negative")),
             }
         }
-        if matches!(point.direction, Some(Direction::Ingress | Direction::Egress)) {
+        if matches!(
+            point.direction,
+            Some(Direction::Ingress | Direction::Egress)
+        ) {
             warnings.0.push(
                 "observationPoint: direction is not supported yet, both directions are observed"
                     .to_string(),
@@ -110,10 +113,7 @@ pub fn path_split(config: &Ipfix) -> bool {
 /// Checks the Layout of the Cache on the path against the options, after `apply()`: what a Layout
 /// cannot do with them is an error, and what it does not use is warned about.  Nothing is checked
 /// for a Cache without a `cacheLayout`.
-pub fn check_layout(
-    config: &Ipfix,
-    args: &RsoftflowdArgs,
-) -> Result<Vec<String>, Vec<String>> {
+pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>, Vec<String>> {
     let path = pipeline::resolve(config)?;
     let Some(cache) = config
         .cache
@@ -133,9 +133,11 @@ pub fn check_layout(
             "cache: a cacheLayout needs NetFlow v9 or IPFIX (ipfixVersion 10), not {version}"
         )),
     }
+
     if args.use_thread {
         errors.push("cache: -M cannot be used with a cacheLayout yet".to_string());
     }
+
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -243,11 +245,19 @@ fn apply_exporter(
     }
     if first.protocol == "udp" {
         if packets.is_some() {
-            warnings.overrides(args, "template_refresh_packets", "--template-refresh-packets");
+            warnings.overrides(
+                args,
+                "template_refresh_packets",
+                "--template-refresh-packets",
+            );
             args.template_refresh_packets = packets;
         }
         if timeout.is_some() {
-            warnings.overrides(args, "template_refresh_timeout", "--template-refresh-seconds");
+            warnings.overrides(
+                args,
+                "template_refresh_timeout",
+                "--template-refresh-seconds",
+            );
             args.template_refresh_timeout = timeout;
         } else if args.template_refresh_timeout.is_none() {
             args.template_refresh_timeout = Some(TEMPLATE_REFRESH_TIMEOUT);
@@ -257,7 +267,9 @@ fn apply_exporter(
     let mut hosts = Vec::new();
     for d in &destinations {
         let [address] = d.addresses.as_slice() else {
-            errors.push("exportingProcess: exactly one destinationIPAddress is supported".to_string());
+            errors.push(
+                "exportingProcess: exactly one destinationIPAddress is supported".to_string(),
+            );
             return;
         };
         if d.sources.len() > 1 {
@@ -278,7 +290,10 @@ fn apply_exporter(
 
     // A version that the file does not say is left to -v, and without -v it is the default of
     // the model and not the 5 of rsoftflowd.
-    let given = args.from_command_line.iter().any(|id| id == "netflow_version");
+    let given = args
+        .from_command_line
+        .iter()
+        .any(|id| id == "netflow_version");
     match first.version {
         Some(version @ (1 | 5 | 9 | 10)) => {
             warnings.overrides(args, "netflow_version", "-v");
@@ -372,8 +387,7 @@ mod tests {
     fn cache(kind: &str, parameters: &str, options: &[&str]) -> (RsoftflowdArgs, Vec<String>) {
         let text = format!(r#"{{"name": "C", "{kind}": {{{parameters}}}}}"#);
         let cache: IpfixCache = serde_json::from_str(&text).unwrap();
-        let mut args =
-            RsoftflowdArgs::try_parse_from([&["rsoftflowd"], options].concat()).unwrap();
+        let mut args = RsoftflowdArgs::try_parse_from([&["rsoftflowd"], options].concat()).unwrap();
         let mut warnings = Warnings::default();
         apply_cache(&cache, &mut args, &mut warnings, &mut Vec::new());
         (args, warnings.0)
@@ -412,7 +426,13 @@ mod tests {
         assert_eq!(args.max_flows, 8192);
         assert_eq!(
             args.timeouts,
-            ["maxlife=0", "tcp=0", "udp=0", "icmp=0", "general=2147483647"]
+            [
+                "maxlife=0",
+                "tcp=0",
+                "udp=0",
+                "icmp=0",
+                "general=2147483647"
+            ]
         );
         assert!(warnings.is_empty());
     }
@@ -434,8 +454,7 @@ mod tests {
     /// What `check_layout()` says after `apply()` for the options.
     fn layout_check(config: &str, options: &[&str]) -> Result<Vec<String>, Vec<String>> {
         let config: Ipfix = serde_json::from_str(config).unwrap();
-        let mut args =
-            RsoftflowdArgs::try_parse_from([&["rsoftflowd"], options].concat()).unwrap();
+        let mut args = RsoftflowdArgs::try_parse_from([&["rsoftflowd"], options].concat()).unwrap();
         // The ids of the options that are given, as `parse_daemon_args_or_exit()` collects them.
         args.from_command_line = [
             ("-v", "netflow_version"),
@@ -455,9 +474,15 @@ mod tests {
     #[test]
     fn a_cache_layout_is_exported_with_ipfix_unless_the_file_or_v_says_otherwise() {
         assert_eq!(layout_check(WITH_LAYOUT, &[]), Ok(vec![]));
-        let v9 = WITH_LAYOUT.replace("\"udpExporter\": {", "\"udpExporter\": {\"ipfixVersion\": 9, ");
+        let v9 = WITH_LAYOUT.replace(
+            "\"udpExporter\": {",
+            "\"udpExporter\": {\"ipfixVersion\": 9, ",
+        );
         assert_eq!(layout_check(&v9, &[]), Ok(vec![]));
-        let v5 = WITH_LAYOUT.replace("\"udpExporter\": {", "\"udpExporter\": {\"ipfixVersion\": 5, ");
+        let v5 = WITH_LAYOUT.replace(
+            "\"udpExporter\": {",
+            "\"udpExporter\": {\"ipfixVersion\": 5, ",
+        );
         let errors = layout_check(&v5, &[]).unwrap_err();
         assert!(errors[0].contains("not 5"), "{errors:?}");
         let errors = layout_check(WITH_LAYOUT, &["-v", "psamp"]).unwrap_err();
@@ -466,9 +491,11 @@ mod tests {
 
     #[test]
     fn the_options_that_a_cache_layout_does_not_use_are_warned_about_when_given() {
-        let warnings =
-            layout_check(WITH_LAYOUT, &["-T", "port", "-b", "-A", "sec", "--flow-lookup", "hash"])
-                .unwrap();
+        let warnings = layout_check(
+            WITH_LAYOUT,
+            &["-T", "port", "-b", "-A", "sec", "--flow-lookup", "hash"],
+        )
+        .unwrap();
         assert_eq!(
             warnings,
             [

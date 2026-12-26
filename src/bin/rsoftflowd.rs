@@ -734,7 +734,35 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
         },
-        None => None,
+        None => {
+            if version == 9 || version == 10 {
+                let time_format = match args.time_format.as_deref() {
+                    Some("sec") => b's',
+                    Some("milli") => b'm',
+                    Some("micro") => b'M',
+                    Some("nano") => b'n',
+                    _ => 0,
+                };
+                let max_num_label = args.max_num_label.unwrap_or(0) as u8;
+                let opts = rsoftflowd::cache::layout::preset::PresetOptions {
+                    track_level,
+                    bi_flag: args.bidirection,
+                    time_format,
+                    max_num_label,
+                    version: version as u16,
+                    if_index: u32::from(if_index),
+                };
+                match LayoutRun::preset(&opts) {
+                    Ok(run) => Some(run),
+                    Err(e) => {
+                        eprintln!("rsoftflowd: cannot initialize preset layout: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                None
+            }
+        }
     };
 
     let mut targets = NetflowTarget {
@@ -920,7 +948,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The threads are started here, after the fork of the daemonization.  With -M the export
     // thread takes the sockets (PSAMP sends from the packet path, so it has none).
     if tracker.param.use_thread && !is_psamp {
-        rsoftflowd::exporter::export_worker::start(&mut targets, &tracker.param);
+        if let Some(ref layout) = layout_run {
+            rsoftflowd::exporter::export_worker::start_layout(layout, &mut targets, &tracker.param);
+        } else {
+            rsoftflowd::exporter::export_worker::start(&mut targets, &tracker.param);
+        }
     }
     start_capture();
     if let Some(ref listener) = control_listener

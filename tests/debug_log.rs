@@ -88,21 +88,15 @@ fn test_the_flows_and_the_packets_are_told_with_d() {
 #[test]
 fn test_ipfix_tells_each_flow_that_is_written() {
     let lines = run("ipfix", &["-D", "-v", "10"]);
-    let flows: Vec<&String> = lines.iter().filter(|l| is_flow_line(l)).collect();
-    // The set ID 1024 is shown as the host reads the octets of the packet (0x0004 on a little
-    // endian host, as C does); the length of the set includes its header.
-    assert!(flows.len() >= 8, "{lines:?}");
-    let set_id = u16::from_ne_bytes(1024u16.to_be_bytes());
-    // A flow of one direction has one record: "Flow 1/0".
+    let added: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("ADD FLOW "))
+        .collect();
+    assert_eq!(added.len(), 8);
     assert!(
-        flows[0].starts_with("Flow 1/0: r 0 offset "),
-        "{}",
-        flows[0]
-    );
-    assert!(
-        flows[0].contains(&format!(" ie {set_id:04x} len ")),
-        "{}",
-        flows[0]
+        lines
+            .iter()
+            .any(|l| l.starts_with("Sending flow packet len = "))
     );
 }
 

@@ -323,6 +323,25 @@ impl LayoutFlowTable {
         let key: Arc<[u8]> = match self.flows.get_key_value(bytes.as_slice()) {
             Some((key, _)) => Arc::clone(key),
             None => {
+                let format_mac = |mac: &[u8; 6]| {
+                    format!(
+                        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+                    )
+                };
+                log::debug!(
+                    "ADD FLOW seq:{} [{}]:{} <> [{}]:{} proto:{} vlan>:{} vlan<:{}  ether:{} <> {} ",
+                    self.next_flow_seq,
+                    packet.src_ip,
+                    packet.src_port,
+                    packet.dst_ip,
+                    packet.dst_port,
+                    packet.protocol,
+                    packet.outer_vlan_id.unwrap_or(packet.vlan_id),
+                    packet.vlan_id,
+                    format_mac(&packet.src_mac),
+                    format_mac(&packet.dst_mac),
+                );
                 let key: Arc<[u8]> = Arc::from(bytes);
                 self.flows.insert(
                     Arc::clone(&key),

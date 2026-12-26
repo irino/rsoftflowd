@@ -1000,6 +1000,7 @@ pub fn send_layout_flows(
     let mut sent: u32 = 0;
     let version = encoder.version;
     for message in messages {
+        log::debug!("Sending flow packet len = {}", message.bytes.len());
         let message_records = message.data_records - message.option_data_records;
         let result = if version == 10 {
             let mut bytes = message.bytes;
