@@ -13,12 +13,14 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-pub(crate) const AGGREGATES: [u16; 15] = [
-    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155,
+pub(crate) const AGGREGATES: [u16; 17] = [
+    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157,
 ];
 
 /// The elements of a flow as a whole.  They have no reverse.
-const WHOLE_FLOW: [u16; 12] = [10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155];
+const WHOLE_FLOW: [u16; 14] = [
+    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157,
+];
 
 /// The length in octets of a fixed-size Information Element, including the MPLS label stack
 /// sections (70 to 79), which are `octetArray` in the registry and 3 octets (Label, Exp and S) in

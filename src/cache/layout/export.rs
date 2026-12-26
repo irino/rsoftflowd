@@ -34,7 +34,7 @@ const ENTERPRISE_BIT: u16 = 0x8000;
 /// and the registry keeps 1 to 127 for it), and the elements above it that are allowed: the
 /// exporter of the command line also exports `icmpTypeCodeIPv6` (139) with NetFlow v9.
 const NETFLOW9_LAST_ELEMENT: u16 = 127;
-const NETFLOW9_ALLOWED_ABOVE_LAST: [u16; 1] = [139];
+const NETFLOW9_ALLOWED_ABOVE_LAST: [u16; 2] = [136, 139];
 
 /// Whether NetFlow v9 can carry the Information Element `id`.
 fn netflow9_has(id: u16) -> bool {
@@ -129,6 +129,8 @@ enum Source {
     EndMilliseconds,
     StartMicroseconds,
     EndMicroseconds,
+    StartNanoseconds,
+    EndNanoseconds,
     IngressInterface,
     EgressInterface,
     FlowDirection {
@@ -183,6 +185,9 @@ impl Variant {
                 }
             }
             if icmp {
+                if field.reverse {
+                    continue;
+                }
                 match field.id {
                     6 | 7 => continue,
                     11 => field.id = if v4 { 32 } else { 139 },
@@ -643,6 +648,8 @@ impl LayoutEncoder {
                 Source::EndMilliseconds => write_uint(milliseconds(flow.flow_last), length, out),
                 Source::StartMicroseconds => write_uint(microseconds(flow.flow_start), length, out),
                 Source::EndMicroseconds => write_uint(microseconds(flow.flow_last), length, out),
+                Source::StartNanoseconds => write_uint(nanoseconds(flow.flow_start), length, out),
+                Source::EndNanoseconds => write_uint(nanoseconds(flow.flow_last), length, out),
                 Source::IngressInterface | Source::EgressInterface => {
                     write_uint(u128::from(self.if_index), length, out)
                 }
@@ -1047,6 +1054,8 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
         153 => Source::EndMilliseconds,
         154 => Source::StartMicroseconds,
         155 => Source::EndMicroseconds,
+        156 => Source::StartNanoseconds,
+        157 => Source::EndNanoseconds,
         _ => {
             debug_assert!(!AGGREGATES.contains(&id));
             Source::First(firsts.iter().position(|&f| f == id).unwrap_or(0))
@@ -1065,6 +1074,13 @@ fn milliseconds(time: crate::common::TimeVal) -> u128 {
 fn microseconds(time: crate::common::TimeVal) -> u128 {
     let ntp = conv_unix_to_ntp(time);
     u128::from((u64::from(ntp.second) << 32) | u64::from(ntp.fraction & !0x7ff))
+}
+
+/// The NTP timestamp of `dateTimeNanoseconds`, matching `enc_flowStartNanoSeconds()` in
+/// `export.rs`.
+fn nanoseconds(time: crate::common::TimeVal) -> u128 {
+    let ntp = conv_unix_to_ntp(time);
+    u128::from((u64::from(ntp.second) << 32) | u64::from(ntp.fraction))
 }
 
 /// `flowDirection` (IE 61), matching `ipfix_flow_direction()` in `export_common.rs`.
@@ -2064,16 +2080,16 @@ mod tests {
     }
 
     #[test]
-    fn netflow_v9_has_icmp_type_code_ipv6_and_no_other_element_above_127() {
+    fn netflow_v9_has_icmp_type_code_ipv6_and_flow_end_reason_and_no_other_element_above_127() {
         let layout = split_layout(&split_specs("6", true), true, true);
-        // The ICMPv6 Template has the element 139, as the exporter of the command line has.
+        // The ICMPv6 Template has the element 139 and flowEndReason (136), as the exporter of the command line has.
         assert!(LayoutEncoder::new(&layout, SPLIT_IDS, 9, true).is_ok());
-        // flowEndReason (136) is above 127 and is not allowed.
+        // flowStartMilliseconds (152) is above 127 and is not allowed.
         let mut specs = split_specs("6", true);
-        specs.push(field("reason", "flowEndReason", false));
+        specs.push(field("start", "flowStartMilliseconds", false));
         let layout = split_layout(&specs, true, true);
         let error = LayoutEncoder::new(&layout, SPLIT_IDS, 9, true).unwrap_err();
-        assert!(error.contains("flowEndReason"), "{error}");
+        assert!(error.contains("flowStartMilliseconds"), "{error}");
     }
 
     #[test]

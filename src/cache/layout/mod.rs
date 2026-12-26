@@ -8,5 +8,6 @@ pub mod compile;
 pub mod export;
 pub mod extract;
 pub mod pairs;
+pub mod preset;
 pub mod run;
 pub mod table;

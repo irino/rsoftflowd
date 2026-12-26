@@ -4,8 +4,7 @@
 //! Tests that the export output of the cache layout matches the legacy export path for presets.
 
 use byteorder::{BigEndian, ByteOrder};
-use rsoftflowd::cache::layout::compile::{Settings, TableMode, compile};
-use rsoftflowd::cache::layout::export::{LayoutEncoder, Orientation, RecordMode, TemplateIds};
+use rsoftflowd::cache::layout::preset::{PresetOptions, preset_encoder};
 use rsoftflowd::cache::layout::table::LayoutFlowTable;
 use rsoftflowd::common::{Flow, FlowKey, FlowTrackParameters, TimeVal};
 use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
@@ -21,7 +20,7 @@ fn ipfix_flow_records(message: &[u8]) -> Vec<Vec<u8>> {
     while off + 4 <= message.len() {
         let id = BigEndian::read_u16(&message[off..]);
         let len = usize::from(BigEndian::read_u16(&message[off + 2..]));
-        if id >= 512 {
+        if id >= 512 && id != 2 && id != 3 {
             records.push(message[off + 4..off + len].to_vec());
         }
         off += len;
@@ -154,43 +153,15 @@ fn preset_layout_records_byte_match_legacy() {
     )
     .unwrap();
 
-    let field_len =
-        |name: &str, ie: &str, key: bool, len: u16| rsoftflowd::cache::layout::compile::FieldSpec {
-            name: name.to_string(),
-            ie_name: Some(ie.to_string()),
-            ie_id: None,
-            length: Some(len),
-            enterprise_number: None,
-            is_flow_key: key,
-        };
-    let specs = vec![
-        field_len("sip", "sourceIPv4Address", true, 4),
-        field_len("dip", "destinationIPv4Address", true, 4),
-        field_len("start", "flowStartSysUpTime", false, 4),
-        field_len("end", "flowEndSysUpTime", false, 4),
-        field_len("octets", "octetDeltaCount", false, 4),
-        field_len("packets", "packetDeltaCount", false, 4),
-        field_len("inif", "ingressInterface", false, 4),
-        field_len("egif", "egressInterface", false, 4),
-        field_len("dir", "flowDirection", false, 1),
-        field_len("reason", "flowEndReason", false, 1),
-        field_len("sport", "sourceTransportPort", false, 2),
-        field_len("dport", "destinationTransportPort", false, 2),
-        field_len("proto", "protocolIdentifier", false, 1),
-        field_len("flags", "tcpControlBits", false, 1),
-        field_len("ver", "ipVersion", false, 1),
-        field_len("tos", "ipClassOfService", false, 1),
-    ];
-    let settings = Settings {
-        mode: TableMode::Bi,
-        ipv4_map_ipv6: false,
-        icmp_type_code_as_destination_transport_port: false,
-        zero_missing_keys: true,
+    let opts = PresetOptions {
+        track_level: rsoftflowd::common::TrackLevel::Full,
+        bi_flag: false,
+        time_format: 0,
+        max_num_label: 0,
+        version: 10,
+        if_index: 0,
     };
-    let layout = compile(&specs, settings).unwrap();
-    let mut encoder = LayoutEncoder::new(&layout, TemplateIds::SOFTFLOWD, 10, false).unwrap();
-    encoder.record_mode = RecordMode::Split;
-    encoder.orientation = Orientation::LowerSide;
+    let (layout, encoder) = preset_encoder(&opts).unwrap();
 
     let mut table = LayoutFlowTable::new(&layout);
     table.process(&parsed, 100, &FlowTrackParameters::default());
@@ -216,7 +187,16 @@ fn preset_layout_records_byte_match_legacy() {
     assert!(!layout_data.is_empty());
 
     assert_eq!(legacy_data.len(), layout_data.len());
-    for (legacy_rec, layout_rec) in legacy_data.iter().zip(layout_data.iter()) {
+    for (i, (legacy_rec, layout_rec)) in legacy_data.iter().zip(layout_data.iter()).enumerate() {
+        if legacy_rec.len() != layout_rec.len() {
+            println!(
+                "rec {i} len mismatch: legacy={}, layout={}",
+                legacy_rec.len(),
+                layout_rec.len()
+            );
+            println!("  legacy: {:?}", legacy_rec);
+            println!("  layout: {:?}", layout_rec);
+        }
         assert_eq!(legacy_rec.len(), layout_rec.len());
         assert_eq!(legacy_rec, layout_rec);
     }
