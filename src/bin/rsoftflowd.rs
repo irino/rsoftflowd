@@ -669,6 +669,16 @@ fn run_main_loop(
 ///
 /// Original: softflowd.c (`main()`)
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // "rsoftflowd --collector [options]": run as the collector.  It has its own options, so
+    // this is only accepted as the first argument.  Nothing of the exporter is set up.
+    let mut argv = std::env::args_os().skip(1);
+    if argv.next().is_some_and(|first| first == "--collector") {
+        rsoftflowd::collector_cli::run(
+            std::iter::once("rsoftflowd --collector".into()).chain(argv),
+        );
+        return Ok(());
+    }
+
     let mut args: RsoftflowdArgs = parse_daemon_args_or_exit();
     let config = load_config_or_exit(&mut args);
 
