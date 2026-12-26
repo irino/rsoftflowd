@@ -40,6 +40,25 @@ const T_ICMP6: u16 = 139;
 const T_FLOW_START_MS: u16 = 152;
 const T_FLOW_END_MS: u16 = 153;
 const T_SYSTEM_INIT_MS: u16 = 160;
+/// Enterprise number of the reverse elements of a biflow (RFC 5103).
+const PEN_REVERSE: u32 = 29305;
+
+/// The name in the x column of an enterprise element: rpkt, rbyt, rflg, rtos or r<number>
+/// for the reverse direction of a biflow, else e<enterprise number>.<number>.
+///
+/// Original: `enterprise_key()`.
+fn enterprise_key(pen: u32, field_type: u16) -> String {
+    if pen != PEN_REVERSE {
+        return format!("e{pen}.{field_type}");
+    }
+    match field_type {
+        2 => "rpkt".to_string(),
+        1 => "rbyt".to_string(),
+        6 => "rflg".to_string(),
+        5 => "rtos".to_string(),
+        _ => format!("r{field_type}"),
+    }
+}
 
 /// The length of a variable length field in a template (RFC 7011).
 const VARIABLE_LEN: u16 = 0xFFFF;
@@ -126,6 +145,8 @@ struct Spec {
     field_type: u16,
     /// Its length; `VARIABLE_LEN` for a variable length (RFC 7011).
     len: u16,
+    /// Enterprise number; 0 for the elements of IANA.
+    pen: u32,
 }
 
 /// A template, or an options template.
@@ -143,6 +164,8 @@ struct RawField<'a> {
     field_type: u16,
     /// The value.
     value: &'a [u8],
+    /// Enterprise number; 0 for IANA.
+    pen: u32,
 }
 
 /// How the times of a flow are worked out.
@@ -672,6 +695,11 @@ impl CollectorDecoder {
         for field in rec {
             let (t, v) = (field.field_type, field.value);
             let len = v.len();
+            // An enterprise element is not the IANA one with the same number.
+            if field.pen != 0 {
+                f.extra.insert(enterprise_key(field.pen, t), raw_value(v));
+                continue;
+            }
             if (t == T_SRC4 || t == T_DST4) && len == 4 {
                 *(if t == T_SRC4 { &mut f.sa } else { &mut f.da }) = format_ipv4(v);
             } else if let (T_SRC6 | T_DST6, Ok(b)) = (t, <&[u8; 16]>::try_from(v)) {
@@ -802,13 +830,17 @@ impl CollectorDecoder {
                 rec.push(RawField {
                     field_type: spec.field_type,
                     value,
+                    pen: spec.pen,
                 });
                 off += flen;
             }
             *records += 1;
             if is_options {
                 for field in &rec {
-                    if field.field_type == T_SYSTEM_INIT_MS && field.value.len() == 8 {
+                    if field.pen == 0
+                        && field.field_type == T_SYSTEM_INIT_MS
+                        && field.value.len() == 8
+                    {
                         sysinits
                             .insert((set.exporter.to_string(), set.domain), be64(field.value, 0));
                     }
@@ -861,6 +893,7 @@ impl CollectorDecoder {
                     return Err(Stop::Malformed);
                 }
                 fields.push(Spec {
+                    pen: 0,
                     field_type: be16(body, off + 4 * i),
                     len: be16(body, off + 4 * i + 2),
                 });
@@ -975,10 +1008,16 @@ impl CollectorDecoder {
                 }
                 let (ie, flen) = (be16(body, off), be16(body, off + 2));
                 off += 4;
+                let mut pen = 0;
                 if ie & 0x8000 != 0 {
-                    off += 4; // the enterprise number; the field is kept as "type"
+                    if off + 4 > blen {
+                        return Err(Stop::Malformed);
+                    }
+                    pen = be32(body, off);
+                    off += 4;
                 }
                 fields.push(Spec {
+                    pen,
                     field_type: ie & 0x7FFF,
                     len: flen,
                 });
