@@ -221,6 +221,8 @@ pub struct CollectorDecoder {
     records: u32,
     /// A data set of the last datagram had no template, so that not all were counted.
     records_unknown: bool,
+    /// Source port of the datagram.
+    source_port: u16,
 }
 
 /// Exporter address and source port, observation domain and version of a sequence.
@@ -570,6 +572,11 @@ impl CollectorDecoder {
     /// The version and the sequence number of the last datagram; `None` when it was dropped.
     pub fn header(&self) -> Option<CollectorHeader> {
         self.header
+    }
+
+    /// Sets the source port of the datagrams that are decoded next.
+    pub fn set_source_port(&mut self, port: u16) {
+        self.source_port = port;
     }
 
     /// Decodes one datagram; `exporter` is the address that sent it, as text.
@@ -1044,6 +1051,10 @@ impl CollectorDecoder {
         exporter: &str,
         out: &mut Vec<CollectorFlow>,
     ) -> Result<(), Stop> {
+        // An IPFIX Template belongs to its Transport Session, which over UDP includes the
+        // source port (RFC 7011 section 8): the templates are keyed by it.
+        let session = format!("{exporter} {}", self.source_port);
+        let exporter = session.as_str();
         let len = data.len();
         let end = usize::from(be16(data, 2)).min(len);
         let (export_time, domain) = (be32(data, 4), be32(data, 12));

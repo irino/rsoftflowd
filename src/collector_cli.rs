@@ -129,6 +129,7 @@ pub fn run(argv: impl IntoIterator<Item = std::ffi::OsString>) {
         };
         let exporter = from.ip().to_string();
         let data = &buf[..n];
+        decoder.set_source_port(from.port());
         let result = if args.text {
             let text = datagram_to_text(&mut decoder, data, &exporter, &text_timestamp);
             text.err
