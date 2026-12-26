@@ -167,7 +167,7 @@ TLS 1.0、1.1 と DTLS 1.0 は [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996
 | 8 | Observation Domain ごとに Template を区別する | MUST | ○ | ― | コード | |
 | 8 | Template と Data が同じメッセージにあると仮定しない | MUST NOT | ○ | ○ | 実行 | |
 | 8 | 同じ IE が複数ある Template を正しく扱う | MUST | △ | ― | コード | 後の値で上書きする |
-| 8.4 | UDP の Template Withdrawal を無視する | MUST | × | ○ | 実行 | 空の Template で置き換え、以後のレコードが黙って失われる |
+| 8.4 | UDP の Template Withdrawal を無視する | MUST | ○ | ○ | 実行 | |
 | 8.4 | 同じ ID の異なる Template は置き換える | MUST | ○ | ― | コード | |
 | 8.4 | Template の有効期限を持つ | MAY | ― | ― | コード | |
 | 9 | Exporter を待ち受ける | MUST | ○ | ○ | 実行 | UDP だけ |

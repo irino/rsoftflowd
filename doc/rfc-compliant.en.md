@@ -167,7 +167,7 @@ On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapt
 | 8 | Separate Templates by Observation Domain | MUST | ○ | ― | Code | |
 | 8 | Do not assume Template and Data are in the same message | MUST NOT | ○ | ○ | Run | |
 | 8 | Properly handle Templates with repeated IEs | MUST | △ | ― | Code | The later value overwrites |
-| 8.4 | Ignore Template Withdrawals over UDP | MUST | × | ○ | Run | Replaced with an empty Template; later records are silently lost |
+| 8.4 | Ignore Template Withdrawals over UDP | MUST | ○ | ○ | Run | |
 | 8.4 | Replace a different Template with the same ID | MUST | ○ | ― | Code | |
 | 8.4 | Template lifetime | MAY | ― | ― | Code | |
 | 9 | Listen for Exporters | MUST | ○ | ○ | Run | UDP only |
