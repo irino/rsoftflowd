@@ -475,7 +475,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | --- | --- | --- | --- | --- |
 | [x] | 4a〜4h | IE 表・抽出・検査・テーブル・動的出力・preset 統合・切替 | `src/ie/`, `src/cache/layout/` | `9a82572` |
 | [x] | R1 | `-R` Template 解釈・未知スキップ・セッション区別・連番飛び記録 | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
-| [ ] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | |
+| [x] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [ ] | **WP1** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [ ] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
@@ -498,7 +498,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.2 WP0: `src/config/mod.rs` 文書更新 & `get_*` / `set_*` 命名整理（高優先）
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `f76197c`
 - **作業 1（`src/config/mod.rs` doc comment 更新）**:
   - モジュール先頭（L4〜24）の古い記述（「`goflowd.yang`」「`Of its settings, rsoftflowd uses the Selection Process so far`」「`pyang ... yang/goflowd.yang`」）を、現在の `rsoftflowd.yang`・`scripts/gen_config.sh`・ObservationPoint / SelectionProcess / Cache / ExportingProcess 対応状況に合わせて更新する。
 - **作業 2（Rust API Guidelines C-GETTER 等に沿った命名整理）**:

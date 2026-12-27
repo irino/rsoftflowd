@@ -464,7 +464,7 @@ The order of the table, from the top, is the recommended order of implementation
 | --- | --- | --- | --- | --- |
 | [x] | 4a–4h | IE table, extraction, validation, Layout table, dynamic export, preset switch | `src/ie/`, `src/cache/layout/` | `9a82572` |
 | [x] | R1 | `-R` Template decoding, unknown skip, session isolation, sequence gaps | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
-| [ ] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | |
+| [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [ ] | **WP1** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [ ] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
@@ -487,7 +487,7 @@ Common rules for every WP:
 
 ### 6.2 WP0: `src/config/mod.rs` Doc Refresh & `get_*` / `set_*` Naming Cleanup (High Priority)
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `f76197c`
 - **Task 1 (`src/config/mod.rs` L4–24)**: Replace obsolete references (`goflowd.yang`, "uses the Selection Process so far") with `rsoftflowd.yang`, `scripts/gen_config.sh`, and current pipeline support.
 - **Task 2 (Rust API Guidelines C-GETTER)**:
   - Priority: (1) generation from YANG, (2) Rust API Guidelines, (3) keep softflowd names as far as possible. `get_interface_mac` is renamed although C uses that name; keep the original in the `Original:` section of its rustdoc.
