@@ -457,6 +457,8 @@ Mark `[ ]` → `[x]` and record the commit hash in `Commit` as each WP lands.
 
 ### 6.1 Progress Tracking Table
 
+The order of the table, from the top, is the recommended order of implementation.
+
 | Status | WP | Summary | Primary Files | Commit |
 | --- | --- | --- | --- | --- |
 | [x] | 4a–4h | IE table, extraction, validation, Layout table, dynamic export, preset switch | `src/ie/`, `src/cache/layout/` | `9a82572` |
@@ -499,6 +501,7 @@ Common rules for every WP:
 - Move legacy fixed `Flow` / `FlowKey` / `expire.rs` / fixed-template export path into `src/compat/mod.rs` under `#[cfg(feature = "softflowd_compat")]`.
 - Keep shared primitives (`ExpiryKey`, `ExpiryReason`, `ExpireMode`, `FLOW_END_REASON_*`, `FlowTrackParameters`, `TimeVal`, `NetflowTarget`, `v9_sequence`, `ipfix_idle_templates`) outside `compat`.
 - Verify both `cargo test` and `cargo test --features softflowd_compat` pass with zero warnings.
+- **Target files**: `Cargo.toml`, `src/lib.rs`, `src/compat/mod.rs` (new), `src/flow.rs`, `src/expire.rs`, `src/exporter/export.rs`, `src/exporter/export_common.rs`, `src/exporter/export_fixed.rs`, `src/exporter/export_template.rs`, `src/capture.rs`, `src/bin/rsoftflowd.rs`. In `src/bin/rsoftflowd.rs`, gate the legacy paths and their parity tests with the feature.
 
 ### 6.4 WP2: Directory Separation per RFC 6728 UML
 
@@ -506,11 +509,13 @@ Common rules for every WP:
 - Move `src/cache/layout/export.rs` → `src/exporter/layout.rs`.
 - Move `src/cache/layout/run.rs` → `src/cache/run.rs`.
 - Extract pcap/offline input initialization from `src/capture.rs` into `src/observation_point/`.
+- **Acceptance**: `src/cache/layout/` no longer depends directly on `crate::exporter`, and all tests pass.
 
 ### 6.5 WP3: Update IANA IE Registry to `2026-12-01`
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Fetch `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`), run `python3 scripts/gen_ie_table.py ipfix.xml`, inspect diffs against `2019-07-25`, and run `cargo test`.
+- **Acceptance**: the `updated` date at the top of `src/ie/table.rs` is `2026-12-01`, and all tests pass.
 
 ### 6.6 WP4: `ntopng` YANG Extension (`extendedVersion`)
 
@@ -522,6 +527,7 @@ Common rules for every WP:
 - **Runtime behavior (`src/config/apply.rs`)**: `ipfixVersion == Some(0)` and `extended_version_or_default() == "ntopng"` selects `0x7fff0001`; other `extendedVersion` values, `ipfixVersion != 0` with explicit `extendedVersion`, missing `--features ntopng`, or mismatched values across destinations are rejected with errors.
 - **Why `when`, not `must`**: `extendedVersion` has a `default`, so a `must` also applies to the default in use and rejects every configuration with `ipfixVersion` 10 (including the omitted one). With `when`, the default is not in use while the condition is false, and only an explicit value is an error.
 - **`when` check in `pyang-rust` (to consider)**: `validate()` does not check `when` today, so the check in `apply.rs` above is needed. Consider adding to `pyang-rust` a `when` check limited to the form `../sibling-leaf = constant`, not the whole of XPath (an omitted sibling is evaluated with its `default`; unsupported expressions stay in the "not checked" list).
+- **Acceptance**: `generated.rs` is generated without errors. Unit tests pass showing that `ipfixVersion: 0` with `extendedVersion` omitted or `"ntopng"` selects ntopng, and that `"unknown"`, or an explicit value with a non-zero `ipfixVersion`, is an error.
 
 ### 6.7 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
 
@@ -533,12 +539,14 @@ Common rules for every WP:
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Replace hardcoded literals in `src/cache/layout/preset.rs` with `*_or_default()` calls on `generated.rs` types, adding any missing defaults to `yang/rsoftflowd.yang`.
+- **Acceptance**: the defaults in `preset.rs` come from `*_or_default()` of `generated.rs`, and the preset output is byte-for-byte the same as before.
 
 ### 6.9 WP7: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Add test confirming `--config` NetFlow v9 Layouts with IE `150..=157` fail cleanly (only `21/22` permitted).
 - Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang`, implement all three modes in `LayoutFlowTable`, and remove the ignore warning in `apply.rs`.
+- **Acceptance**: each of the three `flow_lookup` modes works both with `--config` and with the preset, and the test of expiry on a `Hash` slot collision passes.
 
 ### 6.10 WP8: Stage 5 — Multiple Caches & ExportingProcesses (B4–B7, E8)
 

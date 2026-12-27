@@ -468,6 +468,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.1 作業パッケージ進捗管理表
 
+表の上から順を推奨実装順序とする。
+
 | 状態 | WP | 内容 | 対象ファイル（主） | Commit |
 | --- | --- | --- | --- | --- |
 | [x] | 4a〜4h | IE 表・抽出・検査・テーブル・動的出力・preset 統合・切替 | `src/ie/`, `src/cache/layout/` | `9a82572` |
@@ -533,6 +535,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   1. `https://www.iana.org/assignments/ipfix/ipfix.xml`（最終更新 **2026-12-01**）を取得。
   2. `python3 scripts/gen_ie_table.py ipfix.xml` を実行し、`src/ie/table.rs` を再生成。
   3. 2019-07-25 版からの型・名前・status 変更差分を確認し、`cargo test`（件数・往復・`filterMatch` 39 件検査）を通す。
+- **受け入れ条件**: `src/ie/table.rs` 先頭の `updated` 日付が `2026-12-01` になり、全テストが通る。
 
 ### 6.6 WP4: `ntopng` の YANG 拡張定義（`extendedVersion`）
 
@@ -585,6 +588,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
      - 複数宛先間で `extendedVersion` が異なる場合はエラー。
 - **`must` ではなく `when` を使う理由**: `extendedVersion` は `default` を持つため、`must` は省略時の既定値にも適用され、`ipfixVersion` が 10（省略時を含む）の設定をすべて拒否する。`when` なら条件が偽のとき既定値は有効にならず、明示指定だけがエラーになる。
 - **`pyang-rust` の `when` 検査（検討）**: 現状の `validate()` は `when` を検査しないため、上記の `apply.rs` の検査が必要である。`pyang-rust` 側には、XPath 全体ではなく `../兄弟leaf = 定数` の形に限った `when` 検査の追加を検討する（兄弟 leaf の省略時は `default` 値で評価し、未対応の式はこれまでどおり「検査しない」一覧に出す）。
+- **受け入れ条件**: `generated.rs` がエラーなく生成される。`ipfixVersion: 0` で `extendedVersion` が省略または `"ntopng"` なら ntopng が選ばれ、`"unknown"` や `ipfixVersion` が 0 以外での明示指定がエラーになる単体テストが通る。
 
 ### 6.7 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
 
@@ -598,6 +602,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **手順**: `src/cache/layout/preset.rs` 内のハードコード既定値を `generated.rs` の `*_or_default()` 呼び出しへ置き換える。不足する既定値は `yang/rsoftflowd.yang` に追加して `scripts/gen_config.sh` で生成する。
+- **受け入れ条件**: `preset.rs` の既定値が `generated.rs` の `*_or_default()` 経由になり、preset の出力が変更前とバイト単位で一致する。
 
 ### 6.9 WP7: NetFlow v9 時刻 IE 拒否テスト & `flow_lookup` 実装
 
@@ -606,6 +611,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **`flow_lookup`**:
   - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。
   - `src/cache/layout/table.rs` の `LayoutFlowTable` に 3 モードを実装し、`src/config/apply.rs` の警告無視を解除する（5.7 節）。
+- **受け入れ条件**: `flow_lookup` の 3 モードがそれぞれ `--config` と preset の両方で動作し、`Hash` のスロット衝突時の Expire テストが通る。
 
 ### 6.10 WP8: 段階 5（複数 Cache・複数 ExportingProcess: B4〜B7, E8）
 
