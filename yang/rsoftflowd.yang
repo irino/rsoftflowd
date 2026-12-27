@@ -16,7 +16,7 @@ module rsoftflowd {
      goflowd of goflowd, which augments the same model.
 
      The leaves are in the style of ietf-ipfix-psamp (lowerCamelCase).
-     doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md, section 8, tells why each
+     doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md, section 8, tells why each
      leaf of the Cache Layout is here.";
 
   revision "2026-12-20" {

@@ -2,7 +2,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 //! The Template and the Data Records of a Cache with a Layout
-//! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.8).
+//! (`doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.8).
 //!
 //! [`LayoutEncoder`] makes the Template Record of a Layout and the Data Records of its flows.
 //! [`LayoutEncoder::build_packets`] puts them into IPFIX Messages (or NetFlow v9 Export

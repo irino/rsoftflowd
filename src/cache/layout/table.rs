@@ -3,7 +3,7 @@
 
 //! The flow table of a Cache with a Layout: the key of a flow, the aggregation of its packets
 //! in `Uni` and `Bi` tables, the counters that must not overflow, and the expiry of a flow
-//! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.2.1, 4.7 and 4.7.1).
+//! (`doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.2.1, 4.7 and 4.7.1).
 
 use std::collections::HashMap;
 use std::sync::Arc;

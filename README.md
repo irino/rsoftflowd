@@ -77,7 +77,7 @@ With the same command line the Rust version exports the same datagrams as the
 C version (compared byte for byte with `tools/softflowd_test_parity.py`), and
 it follows the log lines, the statistics and the control socket. What differs is
 listed here, each with the ID of its row in
-[doc/DIFFERENCES-FROM-C.en.md](doc/DIFFERENCES-FROM-C.en.md), where the way it
+[doc/deprecated/DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md), where the way it
 was found and checked is written.
 
 | Item | C version | Rust version |
@@ -93,11 +93,11 @@ was found and checked is written.
 | `--mpls-octets include\|exclude` (D65) | No such option: the octet counts include the MPLS label stack (4 bytes for each label). | `include` (default) is the same as C; `exclude` counts the IP packet only. `--mpls` is ambiguous (`--mpls-labels`, `--mpls-octets`) and is refused; `--mpls-l` and longer forms work. |
 
 More documents in `doc/`: the record of every difference that was found, fixed
-or kept ([DIFFERENCES-FROM-C.en.md](doc/DIFFERENCES-FROM-C.en.md)); the
+or kept ([DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md)); the
 function of the Rust source that does the work of each function of the C source
-([c-rust-correspondence.en.md](doc/c-rust-correspondence.en.md)); and the wrong
+([c-rust-correspondence.en.md](doc/deprecated/c-rust-correspondence.en.md)); and the wrong
 command lines that both versions refuse
-([CLI-PARITY-CASES.md](doc/CLI-PARITY-CASES.md)).
+([CLI-PARITY-CASES.md](doc/deprecated/CLI-PARITY-CASES.md)).
 
 ## Comparison with the C version
 
@@ -116,7 +116,7 @@ autoreconf -if; ./configure; make     # the C version
 
 Run the tools from the top directory of softflowd; the commands below work
 there as they are. The commands and the record of the differences that were
-found are in [doc/DIFFERENCES-FROM-C.en.md](doc/DIFFERENCES-FROM-C.en.md).
+found are in [doc/deprecated/DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md).
 
 **The gate** runs `cargo fmt --check`, `cargo clippy` and `cargo test` and the
 comparison of the two builds (`softflowd_test.py --strict`), and sorts every

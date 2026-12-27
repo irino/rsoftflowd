@@ -75,7 +75,7 @@ git config core.hooksPath .githooks
 同じコマンドラインなら、Rust 版は C 版と同じデータグラムをエクスポートします
 (`tools/softflowd_test_parity.py` でバイト単位に比較)。ログの行、統計、
 制御ソケットも C 版に合わせています。違う点を次に挙げます。各項目に、
-[doc/DIFFERENCES-FROM-C.ja.md](doc/DIFFERENCES-FROM-C.ja.md) の行の ID を付けました。
+[doc/deprecated/DIFFERENCES-FROM-C.ja.md](doc/deprecated/DIFFERENCES-FROM-C.ja.md) の行の ID を付けました。
 見つけ方と確認の方法は、その行にあります。
 
 | 項目 | C 版 | Rust 版 |
@@ -91,10 +91,10 @@ git config core.hooksPath .githooks
 | `--mpls-octets include\|exclude` (D65) | このオプションはない。octet 数に MPLS ラベルスタック (ラベル1個につき 4 バイト) が含まれる。 | `include` (既定) は C と同じ。`exclude` は IP パケットだけを数える。`--mpls` は `--mpls-labels` と `--mpls-octets` にあてはまるのであいまいになり、拒否する。`--mpls-l` 以上の長さは通る。 |
 
 `doc/` にあるほかの文書: 見つけた差分とその修正・許容の記録
-([DIFFERENCES-FROM-C.ja.md](doc/DIFFERENCES-FROM-C.ja.md))、C のソースの各関数の
+([DIFFERENCES-FROM-C.ja.md](doc/deprecated/DIFFERENCES-FROM-C.ja.md))、C のソースの各関数の
 処理を行う Rust のソースの関数
-([c-rust-correspondence.ja.md](doc/c-rust-correspondence.ja.md))、両方が拒否する誤った
-コマンドライン ([CLI-PARITY-CASES.md](doc/CLI-PARITY-CASES.md))。
+([c-rust-correspondence.ja.md](doc/deprecated/c-rust-correspondence.ja.md))、両方が拒否する誤った
+コマンドライン ([CLI-PARITY-CASES.md](doc/deprecated/CLI-PARITY-CASES.md))。
 
 ## C 版との比較
 
@@ -112,7 +112,7 @@ autoreconf -if; ./configure; make     # C 版
 
 ツールは softflowd の最上位ディレクトリから実行します。以下のコマンドは
 そこでそのまま動きます。コマンドと、見つけた違いの記録は
-[doc/DIFFERENCES-FROM-C.ja.md](doc/DIFFERENCES-FROM-C.ja.md) にあります。
+[doc/deprecated/DIFFERENCES-FROM-C.ja.md](doc/deprecated/DIFFERENCES-FROM-C.ja.md) にあります。
 
 **ゲート**は `cargo fmt --check`、`cargo clippy`、`cargo test` と、2 つのビルドの
 比較(`softflowd_test.py --strict`)を実行し、報告された違いをすべて

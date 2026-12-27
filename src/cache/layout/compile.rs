@@ -2,7 +2,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 //! Checks a `cacheLayout` of a configuration file and makes the [`Layout`] of it
-//! (`doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.3 and 4.6).
+//! (`doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.3 and 4.6).
 
 use crate::cache::layout::extract::PACKET_IES;
 use crate::cache::layout::pairs::{counterpart, pair_of};

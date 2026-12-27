@@ -1,7 +1,7 @@
 ## Project Overview
 - `rsoftflowd` and `rsoftflowctl`: the Rust version of softflowd (https://github.com/irino/softflowd).
   It exports NetFlow v1/v5/v9, IPFIX (https://datatracker.ietf.org/doc/html/rfc7011) and PSAMP.
-- The project aims to maintain maximum compatibility with `softflowd` while integrating features from `goflowd` (see `doc/GOFLOWD-INTEGRATION.en.md`).
+- The project aims to maintain maximum compatibility with `softflowd` while integrating features from `goflowd` (see `doc/DESIGN.en.md`).
 - The project ultimately plans to accelerate via XDP using `aya`.
 - Data structures are generated from YANG similarly to `goflowd`. However, YANG-to-Rust conversion is handled by the separate project `pyang-rust` (https://github.com/irino/pyang-rust); this repository does not handle the YANG-to-Rust conversion program itself.
 - The C version (https://github.com/irino/softflowd) is the reference, and softflowd-cpp (https://github.com/irino/softflowd-cpp) is the C++ version.
@@ -37,7 +37,7 @@
   `.githooks/pre-commit` runs the three commands above for a commit that changes the source.
   Skip it for one commit with `git commit --no-verify` (CI still runs).
 - Comparison with the C version: `python3 tools/softflowd_test.py --skip-cpp`, run in the top directory of softflowd
-  (see "Comparison with the C version" in `README.md` and the commands in `doc/DIFFERENCES-FROM-C.en.md`).
+  (see "Comparison with the C version" in `README.md` and the commands in `doc/deprecated/DIFFERENCES-FROM-C.en.md`).
 - Information Elements table: `src/ie/table.rs` is generated and is not edited by hand.
   Update it by hand when IANA changes the registry:
   `python3 scripts/gen_ie_table.py ipfix-information-elements.xml`, and commit the result.
@@ -55,7 +55,7 @@
 - The file structure follows the C and C++ versions where practical.
   Types follow Rust style (`struct FLOW` becomes `Flow`).
   The name of the C/C++ original is to be kept in the rustdoc comment (an `Original:` section).
-- `unsafe` is prohibited (R7 in `doc/DIFFERENCES-FROM-C.en.md`). As a general rule, the use of `unsafe` code is prohibited. If it must be used due to a lack of alternatives, it should be localized (e.g., in a file named `unsafe.rs`).
+- `unsafe` is prohibited (R7 in `doc/deprecated/DIFFERENCES-FROM-C.en.md`). As a general rule, the use of `unsafe` code is prohibited. If it must be used due to a lack of alternatives, it should be localized (e.g., in a file named `unsafe.rs`).
 - Dead code: Remove unimplemented items instead of leaving them.
 
 ## Git & Commit Conventions
@@ -63,8 +63,8 @@
 - Always output a proposed Commit Message at the end of your response.
 - Small, targeted diffs. One fix per patch.
 - When proposing changes via patches, use numbered patches (`git format-patch`, one fix per patch) with a header equivalent to a Commit Message. The patch author should be `Hitoshi Irino <irino@sfc.wide.ad.jp>` (not strictly required when calling via API).
-- Patches are numbered, and the number is the one used in `doc/DIFFERENCES-FROM-C.*.md`.
-- A patch that fixes a difference updates its row in `doc/DIFFERENCES-FROM-C.en.md` and `.ja.md`
+- Patches are numbered, and the number is the one used in `doc/deprecated/DIFFERENCES-FROM-C.*.md`.
+- A patch that fixes a difference updates its row in `doc/deprecated/DIFFERENCES-FROM-C.en.md` and `.ja.md`
   (status, patch number and subject, date of the check).
 - A difference that is kept on purpose (status `accepted`) is also written in the section
   "Differences from the C version" of `README.md` and `README.ja.md`.

@@ -2,7 +2,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 //! The settings that rsoftflowd cannot do, so that they are refused and not ignored
-//! (`doc/GOFLOWD-INTEGRATION.en.md`).
+//! (`doc/deprecated/GOFLOWD-INTEGRATION.en.md`).
 //!
 //! A setting that an option of rsoftflowd can do, and that is not connected to it yet, is not
 //! listed here.  The Selectors are checked by `crate::selector`.
