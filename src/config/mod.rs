@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! Reading and checking the configuration file of goflowd (RFC 6728 `ietf-ipfix-psamp` plus
-//! `goflowd.yang`).
+//! Reading and checking the configuration file (RFC 6728 `ietf-ipfix-psamp` plus
+//! `rsoftflowd.yang`).
 //!
-//! This module only loads and validates a configuration.  Of its settings, rsoftflowd uses the
-//! Selection Process so far (see `crate::selector`).
+//! This module loads and validates a configuration. rsoftflowd uses Observation Point,
+//! Selection Process, Cache, and Exporting Process settings.
 //!
 //! The types in `generated.rs` are made by pyang-rust (<https://github.com/irino/pyang-rust>)
-//! from the YANG modules in `yang/`, which are taken from goflowd
-//! (<https://github.com/irino/goflowd>).  Do not edit `generated.rs`; make it
-//! again with
+//! from the YANG modules in `yang/`. Do not edit `generated.rs`; make it
+//! again with `scripts/gen_config.sh` or:
 //!
 //! ```text
 //! pyang --lax-quote-checks -p yang -f rust-serde \
-//!   yang/ietf-ipfix-psamp.yang yang/goflowd.yang -o src/config/generated.rs
+//!   yang/ietf-ipfix-psamp.yang yang/rsoftflowd.yang -o src/config/generated.rs
 //! ```
 //!
 //! The validation covers the constraints that pyang-rust checks: range, length, pattern,
