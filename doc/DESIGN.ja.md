@@ -54,6 +54,7 @@ English: [DESIGN.en.md](DESIGN.en.md)
 | `flow_lookup` | `tree`, `hash-tree`（default）, `hash` を選択肢とする（`hash+tree` エイリアスは不要、5.7 節） |
 | 段階 4 と 5 の順序 | FlowKey 自由選択（段階 4）を先に完了し、その後に複数 Cache / ExportingProcess（段階 5）へ進む |
 | `unsafe` の禁止 | `src/lib.rs` の `#![forbid(unsafe_code)]` を維持する |
+| C 版との差分の記録先 | 意図して残す差分は `README.md` / `README.ja.md` の「C 版との違い」、未解決の差分と残務は本書の進捗表、修正の履歴は git log。`doc/deprecated/` は参照のみで更新しない |
 | Rust 命名・文書整備 | `src/config/mod.rs` の古い doc comment 更新と、Rust API Guidelines（C-GETTER 等）に沿った既存 `get_*` / `set_*` 命名整理を **高優先度** で実施する（WP0）。命名の優先順位は ① YANG からの生成、② Rust API Guidelines、③ softflowd の名前を可能な限り維持 |
 
 ### 1.4 goflowd の実装をそのまま移さないもの（既知不具合）

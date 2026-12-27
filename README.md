@@ -76,9 +76,9 @@ git config core.hooksPath .githooks
 With the same command line the Rust version exports the same datagrams as the
 C version (compared byte for byte with `tools/softflowd_test_parity.py`), and
 it follows the log lines, the statistics and the control socket. What differs is
-listed here, each with the ID of its row in
-[doc/deprecated/DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md), where the way it
-was found and checked is written.
+listed here. An ID in parentheses is that of a row in
+[doc/deprecated/DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md), a record that
+is no longer updated, where the way the difference was found and checked is written.
 
 | Item | C version | Rust version |
 |---|---|---|
@@ -92,7 +92,7 @@ was found and checked is written.
 | `--config FILE` (D61) | No such option. | Reads and checks a goflowd configuration file; packets are selected by its Selection Process (one path from an observation point to an exporting process is supported), the settings of the observation point, the cache and the destinations override the options, and the rest is not used yet. `--c`, `--co` and `--con` (short forms of `--control-socket` in C) are ambiguous with it and are refused; `--cont` and longer forms work. |
 | `--mpls-octets include\|exclude` (D65) | No such option: the octet counts include the MPLS label stack (4 bytes for each label). | `include` (default) is the same as C; `exclude` counts the IP packet only. `--mpls` is ambiguous (`--mpls-labels`, `--mpls-octets`) and is refused; `--mpls-l` and longer forms work. |
 
-More documents in `doc/`: the record of every difference that was found, fixed
+More documents in `doc/`: the record, no longer updated, of the differences that were found, fixed
 or kept ([DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md)); the
 function of the Rust source that does the work of each function of the C source
 ([c-rust-correspondence.en.md](doc/deprecated/c-rust-correspondence.en.md)); and the wrong
@@ -115,8 +115,7 @@ autoreconf -if; ./configure; make     # the C version
 ```
 
 Run the tools from the top directory of softflowd; the commands below work
-there as they are. The commands and the record of the differences that were
-found are in [doc/deprecated/DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md).
+there as they are.
 
 **The gate** runs `cargo fmt --check`, `cargo clippy` and `cargo test` and the
 comparison of the two builds (`softflowd_test.py --strict`), and sorts every

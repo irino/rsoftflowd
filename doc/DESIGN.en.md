@@ -378,6 +378,7 @@ Evaluated `https://docs.rs/rtc-dtls/latest/rtc_dtls/` (`rtc-dtls` v0.21.5, relea
 | --- | --- | --- |
 | License | `rtc-dtls` itself is **`MIT/Apache-2.0`** (compatible with `BSD-2-Clause`) | Default `crypto-ring` pulls `ring` (ISC/OpenSSL composite, C/asm); `crypto-aws-lc-rs` pulls `aws-lc-rs` (Apache-2.0/OpenSSL, C/asm + CMake). `Arc<dyn RTCCryptoProvider>` allows plugging a custom provider |
 | `unsafe` usage | Neither `rtc-dtls/Cargo.toml` nor `rtc-dtls/src/lib.rs` declares `#![forbid(unsafe_code)]` | `rsoftflowd`'s `#![forbid(unsafe_code)]` is crate-local so builds succeed, but dependencies (`ring`, `aws-lc-rs`, `rkyv`) contain `unsafe`. Audit `rtc-dtls` itself with `cargo-geiger` before adoption |
+| Records of differences from C | Differences kept on purpose: "Differences from the C version" in `README.md` / `README.ja.md`. Open differences and remaining work: the progress table of this document. History of fixes: git log. `doc/deprecated/` is for reference only and is not updated |
 | Architecture & versions | **Sans-I/O** (`endpoint::Endpoint`), **DTLS 1.2 (RFC 6347) & DTLS 1.3 (RFC 9147)** | No sockets/timers; fits existing `poll()` loop cleanly. Complies with RFC 8996 (deprecating DTLS 1.0) and supports DTLS over SCTP (WebRTC DataChannel heritage) |
 | MSRV | `webrtc-rs/rtc` workspace sets **`rust-version = "1.89"`** | `rsoftflowd/Cargo.toml` is currently `1.88` (`rust-toolchain.toml` is `1.91.1`); adopting `rtc-dtls` requires bumping `rust-version` to `>= 1.89` in its own patch |
 

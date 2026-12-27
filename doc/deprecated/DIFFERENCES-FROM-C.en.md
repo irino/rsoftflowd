@@ -1,5 +1,7 @@
 # Differences between rsoftflowd and the C version
 
+> **This record is no longer updated.** It is kept for reference. For where differences are recorded now, see [AGENTS.md](../../AGENTS.md).
+
 This is the record of the work: how each difference was found, fixed and
 checked.  The differences that remain are in the section "Differences from the
 C version" of [../README.md](../README.md).
