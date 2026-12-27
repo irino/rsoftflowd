@@ -200,8 +200,8 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | ID | 項目 | 現状と詳細 | 状態 |
 | --- | --- | --- | --- |
 | D1 | `selectAll`, `sampCountBased`, `sampTimeBased`, `sampRandOutOfN`, `sampUniProb` | `src/selector/mod.rs` | 済 |
-| D2 | `filterMatch` | 主要 IE（DSCP, precedence, UDP/TCP 別ポート, `post*` 別名, `fragmentIdentification`, 最外層 `vlanId`, ICMP type/code, `:` / `-` 区切り MAC、`protocolIdentifier` は u8 または `+6` 等のプロトコル名）対応。`ieEnterpriseNumber != 0` は未対応 | 一部 |
-| D3 | `filterHash` | IPv4 フラグ＋オフセットをワイヤ上の 2 バイトで IPSX 入力に使用（RFC 5475 32〜63 ビット）。`digestOutput` は PSAMP（E1）依存のため未対応 | 一部 |
+| D2 | `filterMatch` | 主要 IE（DSCP, precedence, UDP/TCP 別ポート, `post*` 別名, `fragmentIdentification`, 最外層 `vlanId`, ICMP type/code, `:` / `-` 区切り MAC、`protocolIdentifier` は u8 または `+6` 等のプロトコル名）対応。`ieEnterpriseNumber != 0` は未対応。**目標**: softflowd と goflowd でフローキーにできるフィールドの和集合に対応する | 一部 |
+| D3 | `filterHash` | IPv4 フラグ＋オフセットをワイヤ上の 2 バイトで IPSX 入力に使用（RFC 5475 32〜63 ビット）。VLAN タグの有無にかかわらず一致させ、Ethernet の MPLS（`0x8847`）フレームも内側の IP パケットを対象にする。IP ペイロードが `ipPayloadOffset` + `ipPayloadSize` に満たないパケットは選ばない。`ipPayloadSize > 116` は設定エラー。`digestOutput` は PSAMP（E1）依存のため未対応 | 一部 |
 | D4 | Selector の直列適用（設定順） | `SelectionProcess::select` | 済 |
 | D5 | Selector 統計（`packetsObserved`, `packetsDropped`） | 計数済みだが未出力 | 部品あり |
 
@@ -274,9 +274,10 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 ### 4.1 方針と完了済み事項
 
 - `rsoftflowd` (Rust) は `softflowd` (C) のスーパーセットとする。
+- RFC が SHOULD とする項目は、既定の動作を変えず、オプションで選択可能にする。
 - **`-R` で Template を解釈する（8、9）**: 完了（`65721ee`）。連番飛びの記録（`b5d7816`）、別セッション・別 domain の区別、壊れたメッセージの破棄と記録、パディング受付を ○ に更新（`8f301be`）。ただし、使わない IE を記録しないため「理解できない IE を記録する（MUST）」は **×** のまま。
 - **512 オクテット対応（済）**: C 版の最初のメッセージはヘッダ＋Template＋Options で 420B（指定なし）、484B（`-b`）、644B（`-x 10 -b`）と 512B を超え得るため、収まらない Template は複数メッセージに分割する。既定値は 1428 のまま、IPFIX/UDP で 512 超指定時は警告する。
-- **後回しとする Rust 専用トランスポート項目**:
+- **後回しとする Rust 専用トランスポート項目**（TLS / DTLS の依存クレートは、なるべく pure Rust とし、OpenSSL 依存を避ける）:
   - SCTP の再接続（10.2.4）
   - PMTU の調査（10.3.3）
   - TLS / DTLS（11.1）: RFC 8996 により TLS 1.0/1.1 と DTLS 1.0 は廃止されているため、将来実装時は TLS 1.2+ / DTLS 1.2+ とする（TLS は `rustls` 見込み、DTLS は OpenSSL 非依存の Rust 実装を要調査）
@@ -596,7 +597,11 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   2. PMTU の調査（10.3.3）
   3. TLS 1.2+ / DTLS 1.2+（11.1、RFC 8996 準拠）
   4. PR-SCTP（10.1、`#![forbid(unsafe_code)]` 維持手段の調査）
-- **将来計画**: `rsoftflowd` の YANG 設定に `collectingProcess` を対応させる（H1）。
+- **将来計画**:
+  - `rsoftflowd` の YANG 設定に `collectingProcess` を対応させる（H1）。
+  - IPFIX over QUIC（`draft-llg-opsawg-ipfix-over-quic-04`、Rust 版のみ）。
+  - PMTU の調査では、既存の QUIC 実装の PMTUD の流用を検討する。
+  - XDP（`aya`）による高速化。そのために `filterMatch` の IE を BPF 式なしで直接取り出す仕組み（`matches_direct`）を維持する。現状は `parse_packet` に依存してよく、BPF と動作を無理に合わせない。
 
 ---
 
