@@ -516,9 +516,11 @@ Common rules for every WP:
 - **Status**: `[ ]` / **Commit**: `_______`
 - **YANG 1.1 constraint (RFC 7950 §7.17)**: `grouping commonExporterParameters` cannot be targeted directly by `augment`. Define `grouping commonExporterExtension` and `augment` all three containers that `use` it (`udpExporter`, `tcpExporter`, `sctpExporter`).
 - **Mutual exclusion with `ipfixVersion != 0`**:
-  - **Option A (Recommended, preserves RFC 6728 schema paths)**: Augment `leaf extendedVersion` (`type string`, `default "ntopng"`) onto the 3 containers, enforce at runtime (and annotate with YANG `must "not(../ipfix:ipfixVersion) or ../ipfix:ipfixVersion = 0"`) that setting `extendedVersion` when `ipfixVersion != 0` is an error.
+  - **Option A (Recommended, preserves RFC 6728 schema paths)**: Augment `leaf extendedVersion` (`type string`, `default "ntopng"`) onto the 3 containers, enforce at runtime (and annotate with YANG `when "../ipfix:ipfixVersion = 0"`) that setting `extendedVersion` when `ipfixVersion != 0` is an error.
   - **Option B (YANG `choice`)**: Deviate standard `ipfixVersion` as `not-supported` and augment a `choice` switching between `ipfixVersion` and `extendedVersion` (changes standard JSON schema paths).
 - **Runtime behavior (`src/config/apply.rs`)**: `ipfixVersion == Some(0)` and `extended_version_or_default() == "ntopng"` selects `0x7fff0001`; other `extendedVersion` values, `ipfixVersion != 0` with explicit `extendedVersion`, missing `--features ntopng`, or mismatched values across destinations are rejected with errors.
+- **Why `when`, not `must`**: `extendedVersion` has a `default`, so a `must` also applies to the default in use and rejects every configuration with `ipfixVersion` 10 (including the omitted one). With `when`, the default is not in use while the condition is false, and only an explicit value is an error.
+- **`when` check in `pyang-rust` (to consider)**: `validate()` does not check `when` today, so the check in `apply.rs` above is needed. Consider adding to `pyang-rust` a `when` check limited to the form `../sibling-leaf = constant`, not the whole of XPath (an omitted sibling is evaluated with its `default`; unsupported expressions stay in the "not checked" list).
 
 ### 6.7 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
 

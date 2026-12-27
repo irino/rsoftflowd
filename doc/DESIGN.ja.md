@@ -539,7 +539,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **YANG 1.1 の制約（RFC 7950 §7.17）**: `grouping commonExporterParameters`（`ietf-ipfix-psamp.yang` L1032）自体は直接 `augment` のターゲットにできない。そのため、既存の `layoutExtension` と同じパターンで `grouping commonExporterExtension` を作り、`commonExporterParameters` を `uses` している **`udpExporter`, `tcpExporter`, `sctpExporter` の 3 コンテナ**に `augment` する。
 - **排他・併用制約の設計（`extendedVersion` と `ipfixVersion != 0`）**:
   - `ipfixVersion` は `ietf-ipfix-psamp.yang` 側に定義されているため、以下のいずれかを採用する（**案 A を推奨**）:
-    - **案 A（推奨・RFC 6728 スキーマ互換維持）**: `leaf extendedVersion`（`type string`, `default "ntopng"`）を上記 3 コンテナへ `augment` し、`ipfixVersion != 0` なのに `extendedVersion` が明示指定（`Some`）された場合を **起動時エラー** とする（あわせて YANG 側にも `must "not(../ipfix:ipfixVersion) or ../ipfix:ipfixVersion = 0"` を記述して標準ツール互換性も確保）。
+    - **案 A（推奨・RFC 6728 スキーマ互換維持）**: `leaf extendedVersion`（`type string`, `default "ntopng"`）を上記 3 コンテナへ `augment` し、`ipfixVersion != 0` なのに `extendedVersion` が明示指定（`Some`）された場合を **起動時エラー** とする（あわせて YANG 側にも `when "../ipfix:ipfixVersion = 0"` を記述して標準ツール互換性も確保）。
     - **案 B（YANG `choice` 化）**: `deviation` で標準の `ipfixVersion` を `not-supported` にした上で、独自 `choice versionChoice`（`case standardVersion { leaf ipfixVersion }` / `case extendedVersion { leaf extendedVersion }`）を定義する。ただし標準 `ietf-ipfix-psamp.yang` の JSON パス構造と乖離する点に注意。
 - **案 A の YANG 定義（`yang/rsoftflowd.yang`）**:
 
@@ -549,6 +549,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
       "Parameters that rsoftflowd adds to commonExporterParameters
        (udpExporter, tcpExporter, and sctpExporter).";
     leaf extendedVersion {
+      when "../ipfix:ipfixVersion = 0";
       type string;
       default "ntopng";
       description
@@ -581,6 +582,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
      - `ipfixVersion != Some(0)`（省略時 default 10 を含む）で `extendedVersion.is_some()` ならエラー。
      - `--features ntopng` 無効ビルドで ntopng が要求された場合はエラー。
      - 複数宛先間で `extendedVersion` が異なる場合はエラー。
+- **`must` ではなく `when` を使う理由**: `extendedVersion` は `default` を持つため、`must` は省略時の既定値にも適用され、`ipfixVersion` が 10（省略時を含む）の設定をすべて拒否する。`when` なら条件が偽のとき既定値は有効にならず、明示指定だけがエラーになる。
+- **`pyang-rust` の `when` 検査（検討）**: 現状の `validate()` は `when` を検査しないため、上記の `apply.rs` の検査が必要である。`pyang-rust` 側には、XPath 全体ではなく `../兄弟leaf = 定数` の形に限った `when` 検査の追加を検討する（兄弟 leaf の省略時は `default` 値で評価し、未対応の式はこれまでどおり「検査しない」一覧に出す）。
 
 ### 6.7 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
 
