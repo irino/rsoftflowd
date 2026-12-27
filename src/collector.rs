@@ -203,6 +203,26 @@ enum Stop {
 /// The key of a template: version, exporter, observation domain and Template ID.
 type TemplateKey = (u16, String, u32, u16);
 
+/// A field of a data record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectorField {
+    /// Information Element number.
+    pub field_type: u16,
+    /// Enterprise number; 0 for the elements of IANA.
+    pub pen: u32,
+    /// The value.
+    pub value: Vec<u8>,
+}
+
+/// An IPFIX data record, for a caller that asked for them with `keep_records()`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectorRecord {
+    /// Export time of its message.
+    pub export_time: u32,
+    /// Its fields.
+    pub fields: Vec<CollectorField>,
+}
+
 /// A decoder of NetFlow v1, v5, v9 and IPFIX datagrams; it keeps the templates of the exporters
 /// between the datagrams.
 ///
@@ -223,6 +243,8 @@ pub struct CollectorDecoder {
     records_unknown: bool,
     /// Source port of the datagram.
     source_port: u16,
+    /// The IPFIX data records of the last datagram, if they are wanted.
+    kept: Option<Vec<CollectorRecord>>,
 }
 
 /// Exporter address and source port, observation domain and version of a sequence.
@@ -574,6 +596,21 @@ impl CollectorDecoder {
         self.header
     }
 
+    /// Keeps the IPFIX data records of each datagram for `take_records()`.
+    pub fn keep_records(&mut self) {
+        self.kept = Some(Vec::new());
+    }
+
+    /// The data records of the last datagram; none if it was discarded.
+    pub fn take_records(&mut self) -> Vec<CollectorRecord> {
+        let kept = self.kept.as_mut().map(std::mem::take).unwrap_or_default();
+        if self.header.is_some() {
+            kept
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Sets the source port of the datagrams that are decoded next.
     pub fn set_source_port(&mut self, port: u16) {
         self.source_port = port;
@@ -588,6 +625,9 @@ impl CollectorDecoder {
     pub fn feed(&mut self, data: &[u8], exporter: &str) -> Vec<CollectorFlow> {
         self.notes.clear();
         self.header = None;
+        if let Some(kept) = self.kept.as_mut() {
+            kept.clear();
+        }
         self.records = 0;
         self.records_unknown = false;
         if data.len() < 16 {
@@ -797,7 +837,9 @@ impl CollectorDecoder {
         is_options: bool,
         set: &DataSet,
         out: &mut Vec<CollectorFlow>,
-        records: &mut u32,
+        // The count of records, and, with the export time of the message, the list that
+        // wants them.
+        (records, mut kept): (&mut u32, Option<(u32, &mut Vec<CollectorRecord>)>),
     ) -> Result<(), Stop> {
         let blen = body.len();
         // Each variable length field takes at least one octet of a record.
@@ -843,6 +885,19 @@ impl CollectorDecoder {
                 off += flen;
             }
             *records += 1;
+            if !is_options && let Some((export_time, list)) = kept.as_mut() {
+                list.push(CollectorRecord {
+                    export_time: *export_time,
+                    fields: rec
+                        .iter()
+                        .map(|f| CollectorField {
+                            field_type: f.field_type,
+                            pen: f.pen,
+                            value: f.value.to_vec(),
+                        })
+                        .collect(),
+                });
+            }
             if is_options {
                 for field in &rec {
                     if field.pen == 0
@@ -977,7 +1032,7 @@ impl CollectorDecoder {
                             false,
                             &set,
                             out,
-                            &mut self.records,
+                            (&mut self.records, None),
                         )?;
                     }
                     Some(_) => {}
@@ -1101,7 +1156,10 @@ impl CollectorDecoder {
                             t.options,
                             &set,
                             out,
-                            &mut self.records,
+                            (
+                                &mut self.records,
+                                self.kept.as_mut().map(|list| (be32(data, 4), list)),
+                            ),
                         )?;
                     }
                 }
