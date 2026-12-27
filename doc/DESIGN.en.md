@@ -1,0 +1,583 @@
+# rsoftflowd Consolidated Design, Specification, and Task List
+
+日本語: [DESIGN.ja.md](DESIGN.ja.md)
+
+Created and consolidated: 2026-12-27 (baseline commit: `8f301be`)
+
+This document **fully consolidates** the following three documents into a single, implementation-ready specification and task tracker (detailed enough for both human maintainers and LLM coding agents):
+
+- Former `doc/GOFLOWD-INTEGRATION.en.md` (RFC 6728 / goflowd integration checklist)
+- Former `doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md` (Stage 4: Cache Layout and arbitrary FlowKey selection)
+- Former `doc/rfc-compliant.en.md` (RFC 7011 compliance comparison and receiver audit)
+
+---
+
+## 1. Project Goals, Current Status, and Design Principles
+
+### 1.1 Goals
+
+The goal of `rsoftflowd` is to **implement the RFC 6728 IPFIX/PSAMP Configuration Data Model**.
+
+- Combine `yang/ietf-ipfix-psamp.yang` (RFC 6728) with `yang/rsoftflowd.yang` (rsoftflowd extensions and `deviation` declarations).
+- Generate Rust configuration data structures in `src/config/generated.rs` using `pyang-rust` (`https://github.com/irino/pyang-rust`) via `scripts/gen_config.sh`.
+- Output protocols (IPFIX, NetFlow v9/v5/v1, PSAMP) and Information Elements (IEs) strictly follow RFCs and the IANA IPFIX IE registry (`https://www.iana.org/assignments/ipfix/ipfix.xml`, last updated **2026-12-01**).
+- `goflowd` (`0b3b256`) serves as a functional reference, while RFCs are the authoritative baseline for behavior.
+
+### 1.2 Current Status (as of 2026-12-27 / `8f301be`)
+
+1. **Cache Layout (Stage 4)**: Stages 4a through **4h** (switching the config-less preset path to Cache Layout, `9a82572`) are complete.
+2. **RFC 7011 Compliance**: Mandatory exporter fixes, Template management, collector baseline requirements, and **`-R` Template decoding, transport-session/domain separation, malformed packet discarding/logging, sequence-gap logging, and padding acceptance** (`65721ee`, `b5d7816`, `8f301be`) are complete. However, `-R` still does not log unknown/unused IEs (`MUST`, marked ×).
+3. **Deferred Transport Extensions**: SCTP reconnection (10.2.4), PMTU discovery (10.3.3), TLS/DTLS (11.1), PR-SCTP (10.1), and future IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`).
+
+### 1.3 Design Decisions
+
+| Item | Decision |
+| --- | --- |
+| Configuration model (YANG-first) | Define configuration structures, extensions, and unsupported deviations in `yang/rsoftflowd.yang` first, then generate `src/config/generated.rs` via `pyang-rust` |
+| Defaults without `--config` | Phase out hardcoded defaults in `src/cache/layout/preset.rs` and derive defaults from `yang/rsoftflowd.yang` `default` statements and `pyang-rust`-generated code |
+| Directory layout | Organize modules according to the RFC 6728 UML model. Separate `export.rs`, `run.rs`, etc., currently inside `src/cache/layout/` |
+| Legacy path (Stage 4i revised) | Instead of deleting the legacy path, move it into `src/compat/` gated by **`--features softflowd_compat`** |
+| `ntopng` | Being a proprietary extension, add `leaf extendedVersion` (`type string`, `default "ntopng"`) in `yang/rsoftflowd.yang`. Export ntopng when `ipfixVersion == 0` and `extendedVersion == "ntopng"` (Section 6.6) |
+| PSAMP | Realize PSAMP as part of IPFIX via the combination of selectable IEs and Cache types (`immediateCache`, etc.) |
+| CLI vs. config file overlap (A6) | Warn and let the config file override CLI options; options omitted in the config file follow CLI |
+| goflowd CLI options | Add via long options while keeping short-option compatibility with `softflowd` (`-c` remains control-socket) |
+| Unsupported settings | Never silently ignore; exclude via `deviation` (`deviate not-supported`) or reject at startup |
+| `maxFlows` behavior (E5) | `timeoutCache` / `naturalCache` proactively expire flows like `softflowd` (`flowEndReason = 5`). When `permanentCache` is full, drop new flows, log once when full, and count drops in stats |
+| IE registry table (F1) | Pre-generate `src/ie/table.rs` from IANA XML using `scripts/gen_ie_table.py` and commit the output (do not generate at build time) |
+| Reduced-size encoding (F3) | Disallowed for `isFlowKey` fields; allowed for non-key integers and `float64` (4 octets) |
+| Counter overflow prevention | Maximum IANA counter width is `uint64`. Store and compare counters internally as `u128`, expiring the flow just before overflowing `octet_limit` / `packet_limit` (improving on `softflowd`'s $2^{31}$ half-counter expiry) |
+| Non-key packet-derived IEs | Except timestamps and counters, export the value from the first packet (per direction in `Bi`) |
+| Packets with missing key values | Not measured in configured Layouts (counted under `Packets not matching the cacheLayout`); only Preset zero-fills missing keys |
+| Biflow orientation | Controlled by `cacheLayout/direction` (default `bidirectional`). Normalize keys by value order for a single lookup, keep `initiator` (first packet's side), and orient forward/reverse at export (Preset keeps side 0) |
+| goflowd byte compatibility | Not required; porting the functionality is sufficient |
+| NetFlow v9 timestamp IEs | For `softflowd` compatibility, restrict NetFlow v9 to **IE 21/22 only** even under `--config` (`150..=157` disallowed, Section 5.6) |
+| `flow_lookup` | Support `tree`, `hash-tree` (default), and `hash` only (no `hash+tree` alias, Section 5.7) |
+| Stage 4 vs. Stage 5 order | Complete arbitrary FlowKey (Stage 4) before multiple Caches / ExportingProcesses (Stage 5) |
+| Prohibition of `unsafe` | Maintain `#![forbid(unsafe_code)]` in `src/lib.rs` |
+| Rust naming & docs | Prioritize updating stale doc comments in `src/config/mod.rs` and cleaning up `get_*` / `set_*` names per Rust API Guidelines (WP0) |
+
+### 1.4 `goflowd` Bugs Explicitly Not Ported
+
+Confirmed in `goflowd` (`0b3b256`) and intentionally excluded from `rsoftflowd`:
+
+- Using only the first Selector alphabetically per `SelectionProcess` (`packetsource.go`, `config.go`).
+- Enabling `promiscuous` whenever the option is present regardless of value (`config.go`).
+- Comparing `fragmentIdentification` against the peer's flow label in flow-key equality (`flowkey.go`).
+- Inverted interval check in `sampTimeBased` that only matches packets at interval start (`selector.go`).
+- Evicting resident flows on cache hash-index collisions (`cache.go`).
+- Mismatch between `-config` flag and `-c` in README (`goflowd.go`).
+
+### 1.5 How `pyang-rust` Handles `default` in `src/config/generated.rs`
+
+`scripts/gen_config.sh` generates `src/config/generated.rs` using:
+
+```sh
+python3 -m pyang --lax-quote-checks -p yang -f rust-serde \
+  yang/ietf-ipfix-psamp.yang yang/rsoftflowd.yang -o src/config/generated.rs
+rustfmt --edition 2024 src/config/generated.rs
+```
+
+The generated Rust code handles YANG `default` statements as follows:
+
+1. **All fields are generated as `Option<T>`**
+   - Leaves omitted in JSON (RFC 7951) deserialize as `None` (no `#[serde(default)]` auto-population).
+   - This allows `apply.rs` to distinguish explicitly configured leaves (`Some(v)`) from omitted ones (`None`), enabling CLI override warnings (A6) and preserving CLI values when omitted.
+2. **Leaves with YANG `default` get `<field>_or_default(&self) -> T` methods**
+   - Currently generated examples (17 methods in `src/config/generated.rs`):
+     - `IpfixObservationPoint`: `direction_or_default() -> Direction` (`Both`), `promiscuous_or_default() -> bool` (`false`), `snap_length_or_default() -> i32` (`1518`)
+     - `IpfixSelectionProcessSelectorFilterMatch`: `ie_enterprise_number_or_default() -> u32` (`0`)
+     - `IpfixSelectionProcessSelectorFilterHash`: `hash_function_or_default() -> String` (`"BOB"`), `ip_payload_offset_or_default() -> u64`, `ip_payload_size_or_default() -> u64`, `digest_output_or_default() -> bool`
+     - `IpfixCacheTimeoutCacheCacheLayout` / `IpfixCacheNaturalCacheCacheLayout`: `direction_or_default() -> LayoutDirection` (`Bidirectional`), `ipv4_map_ipv6_or_default() -> bool` (`true`), `icmp_type_code_as_destination_transport_port_or_default() -> bool` (`true`)
+     - `IpfixCache*CacheLayoutCacheField`: `ie_enterprise_number_or_default() -> u32` (`0`)
+     - `IpfixExportingProcess`: `export_mode_or_default() -> String` (`"parallel"`), `split_shared_information_elements_or_default() -> bool` (`true`)
+     - `IpfixExportingProcessDestination{Sctp,Udp,Tcp}Exporter`: `ipfix_version_or_default() -> u16` (`10`), `timed_reliability_or_default() -> u32`, `template_refresh_timeout_or_default() -> u32` (`600`), `options_template_refresh_timeout_or_default() -> u32`
+3. **Not checked by `validate()`**
+   - `pyang-rust`'s `validate()` checks `range`, `length`, `pattern`, `mandatory`, list keys, `min/max-elements`, duplicate keys, `choice`, absolute `leafref`, and `identityref`.
+   - It does not validate `must`, `when`, `if-feature`, `unique`, **`default`**, relative `leafref`, or constraints inside `union`.
+4. **Implementation rule**
+   - Whenever an omitted setting resolves to its YANG default, **always call `<field>_or_default()`** rather than hardcoding literals.
+   - Only inspect `Option<T>` directly where CLI fallback is intended (`apply.rs`).
+   - **Replacing `preset.rs`**: Deriving config-less defaults from an empty `Ipfix` struct via `*_or_default()` ensures YANG changes automatically propagate through `scripts/gen_config.sh`.
+
+---
+
+## 2. Directory Structure (Aligned with RFC 6728 UML)
+
+### 2.1 Architecture Diagram
+
+```mermaid
+graph TD
+    Config["src/config (YANG / pyang-rust)"]
+    IE["src/ie (IANA IE Table)"]
+    OP["src/observation_point"]
+    SP["src/selector (SelectionProcess)"]
+    Cache["src/cache (Cache / Queue / Layout)"]
+    EP["src/exporter (ExportingProcess)"]
+    CP["src/collector (CollectingProcess)"]
+    Compat["src/compat (feature = softflowd_compat)"]
+
+    Config --> OP
+    Config --> SP
+    Config --> Cache
+    Config --> EP
+    Config --> CP
+    IE --> SP
+    IE --> Cache
+    IE --> EP
+    OP --> SP
+    SP --> Cache
+    Cache --> EP
+    Compat -.-> EP
+```
+
+RFC 6728 Section 3 multiplicities:
+
+```text
+ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingProcess
+```
+
+### 2.2 Module Migration Mapping
+
+Currently `src/cache/layout/` mixes export encoding (`export.rs`), execution wiring (`run.rs`), and CLI presets (`preset.rs`). Separate responsibilities as follows:
+
+| Target Module | RFC 6728 Role | Current Location | Action |
+| --- | --- | --- | --- |
+| `src/config/` | YANG generated types, JSON load, validation, wiring | `generated.rs`, `mod.rs`, `apply.rs`, `pipeline.rs`, `unsupported.rs` | Update stale `mod.rs` doc comments; standardize on `*_or_default()` |
+| `src/ie/` | IANA IE registry table & lookup | `ie/mod.rs`, `ie/table.rs` | Regenerate `table.rs` from `2026-12-01` IANA XML |
+| `src/observation_point/` | ObservationPoint (pcap / offline capture input) | Input init part of `capture.rs` | Split out ahead of multi-input support (Stage 6) |
+| `src/selector/` | SelectionProcess (chained selectors & stats) | `selector/mod.rs`, `selector/protocol_names.rs` | Keep; extend D5 stats output and `filterHash` `digestOutput` |
+| `src/cache/` | Cache engine, `ExpiryQueue`, runtime loop | `cache/mod.rs`, `cache/queue.rs`, `cache/layout/run.rs` | Move `layout/run.rs` cache orchestration into `cache/` |
+| `src/cache/layout/` | CacheLayout compilation, extraction, pairs, table | `compile.rs`, `extract.rs`, `pairs.rs`, `table.rs` | Keep only Layout-specific compilation, extraction, and table logic |
+| `src/exporter/` | ExportingProcess (IPFIX / v9 / v5 / v1 / ntopng) | `exporter/*.rs`, `cache/layout/export.rs` | Move `cache/layout/export.rs` into `exporter/layout.rs` |
+| `src/collector/` | CollectingProcess (`--collector`, `-R`) | `collector.rs`, `collector_cli.rs` | `-R` Template decoding done; map to YANG `collectingProcess` later |
+| `src/compat/` | `softflowd`-compatible legacy path | Legacy `flow.rs`, `expire.rs`, legacy `exporter/` path | Isolate under **`#[cfg(feature = "softflowd_compat")]`** |
+| `src/cache/layout/preset.rs` | Default Layout for config-less mode | `cache/layout/preset.rs` | Phase out in favor of `yang/rsoftflowd.yang` defaults |
+
+---
+
+## 3. Consolidated Task Matrix (RFC 6728 Components A–H)
+
+Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / **Todo** / **Deferred** / **Excluded** (out of scope; rejected via `deviation` or error).
+
+### A. Configuration Loading, Validation, and Defaults
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| A1 | JSON (RFC 7951) parsing | `load()` in `src/config/mod.rs` | Done |
+| A2 | Type, mandatory, leafref checks | `pyang-rust` `validate()` | Done |
+| A3 | Constraints outside `validate()` | `when` on `exportInterval` checked; add more as features expand | Partial |
+| A4 | Reject unsupported settings | `deviation` in `yang/rsoftflowd.yang` + `src/config/unsupported.rs` | Done |
+| A5 | Applying `default` | Section 1.5; standardize on `*_or_default()` and migrate `preset.rs` defaults into `rsoftflowd.yang` | Partial |
+| A6 | CLI interaction rules | Warn and prefer config file; omitted items follow CLI (`src/config/apply.rs`) | Partial |
+
+### B. Connections (N-to-N)
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| B1 | Reference-resolved pipeline | `src/config/pipeline.rs` supports 1 path; SelectionProcess without `cache` or Cache without `exportingProcess` currently errors | Partial |
+| B2 | 1 ObservationPoint → N SelectionProcesses | Parallel dispatch (do not chain) | Todo |
+| B3 | N ObservationPoints → 1 SelectionProcess | Per-observation-point Selector state (Selection Sequence) | Todo |
+| B4 | N SelectionProcesses → 1 Cache | Permitted by RFC 6728 §3.1; currently restricted to 1 | Todo |
+| B5 | Multiple Caches | Per-Cache flow table, expiry queue, stats | Todo |
+| B6 | 1 Cache → N ExportingProcesses | Per-exporter destinations, Template state, sequence numbers | Todo |
+| B7 | Observation Domain separation | MUST NOT merge packets with different `observationDomainId` into one flow | Todo |
+
+### C. ObservationPoint
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| C1 | Single `ifName` | Overrides `-i` (prepends `0:` if name contains `:`) | Done |
+| C2 | Multiple `ifName` / ObservationPoints | Currently single input only | Todo |
+| C3 | `offlineFile` (goflowd ext) | Overrides `-r` (takes precedence over `ifName`) | Done |
+| C4 | `promiscuous` (goflowd ext) | Overrides `-N` (YANG default `false`) | Done |
+| C5 | `snapLength` (goflowd ext) | Overrides `-C` (YANG default `1518`) | Done |
+| C6 | `observationDomainId` | Written to v9 / IPFIX headers | Done |
+| C7 | `direction` | `ingress` / `egress` warns and observes both directions | Todo |
+| C8 | `ifIndex` | Excluded via `deviation` (`-i idx:if` sets output index only) | Excluded |
+| C9 | `maxObservingPackets` (goflowd ext) | Unused even in `goflowd` | Excluded |
+| C10 | `pcapgoImplementation` (goflowd ext) | Removed from `rsoftflowd.yang` | Excluded |
+| C11 | `entPhysicalName` / `entPhysicalIndex` | Assumes ENTITY-MIB | Excluded |
+
+### D. SelectionProcess
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| D1 | `selectAll`, `sampCountBased`, `sampTimeBased`, `sampRandOutOfN`, `sampUniProb` | `src/selector/mod.rs` | Done |
+| D2 | `filterMatch` | Major IEs supported; `ieEnterpriseNumber != 0` unsupported. **Goal**: support the union of fields that can be flow keys in both softflowd and goflowd | Partial |
+| D3 | `filterHash` | IPSX hash over IPv4 flags+offset (RFC 5475 bits 32–63). Matches regardless of VLAN tag presence; handles Ethernet MPLS (`0x8847`) frames targeting inner IP packets. Rejects packets shorter than `ipPayloadOffset + ipPayloadSize`. Errors if `ipPayloadSize > 116`. `digestOutput` pending PSAMP (E1) | Partial |
+| D4 | Chained Selectors in config order | `SelectionProcess::select` | Done |
+| D5 | Selector stats (`packetsObserved`, `packetsDropped`) | Counted internally, not yet exported/displayed | Parts |
+
+### E. Cache
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| E1 | `immediateCache` (PSAMP integration) | Per-packet Packet Report; **realize PSAMP as part of IPFIX via IE + Cache combinations** | Todo |
+| E2 | `timeoutCache` | Ignores TCP FIN/RST (`tcp.rst=0`, `tcp.fin=0`) | Done |
+| E3 | `naturalCache` | TCP FIN/RST expiry with grace period | Done |
+| E4 | `permanentCache`, `exportInterval` | Periodic export without eviction; drop new flows when full, log once when full, count drops | Todo |
+| E5 | `maxFlows` | Overrides `-m`; proactive eviction (`flowEndReason = 5`) | Done |
+| E6 | `activeTimeout`, `idleTimeout` | In seconds (`0` = infinite); falls back to CLI/defaults | Done |
+| E7 | Cache state (`activeFlows`, etc.) | Handle together with E8 | Excluded |
+| E8 | Per-Cache stats & control-socket view | Currently assumes a single flow table | Todo |
+
+### F. Cache Layout & FlowKey (Stage 4: 4a–4h Done, 4i Revised Todo)
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| F1 | IE registry table | `src/ie/table.rs` currently `2019-07-25` (460 entries). **Todo**: regenerate from `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`) | Done (update pending) |
+| F2 | `ieName` / `ieId` resolution | `src/cache/layout/compile.rs` | Done |
+| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B); pre-overflow expiry via `u128` (Section 5.5) | Done (audit edge cases) |
+| F4 | Arbitrary `isFlowKey` | Packets missing a key field are not measured (`not_matching`); Preset zero-fills | Done |
+| F5 | Non-key fields | Counters, timestamps, TCP flags, first-packet values | Done |
+| F6 | Dynamic Template / Data Record generation | IPFIX & NetFlow v9 (v9 timestamps restricted to IE 21/22, Section 5.6); move `cache/layout/export.rs` to `exporter/` | Done (move pending) |
+| F7 | Direction handling | `cacheLayout/direction` (`unidirectional` / `bidirectional`, default `bidirectional`) | Done |
+| F8 | Reverse IEs (PEN 29305) | Validated & exported; `isFlowKey` disallowed; `unidirectional` warns (0); RFC 5103 full text audit pending | Done (audit pending) |
+| F9 | `ipv4MapIPv6` | `cacheLayout` leaf (default `true`); stores IPv4 as `::ffff:a.b.c.d` with implicit trailing `ipVersion` key | Done |
+| F10a | `icmpTypeCodeAsDestinationTransportPort` | `cacheLayout` leaf (default `true`); stores `type * 256 + code` in `destinationTransportPort` and 0 in `sourceTransportPort` | Done |
+| F10b | `splitSharedInformationElements` | `exportingProcess` leaf (default `true`); splits into 4 Templates (IPv4/IPv6 × ICMP/non-ICMP) | Done |
+| F11 | Enterprise-specific IEs | Needs definition mechanism (except Reverse PEN 29305 and proprietary extensions) | Excluded |
+| 4h | Switch config-less path to preset Cache Layout | Completed in commit `9a82572` | Done |
+| 4i (rev) | Isolate legacy path into `src/compat/` | Retain behind `--features softflowd_compat` (WP1) | Todo |
+
+### G. ExportingProcess
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| G1 | `udpExporter` / `tcpExporter` | Overrides `-n`, `-P`; single protocol across destinations | Done |
+| G2 | `sctpExporter` | Wired to `-P sctp`; PR-SCTP & multi-homing deferred | Partial |
+| G3 | `ipfixVersion` | Overrides `-v` (default 10); add `0` + `extendedVersion == "ntopng"` in G15 | Done |
+| G4 | `exportMode`: `parallel` / `loadBalancing` | Overrides `-l` | Done |
+| G5 | `exportMode`: `fallback` | Not implemented | Todo |
+| G6 | `sourceIPAddress` | Overrides `-e`; must match across destinations | Done |
+| G7 | `ifName` / `ifIndex` (egress) | `-S` (UDP only) | Parts |
+| G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Applied for UDP (default 16 packets / 600s); idle resend implemented | Done |
+| G9 | `sendBufferSize` | Excluded via `deviation` | Todo |
+| G10 | `maxPacketSize` | Needs conversion from `--max-l4-payload-size` | Parts |
+| G11 | `rateLimit` | Excluded via `deviation` | Todo |
+| G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
+| G13 | `fileWriter` (RFC 5655) | Excluded via `deviation` | Excluded |
+| G14 | `transportLayerSecurity` | Deferred (Section 4 & WP11) | Deferred |
+| G15 | `ntopng` extension | Add `extendedVersion` in `yang/rsoftflowd.yang` (WP4) | Todo |
+| G16 | `quicExporter` (future) | `draft-llg-opsawg-ipfix-over-quic` (WP12) | Deferred |
+
+### H. CollectingProcess & Miscellaneous
+
+| ID | Item | Status & Details | State |
+| --- | --- | --- | --- |
+| H1 | `collectingProcess` | Currently excluded via `deviation`; `--collector` and `-R` run standalone. **Plan**: map `--collector` / `-R` to YANG `collectingProcess` (WP10) | Todo (future) |
+| H2 | Operational state (`config false`) | Requires NETCONF or similar management interface | Excluded |
+| H3 | Reload on SIGHUP | Logs only | Excluded |
+
+---
+
+## 4. RFC 7011 Compliance, Receiver Audit, and Future Transports
+
+Baseline: RFC 7011 (§3–10.1 re-checked 2026-12-25; receiver §8–10 updated 2026-12-27; §10.2+ and §11 not yet re-audited). Legend: ○ Compliant / △ Partial / × Non-compliant / ― Out of scope / ? Unchecked.
+
+### 4.1 Policy and Completed Items
+
+- `rsoftflowd` (Rust) is a superset of `softflowd` (C).
+- RFC items specified as SHOULD leave default behavior unchanged while allowing selection via options.
+- **`-R` Template decoding (§8, §9)**: Completed (`65721ee`). Sequence-gap logging (`b5d7816`), session/domain isolation, malformed-message discarding/logging, and padding acceptance updated to ○ (`8f301be`). However, `-R` still does not log unknown/unused IEs (`MUST`, marked ×).
+- **512-octet limit handling (Done)**: Initial C message (header + Templates + Options) reaches 420B (default), 484B (`-b`), or 644B (`-x 10 -b`); oversized Templates are split across messages. Default stays 1428; warn when > 512 is specified for IPFIX over UDP.
+- **Deferred Rust-only Transport Items** (favoring pure-Rust crypto dependencies and avoiding OpenSSL where possible):
+  - SCTP reconnection (10.2.4)
+  - PMTU discovery (10.3.3): consider reusing PMTUD mechanisms from existing QUIC implementations.
+  - TLS 1.2+ / DTLS 1.2+ (11.1, per RFC 8996 deprecating TLS 1.0/1.1 & DTLS 1.0; TLS via `rustls`, DTLS investigating pure-Rust options).
+  - PR-SCTP (10.1, requires `#![forbid(unsafe_code)]`-compatible mechanism).
+  - IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic-04`, Section 6.14).
+
+### 4.2 Exporter & Message Format (RFC 7011 §3–8, §10–12)
+
+| Sec | Requirement | Strength | Status | Notes |
+| --- | --- | --- | --- | --- |
+| 3.1 | Version=10, Length=total message bytes | Def | ○ | |
+| 3.1 | Export Time = departure time | Def | △ | `-a` uses last packet timestamp (intentional compatibility) |
+| 3.1 | Sequence Number = cumulative Data Records (incl. Options, excl. Templates) | Def | ○ | Per destination under `-l` |
+| 3.1 | Observation Domain ID default 0 | SHOULD | ○ | |
+| 3.2 | Include PEN when Enterprise bit = 1 | MUST | ○ | Used for Reverse IEs |
+| 3.3.1 | Do not mix record types in one Set | MUST NOT | ○ | |
+| 3.3.1 | Zero padding shorter than shortest record | MUST | ○ | |
+| 3.3.2 | Set IDs: 2, 3, >= 256 | Def | ○ | |
+| 3.4.1 | Unique Template IDs >= 256 | Def | ○ | 256, 1024, 1025, 2048, 2049, 3072; Layouts start at 512 |
+| 3.4.2 | Scope Field Count != 0 | MUST NOT | ○ | 1 field (`meteringProcessId`) |
+| 4.1–4.4 | Standard Options Templates | MAY | ― | Proprietary Options emitted |
+| 5.1 / 5.2 | Export Time 32-bit UNIX sec (mod $2^{32}$) | Def / SHOULD | ○ | |
+| 6.1.1 / 6.1.2 | Network byte order for integers/addresses | MUST | ○ | |
+| 6.1.6 | Do not emit invalid UTF-8 strings | MUST NOT | ○ | Truncated at char boundaries (`2f80d5a`) |
+| 6.1.9 | Microsecond NTP format; low 11 frac bits = 0 | Def / SHOULD | ○ | `8aa099e` |
+| 6.2 | No reduced-size encoding on timestamps | MUST NOT | ○ | |
+| 7 | Variable-length IEs | ― | ― | Unused |
+| 8 | Send Templates before Data | SHOULD | ○ | Templates precede Data in same message |
+| 8 | Co-locate Options Template with related Template | SHOULD | △ | May split when max size is small |
+| 8.2 | Data Export Time not earlier than Template | MUST NOT | ○ | |
+| 8.3 | Ordered reliable SCTP Templates | MUST | ○ | |
+| 8.4 | Periodic UDP refresh (16 msg / 600s default, incl. idle), configurable, initial repeats, no Withdrawal on UDP | MUST / SHOULD / MUST NOT | ○ / △ | `--template-refresh-packets`, `--template-refresh-seconds`, `--template-initial-count` |
+| 10 | Receive up to 65535 octets | MUST | ○ | `90010ea` |
+| 10.1 | SCTP with PR-SCTP | MUST | Deferred | SCTP works without partial reliability |
+| 10.1 | Default port 4739 / configurable | Desc / MUST | ○ | Default 4739 when omitted in `-n` |
+| 10.2.2 | Reflect dropped records in sequence number | MUST | △ | Counts failures per destination (except `-l`) |
+| 10.2.4 | Reconnect SCTP after disconnect | SHOULD | Deferred | Connects at startup only |
+| 10.3.2 | UDP checksum | MUST | ○ | OS default (unverified) |
+| 10.3.3 | PMTU discovery / max 512 octets if unknown | MUST / SHOULD | Deferred / △ | Default 1428; configurable down to 512 with splitting |
+| 10.4.1 | Count dropped records over TCP | MUST | △ | Per destination; not reported to Collector; PSAMP uncounted |
+| 11.1 | TLS (TCP) / DTLS (UDP, SCTP) | MUST | Deferred | Unimplemented |
+| 11.2–12 | Authentication, mitigations, privacy, management | ― | ? | Text not yet audited |
+
+> Also fixed: `-A nano` emits IE 156/157 (`ca6edf7`); received Length validation (`0c2abc4`).
+
+### 4.3 Receiver Audit (`--collector` / `rsoftflowd_collector` and `-R`)
+
+Rows marked `Exec` were verified by sending crafted messages to all three implementations (C / C++ / Rust) with identical results (`-R` updated 2026-12-27, `8f301be`). Rows marked `Code` are from source inspection only.
+
+| Sec | Requirement | Strength | collector | `-R` | Check | Status & Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 8 | Retain and apply received Templates | MUST | ○ | ○ | Exec | `-R` drops Data arriving before its Template |
+| 8 | Isolate Templates per Transport Session | MUST NOT | ○ | ○ | Exec | IPFIX: addr+src port; v9: addr+Source ID |
+| 8 | Isolate Templates per Observation Domain | MUST | ○ | ○ | Exec | |
+| 8 | Do not assume Template & Data share a message | MUST NOT | ○ | ○ | Exec | |
+| 8 | Handle duplicate IEs in a Template properly | MUST | △ | △ | Code | Last occurrence overwrites earlier ones |
+| 8.4 | Ignore UDP Template Withdrawals | MUST | ○ | ○ | Exec | |
+| 8.4 | Replace changed Template with same ID | MUST | ○ | ○ | Code | |
+| 8.4 | Template lifetime expiration | MAY | ― | ― | Code | |
+| 9 | Listen for Exporters | MUST | ○ | ○ | Exec | UDP only |
+| 9 | Record unknown IEs | MUST | ○ | **×** | Exec | `collector` prints `x` column & separates enterprise IEs; **`-R` does not log unused IEs** |
+| 9 | Accept padding | MUST | ○ | ○ | Exec | |
+| 9 / 10.3.2 | Log sequence gaps & reordering | SHOULD | △ | ○ | Exec | `collector` uses `--log-sequence-gaps` (off by default); `-R` always logs (`b5d7816`) |
+| 9.1 | Discard malformed messages | MUST | ○ | ○ | Exec | Discards entire message on inconsistent lengths |
+| 9.1 | Log malformed messages | SHOULD | ○ | ○ | Exec | `collector` to stderr; `-R` via logger |
+| 9.3 | Accept Data without Template | SHOULD | ○ | ○ | Code | Drops that Set |
+| 3.4.2.1 | Support specified scope IEs | SHOULD | △ | ― | Code | `systemInitTimeMilliseconds` only; `-R` ignores Options Data |
+| 5.2 | Interpret timestamp wraparound via current date | SHOULD | × | × | Code | Uses raw value |
+| 10 | Handle up to 65535 octets | MUST | ○ | ○ | Code | |
+| 10.1 | Listen using PR-SCTP | MUST | × | × | Code | UDP only (deferred) |
+| 10.1 | Default port 4739 / configurable | Desc / MUST | ○ / ○ | ― / ○ | Exec | `-R` requires explicit port |
+
+### 4.4 Next Small Candidates, Open Gaps, Unverified Items, and Known Issue
+
+- **Small next candidates**:
+  1. **Log unused/unknown IEs in `-R`** (RFC 7011 §9, `MUST`, ×).
+  2. **Increase `-R` receive socket buffer (`SO_RCVBUF`)** to reduce burst packet drops (`collector` uses 4 MiB).
+  3. **SCTP reconnection after disconnect** (RFC 7011 §10.2.4, `SHOULD`, ×, Rust & C — tracked in deferred transport WP11, noted as small candidate).
+- **Known pre-existing issue**:
+  - Sending 120 messages back-to-back with 1428-octet limit to `-R` only ingests ~90 flows, whereas spacing them out ingests all 120. Indicates socket `SO_RCVBUF` overflow.
+- **Unimplemented**:
+  - Receiver: PR-SCTP (`MUST`, deferred), duplicate IEs in Template (`MUST`, △), scope IEs (`SHOULD`, △), timestamp wraparound (`SHOULD`, ×), `-R` burst drops.
+  - Exporter: TLS/DTLS (`MUST`, ×, deferred), PR-SCTP (deferred), PMTU discovery (deferred), dropped-record accounting (`MUST`, △), SCTP reconnect (`SHOULD`, ×, deferred).
+- **Unverified**:
+  - Remainder of RFC 7011 §11 (authentication, etc.) and §12.
+  - Receiver-side UTF-8 validation (6.1.6) and ignoring low 11 fractional timestamp bits (6.1.9).
+  - PSAMP tests in `tools/softflowd_test*.py` and `test_d47_*`.
+
+### 4.5 Evaluation of `rtc-dtls` as DTLS Candidate (checked 2026-12-27)
+
+Evaluated `https://docs.rs/rtc-dtls/latest/rtc_dtls/` (`rtc-dtls` v0.21.5, released 2026-12-22, `webrtc-rs/rtc`):
+
+| Aspect | Findings | Assessment & Caveats |
+| --- | --- | --- |
+| License | `rtc-dtls` itself is **`MIT/Apache-2.0`** (compatible with `BSD-2-Clause`) | Default `crypto-ring` pulls `ring` (ISC/OpenSSL composite, C/asm); `crypto-aws-lc-rs` pulls `aws-lc-rs` (Apache-2.0/OpenSSL, C/asm + CMake). `Arc<dyn RTCCryptoProvider>` allows plugging a custom provider |
+| `unsafe` usage | Neither `rtc-dtls/Cargo.toml` nor `rtc-dtls/src/lib.rs` declares `#![forbid(unsafe_code)]` | `rsoftflowd`'s `#![forbid(unsafe_code)]` is crate-local so builds succeed, but dependencies (`ring`, `aws-lc-rs`, `rkyv`) contain `unsafe`. Audit `rtc-dtls` itself with `cargo-geiger` before adoption |
+| Architecture & versions | **Sans-I/O** (`endpoint::Endpoint`), **DTLS 1.2 (RFC 6347) & DTLS 1.3 (RFC 9147)** | No sockets/timers; fits existing `poll()` loop cleanly. Complies with RFC 8996 (deprecating DTLS 1.0) and supports DTLS over SCTP (WebRTC DataChannel heritage) |
+| MSRV | `webrtc-rs/rtc` workspace sets **`rust-version = "1.89"`** | `rsoftflowd/Cargo.toml` is currently `1.88` (`rust-toolchain.toml` is `1.91.1`); adopting `rtc-dtls` requires bumping `rust-version` to `>= 1.89` in its own patch |
+
+---
+
+## 5. Cache Layout & Arbitrary FlowKey Specification (Stage 4)
+
+### 5.1 One Cache, Multiple Layouts
+
+A Cache holds a sequence of Layouts; each packet enters the first Layout for which all key fields extract a value.
+
+- With `--config`: builds 1 Layout from `cacheLayout` (`NotMatching` if any key is missing).
+- Without `--config` (Preset): builds the 4 template-equivalent Layouts (ICMPv4, ICMPv6, IPv4, IPv6) with `zero_missing_keys = true`.
+
+### 5.2 Direction Modes and Biflow `initiator`
+
+| Case | `TableMode` | `RecordMode` | Forward Direction |
+| --- | --- | --- | --- |
+| Configured, `unidirectional`, no Reverse | `Uni` | `Split` (1 record) | As observed |
+| Configured, `unidirectional`, with Reverse | `Uni` | `Single` (startup warning; Reverse=0) | As observed |
+| Configured, `bidirectional`, with Reverse | `Bi` | `Single` | First packet's side (`initiator`) |
+| Configured, `bidirectional`, no Reverse | `Bi` | `Split` | First packet's side (`initiator`) |
+| Preset, no `-b` | `Bi` | `Split` | Lower address side (side 0) |
+| Preset, `-b` | `Bi` | `Single` (ICMP uses `Split`) | Lower address side (side 0) |
+
+**In-table normalization (`src/cache/layout/table.rs`)**:
+- Compare directional Key Field pairs (`src/cache/layout/pairs.rs`) in order: IP `(8, 12)` / `(27, 28)` → ports `(7, 11)` / `(180, 181)` / `(182, 183)` → MAC `(56, 57)`; lower side becomes side 0. All-equal packets map to side 0 (reverse remains 0).
+- Single lookup with normalized key; `initiator` is stored on creation and swapped during export if `initiator == 1` (Preset always exports side 0 as forward).
+
+### 5.3 Reverse IEs (PEN 29305) & Validation (`compile.rs`)
+
+- If both `ieName` and `ieId` are present, they must match in the IE table; omitting both is an error.
+- `ieEnterpriseNumber` must be `0` or `29305`. Duplicate IEs (distinguishing Reverse) are rejected. Zero key fields aggregate the entire Cache into 1 flow.
+- Reverse IEs cannot be `isFlowKey`, cannot be `WHOLE_FLOW` (`10, 14, 21, 22, 61, 136, 150..=157`), and cannot be directional key pairs.
+- Non-paired keys allowed in `Bi` are strictly `SAME_IN_BOTH_DIRECTIONS` = `[4, 58, 60]`. Direction-varying keys (ICMP type/code, `ipClassOfService`, `flowLabelIPv6`, `fragmentIdentification`, etc.) error in `Bi`.
+- When `ipv4MapIPv6 = true`, mixing IPv4 and IPv6 address IEs errors; `ipVersion` (60) is appended implicitly as a non-exported trailing key if absent.
+
+### 5.4 Supported IEs (`src/cache/layout/extract.rs`)
+
+- **Key or non-key**: `4, 5, 7, 8, 11, 12, 27, 28, 31, 32, 54, 56, 57, 58, 60, 139, 176..=179, 180..=183, 193, 195, 196`.
+- **Non-key only (`AGGREGATES`)**: `1, 2, 6, 10, 14, 21, 22, 61, 136, 150..=157`. MPLS stack labels (`70..=79`) use 3 octets (`softflowd` compatibility).
+- **Extraction rules**: IPv4/IPv6 IEs require matching IP version; ports (7, 11) require TCP/UDP/DCCP/SCTP (or ICMP when `icmpTypeCodeAsDestinationTransportPort=true`); 180/181 UDP only; 182/183 TCP only; `vlanId` (58) uses innermost tag (0 if untagged); MAC is 0 on non-Ethernet; `fragmentIdentification` (54) is 0 if IPv6 lacks Fragment header.
+
+### 5.5 Counters and Reduced-Size Encoding (`u128` Pre-Overflow Expiry)
+
+- Maximum IANA counter width is `uint64` (8 octets).
+- `LayoutFlow` stores `octets: [u128; 2]` and `packets: [u128; 2]` in **`u128`**, preventing Rust overflow even at `u64::MAX`.
+- `Plan::new()` computes `octet_limit` / `packet_limit` from the smallest configured field length (`(1u128 << (8 * length)) - 1`).
+- Pre-addition check (already implemented in `src/cache/layout/table.rs` L287–321):
+  1. Single packet exceeding `octet_limit` (or `packet_limit == 0`) returns `Outcome::TooLarge` (`stats.too_large += 1`).
+  2. If `flow.octets[side] + octets > octet_limit || flow.packets[side] + 1 > packet_limit`, expire the existing flow immediately (`ExpiryReason::OverBytes`, `FLOW_END_REASON_LACK_OF_RESOURCE`) into `pending` and create a new flow for the incoming packet.
+- This improves upon `softflowd`'s $2^{31}$-octet half-counter eviction (byte-exact equivalence tests must stay under $2^{31}$).
+- Additional `ExpiryQueue<Arc<[u8]>>` rules: `Uni` starts `tcp.fin` grace on its own FIN (`Bi` requires both FINs; RST triggers in either direction); protocol timeouts and per-protocol stats apply only if `protocolIdentifier` is in the Layout.
+
+### 5.6 NetFlow v9 Timestamp IEs (Restricted to IE 21/22)
+
+- **Decision**: For `softflowd` compatibility, **restrict NetFlow v9 timestamp IEs to `21` (`flowEndSysUpTime`) and `22` (`flowStartSysUpTime`) even under `--config`**.
+- **Code alignment**:
+  - `src/cache/layout/preset.rs` and `src/exporter/export_template.rs` already emit IE `21/22` only for `version == 9`.
+  - `src/cache/layout/export.rs` L36–42 sets `NETFLOW9_ALLOWED_ABOVE_LAST = [136, 139]`, rejecting `150..=157` in NetFlow v9. **Keep this restriction** and add an explicit rejection test for `--config` NetFlow v9 Layouts containing `150..=157` (WP7).
+
+### 5.7 `flow_lookup` Current State and Specification (`tree` / `hash-tree` / `hash`)
+
+- **Current state**:
+  - Legacy path (`src/flow.rs`, `src/capture.rs`, `src/expire.rs`): implements `FlowLookupMode` (`Tree`, `HashTree`, `Hash`) via `-F` / `--flow-lookup` strings **`"tree"`, `"hash-tree"` (default), `"hash"`**. `Hash` evicts resident flows on `flow_slots` hash collisions.
+  - Current Layout path (`src/cache/layout/table.rs`): uses **`HashMap<Arc<[u8]>, LayoutFlow>` only**; `src/config/apply.rs` `check_layout()` (L148–153) warns and ignores `--flow-lookup`.
+- **Target specification**:
+  - Allowed values: **`tree`**, **`hash-tree`** (default), **`hash`** (no `hash+tree` alias).
+  - Add `flowLookup` (`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`) to `yang/rsoftflowd.yang` (WP7).
+  - Implement in `LayoutFlowTable`: `HashTree` (`HashMap`), `Tree` (`BTreeMap`), and `Hash` (`HashMap` + fixed `nbuckets` slot index evicting colliding resident flows to `pending`).
+
+---
+
+## 6. Remaining Work Packages (Tracker & Detailed Specifications)
+
+Mark `[ ]` → `[x]` and record the commit hash in `Commit` as each WP lands.
+
+### 6.1 Progress Tracking Table
+
+| Status | WP | Summary | Primary Files | Commit |
+| --- | --- | --- | --- | --- |
+| [x] | 4a–4h | IE table, extraction, validation, Layout table, dynamic export, preset switch | `src/ie/`, `src/cache/layout/` | `9a82572` |
+| [x] | R1 | `-R` Template decoding, unknown skip, session isolation, sequence gaps | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
+| [ ] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | |
+| [ ] | **WP1** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
+| [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
+| [ ] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
+| [ ] | **WP4** | Add `ntopng` YANG extension (`extendedVersion`) and `ipfixVersion == 0` wiring | `yang/rsoftflowd.yang`, `src/config/` | |
+| [ ] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
+| [ ] | **WP6** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
+| [ ] | **WP7** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
+| [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
+| [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
+| [ ] | **WP11** | Deferred: RFC 7011 transports (SCTP reconnect / PMTU / TLS & DTLS via `rtc-dtls` / PR-SCTP) | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
+| [ ] | **WP12** | Future vision: IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`) | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
+
+Common rules for every WP:
+- Start every file with `// SPDX-License-Identifier: BSD-2-Clause` and Copyright lines.
+- Keep `#![forbid(unsafe_code)]`.
+- Always run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`.
+- Keep patches small and focused (one logical change per patch).
+
+### 6.2 WP0: `src/config/mod.rs` Doc Refresh & `get_*` / `set_*` Naming Cleanup (High Priority)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- **Task 1 (`src/config/mod.rs` L4–24)**: Replace obsolete references (`goflowd.yang`, "uses the Selection Process so far") with `rsoftflowd.yang`, `scripts/gen_config.sh`, and current pipeline support.
+- **Task 2 (Rust API Guidelines C-GETTER)**:
+  - `src/exporter/export_common.rs`: `get_pkts_until_template()` → `pkts_until_template()`
+  - `src/exporter/mod.rs`: `get_active_now()` → `active_now()`
+  - `src/capture.rs`: `get_interface_mac()` → `interface_mac()`
+  - Audit `set_*` methods (`set_pkts_until_template`, `set_if_index`, `set_source_port`, `set_flow_lookup`, `set_datalink`) for consistency (setter `set_` prefixes are idiomatic in Rust, whereas `get_` on getters is not).
+
+### 6.3 WP1: Stage 4i (Revised) — Legacy Isolation in `src/compat/` (`--features softflowd_compat`)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Add `softflowd_compat = []` to `Cargo.toml` `[features]` (not in `default`).
+- Move legacy fixed `Flow` / `FlowKey` / `expire.rs` / fixed-template export path into `src/compat/mod.rs` under `#[cfg(feature = "softflowd_compat")]`.
+- Keep shared primitives (`ExpiryKey`, `ExpiryReason`, `ExpireMode`, `FLOW_END_REASON_*`, `FlowTrackParameters`, `TimeVal`, `NetflowTarget`, `v9_sequence`, `ipfix_idle_templates`) outside `compat`.
+- Verify both `cargo test` and `cargo test --features softflowd_compat` pass with zero warnings.
+
+### 6.4 WP2: Directory Separation per RFC 6728 UML
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Move `src/cache/layout/export.rs` → `src/exporter/layout.rs`.
+- Move `src/cache/layout/run.rs` → `src/cache/run.rs`.
+- Extract pcap/offline input initialization from `src/capture.rs` into `src/observation_point/`.
+
+### 6.5 WP3: Update IANA IE Registry to `2026-12-01`
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Fetch `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`), run `python3 scripts/gen_ie_table.py ipfix.xml`, inspect diffs against `2019-07-25`, and run `cargo test`.
+
+### 6.6 WP4: `ntopng` YANG Extension (`extendedVersion`)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- **YANG 1.1 constraint (RFC 7950 §7.17)**: `grouping commonExporterParameters` cannot be targeted directly by `augment`. Define `grouping commonExporterExtension` and `augment` all three containers that `use` it (`udpExporter`, `tcpExporter`, `sctpExporter`).
+- **Mutual exclusion with `ipfixVersion != 0`**:
+  - **Option A (Recommended, preserves RFC 6728 schema paths)**: Augment `leaf extendedVersion` (`type string`, `default "ntopng"`) onto the 3 containers, enforce at runtime (and annotate with YANG `must "not(../ipfix:ipfixVersion) or ../ipfix:ipfixVersion = 0"`) that setting `extendedVersion` when `ipfixVersion != 0` is an error.
+  - **Option B (YANG `choice`)**: Deviate standard `ipfixVersion` as `not-supported` and augment a `choice` switching between `ipfixVersion` and `extendedVersion` (changes standard JSON schema paths).
+- **Runtime behavior (`src/config/apply.rs`)**: `ipfixVersion == Some(0)` and `extended_version_or_default() == "ntopng"` selects `0x7fff0001`; other `extendedVersion` values, `ipfixVersion != 0` with explicit `extendedVersion`, missing `--features ntopng`, or mismatched values across destinations are rejected with errors.
+
+### 6.7 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Log unknown/unused IEs received in `-R` Data Records (RFC 7011 §9, `MUST`, ×), avoiding log flooding.
+- Increase `-R` UDP socket `SO_RCVBUF` (e.g., 4 MiB matching `collector`) and verify 120-message burst ingestion without drops.
+
+### 6.8 WP6: Migrate `preset.rs` Defaults to YANG `default`
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Replace hardcoded literals in `src/cache/layout/preset.rs` with `*_or_default()` calls on `generated.rs` types, adding any missing defaults to `yang/rsoftflowd.yang`.
+
+### 6.9 WP7: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Add test confirming `--config` NetFlow v9 Layouts with IE `150..=157` fail cleanly (only `21/22` permitted).
+- Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang`, implement all three modes in `LayoutFlowTable`, and remove the ignore warning in `apply.rs`.
+
+### 6.10 WP8: Stage 5 — Multiple Caches & ExportingProcesses (B4–B7, E8)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Multi-branch graph resolution in `src/config/pipeline.rs`, per-`observationDomainId` flow separation (B7 `MUST`), per-Cache stats/expiry/control-socket views, per-ExportingProcess state, and allowing valid sink Configurations without `cache` or `exportingProcess` (B1).
+
+### 6.11 WP9: Stage 6 — Multiple ObservationPoints (B2, B3, C2)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Parallel dispatch to multiple SelectionProcesses, per-ObservationPoint Selector state (Selection Sequence), and multi-interface capture.
+
+### 6.12 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Enable `immediateCache` (PSAMP Packet Reports via IE + Cache + `filterHash` `digestOutput`) and `permanentCache` / `exportInterval`.
+- Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
+- Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
+
+### 6.13 WP11: Deferred — RFC 7011 Transport Extensions
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- SCTP reconnection (10.2.4), PMTU discovery (10.3.3), TLS 1.2+ / DTLS 1.2+ (11.1; evaluate `rtc-dtls` per Section 4.5 including `unsafe` audit and `rust-version = "1.89"` bump), and PR-SCTP (10.1).
+
+### 6.14 WP12: Future Vision — IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Reference: `draft-llg-opsawg-ipfix-over-quic-04` (IPFIXoQUIC, 2026-10-26).
+- Design points: Exporter = QUIC client, Collector = QUIC server, ALPN `"IPFIXoQ"` (`0x49 0x50 0x46 0x49 0x58 0x6f 0x51`), client-initiated unidirectional streams (`0x2`), binding each `(Transport Session, Observation Domain ID, Template ID)` to a single stream without cross-stream rebinding, per-`(Transport Session, Stream ID, Observation Domain ID)` Sequence Numbers, mandatory TLS 1.3+ client-certificate mutual authentication, **strict prohibition of 0-RTT Early Data (`MUST NOT`)**, no Template ID reuse after `RESET_STREAM`, minimum 60s default reconnect interval, no anycast targets, and future `yang/rsoftflowd.yang` augmentation for QUIC parameters.
+
+### 6.15 Future Vision & Acceleration: XDP (`aya`)
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- **Details**:
+- To prepare for future in-kernel packet processing acceleration via XDP (`aya`), maintain the design principle of extracting `filterMatch` IEs directly without complex BPF filter compilation (`matches_direct`).
+- Current reliance on `parse_packet` is fully acceptable and need not be rigidly constrained by BPF bytecode limitations.
+
+---
+
+## 7. Open Audits & Pre-Implementation Checks
+
+- Audit RFC 5103 §5 (direction assignment) and §6 (allowed Reverse IEs and `Bi` key pairs) against `compile.rs` / `pairs.rs`.
+- Audit RFC 7011 §11–12 and receiver-side UTF-8 (6.1.6) / low-bit timestamp masking (6.1.9).
+- Run PSAMP suites in `tools/softflowd_test*.py` and `test_d47_*`.
+- Run `cargo-geiger` / `unsafe` audit on `rtc-dtls` and evaluate pure-Rust `RTCCryptoProvider` options prior to WP11.
+- Add boundary unit tests for `u128` counter pre-overflow expiry in `table.rs`.
