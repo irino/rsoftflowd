@@ -6,9 +6,9 @@ English: [DESIGN.en.md](DESIGN.en.md)
 
 本書は、以下の 3 文書を **単一ドキュメントに完全統合** し、実装者（LLM エージェントを含む）が迷わず設計・実装・検証できる粒度まで詳細化した設計書兼課題表です。
 
-- 旧 `doc/GOFLOWD-INTEGRATION.ja.md`（RFC 6728 / goflowd 統合の課題表）
-- 旧 `doc/GOFLOWD-CACHE-LAYOUT-DESIGN.ja.md`（段階 4: Cache Layout と FlowKey の自由選択）
-- 旧 `doc/rfc-compliant.ja.md`（RFC 7011 要件と実装の対比・受信側照合）
+- 旧 `doc/deprecated/GOFLOWD-INTEGRATION.ja.md`（RFC 6728 / goflowd 統合の課題表）
+- 旧 `doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.ja.md`（段階 4: Cache Layout と FlowKey の自由選択）
+- 旧 `doc/deprecated/rfc-compliant.ja.md`（RFC 7011 要件と実装の対比・受信側照合）
 
 ---
 
@@ -656,8 +656,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ## 7. 未確認・着手前に確認すべき事項
 
-- **RFC 5103 本文との詳細照合**: 5 章（方向割り当て）と 6 章（Reverse 許可 IE と `Bi` キー対の網羅性）を `src/cache/layout/compile.rs` / `pairs.rs` と突き合わせる。
-- **RFC 7011 第 11 章残り・第 12 章、受信側の UTF-8 検査（6.1.6）・時刻下位ビット無視（6.1.9）の確認**。
+- **RFC 5103 本文との詳細照合**: 5 章（方向割り当て: Initiator / Perimeter / Arbitrary）と 6 章（Reverse Information Element PEN 29305、biflowDirection IE）を `src/cache/layout/compile.rs` / `pairs.rs` と突き合わせる。
+- **RFC 7011 第 11 章残り・第 12 章、受信側の UTF-8 検査（6.1.6: 不正 UTF-8 値の検出と無視）、時刻下位ビット無視（6.1.9: `dateTimeMicroseconds`/`dateTimeNanoseconds` の Fraction 下位 11bit が 0 であることの確認と無視）の確認**。
 - **`tools/softflowd_test*.py` の PSAMP 関連および `test_d47_*` の実行確認**。
 - **`rtc-dtls` の `unsafe` 監査**: WP11 着手時に `cargo-geiger` 等で `rtc-dtls` 本体および暗号プロバイダ（`ring` / `aws-lc-rs` 以外の Pure Rust プロバイダ可否）を確認する。
 - **Reduced-size カウンタ境界条件**: `uint128` 比較によるオーバーフロー直前 Expire 動作の単体テストカバレッジ追加確認。

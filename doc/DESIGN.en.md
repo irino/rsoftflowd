@@ -6,9 +6,9 @@ Created and consolidated: 2026-12-27 (baseline commit: `8f301be`)
 
 This document **fully consolidates** the following three documents into a single, implementation-ready specification and task tracker (detailed enough for both human maintainers and LLM coding agents):
 
-- Former `doc/GOFLOWD-INTEGRATION.en.md` (RFC 6728 / goflowd integration checklist)
-- Former `doc/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md` (Stage 4: Cache Layout and arbitrary FlowKey selection)
-- Former `doc/rfc-compliant.en.md` (RFC 7011 compliance comparison and receiver audit)
+- Former `doc/deprecated/GOFLOWD-INTEGRATION.en.md` (RFC 6728 / goflowd integration checklist)
+- Former `doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md` (Stage 4: Cache Layout and arbitrary FlowKey selection)
+- Former `doc/deprecated/rfc-compliant.en.md` (RFC 7011 compliance comparison and receiver audit)
 
 ---
 
@@ -576,8 +576,8 @@ Common rules for every WP:
 
 ## 7. Open Audits & Pre-Implementation Checks
 
-- Audit RFC 5103 §5 (direction assignment) and §6 (allowed Reverse IEs and `Bi` key pairs) against `compile.rs` / `pairs.rs`.
-- Audit RFC 7011 §11–12 and receiver-side UTF-8 (6.1.6) / low-bit timestamp masking (6.1.9).
+- **Audit RFC 5103 §5** (Direction Assignment: Initiator, Perimeter, Arbitrary) and **§6** (Reverse Information Element PEN 29305, biflowDirection IE) against `compile.rs` / `pairs.rs`.
+- **Audit RFC 7011 §11–12 and receiver-side checks**: UTF-8 validation (6.1.6: detection and ignoring of ill-formed UTF-8 string values) and timestamp precision masking (6.1.9: verifying and ignoring the bottom 11 bits of the Fraction field for `dateTimeMicroseconds` / `dateTimeNanoseconds`).
 - Run PSAMP suites in `tools/softflowd_test*.py` and `test_d47_*`.
 - Run `cargo-geiger` / `unsafe` audit on `rtc-dtls` and evaluate pure-Rust `RTCCryptoProvider` options prior to WP11.
 - Add boundary unit tests for `u128` counter pre-overflow expiry in `table.rs`.
