@@ -54,7 +54,7 @@ English: [DESIGN.en.md](DESIGN.en.md)
 | `flow_lookup` | `tree`, `hash-tree`（default）, `hash` を選択肢とする（`hash+tree` エイリアスは不要、5.7 節） |
 | 段階 4 と 5 の順序 | FlowKey 自由選択（段階 4）を先に完了し、その後に複数 Cache / ExportingProcess（段階 5）へ進む |
 | `unsafe` の禁止 | `src/lib.rs` の `#![forbid(unsafe_code)]` を維持する |
-| Rust 命名・文書整備 | `src/config/mod.rs` の古い doc comment 更新と、Rust API Guidelines（C-GETTER 等）に沿った既存 `get_*` / `set_*` 命名整理を **高優先度** で実施する（WP0） |
+| Rust 命名・文書整備 | `src/config/mod.rs` の古い doc comment 更新と、Rust API Guidelines（C-GETTER 等）に沿った既存 `get_*` / `set_*` 命名整理を **高優先度** で実施する（WP0）。命名の優先順位は ① YANG からの生成、② Rust API Guidelines、③ softflowd の名前を可能な限り維持 |
 
 ### 1.4 goflowd の実装をそのまま移さないもの（既知不具合）
 
@@ -498,6 +498,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **作業 1（`src/config/mod.rs` doc comment 更新）**:
   - モジュール先頭（L4〜24）の古い記述（「`goflowd.yang`」「`Of its settings, rsoftflowd uses the Selection Process so far`」「`pyang ... yang/goflowd.yang`」）を、現在の `rsoftflowd.yang`・`scripts/gen_config.sh`・ObservationPoint / SelectionProcess / Cache / ExportingProcess 対応状況に合わせて更新する。
 - **作業 2（Rust API Guidelines C-GETTER 等に沿った命名整理）**:
+  - 優先順位は ① YANG からの生成、② Rust API Guidelines、③ softflowd の名前を可能な限り維持。C 版と同じ名前の `get_interface_mac` も改名し、元の名前は rustdoc の `Original:` に残す。
   - 対象箇所（`src/` 内 grep 確認済み）:
     - `src/exporter/export_common.rs`: `pub fn get_pkts_until_template()` → `pub fn pkts_until_template()`
     - `src/exporter/mod.rs`: `pub fn get_active_now()` → `pub fn active_now()`

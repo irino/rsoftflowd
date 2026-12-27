@@ -48,8 +48,11 @@
 - Every source file starts with the SPDX line `// SPDX-License-Identifier: BSD-2-Clause` and its
   `// Copyright` lines (see `LICENSE`). A file ported from a C file carries the copyright lines of that C file.
 - Documentation comments are rustdoc (`//!` for a module, `///` for an item), not Doxygen.
-- Function names and the file structure follow the C and C++ versions where practical.
-  Functions keep the snake_case names of the C version.
+- Naming follows this order of priority:
+  1. Names of items generated from YANG follow the YANG models and the conversion rules of `pyang-rust`.
+  2. Hand-written code follows the Rust API Guidelines (for example, C-GETTER: no `get_` prefix on getters).
+  3. Within those two, keep the names of `softflowd` (C) as far as possible.
+- The file structure follows the C and C++ versions where practical.
   Types follow Rust style (`struct FLOW` becomes `Flow`).
   The name of the C/C++ original is to be kept in the rustdoc comment (an `Original:` section).
 - `unsafe` is prohibited (R7 in `doc/DIFFERENCES-FROM-C.en.md`). As a general rule, the use of `unsafe` code is prohibited. If it must be used due to a lack of alternatives, it should be localized (e.g., in a file named `unsafe.rs`).

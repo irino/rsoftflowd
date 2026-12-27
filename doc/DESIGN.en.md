@@ -54,7 +54,7 @@ The goal of `rsoftflowd` is to **implement the RFC 6728 IPFIX/PSAMP Configuratio
 | `flow_lookup` | Support `tree`, `hash-tree` (default), and `hash` only (no `hash+tree` alias, Section 5.7) |
 | Stage 4 vs. Stage 5 order | Complete arbitrary FlowKey (Stage 4) before multiple Caches / ExportingProcesses (Stage 5) |
 | Prohibition of `unsafe` | Maintain `#![forbid(unsafe_code)]` in `src/lib.rs` |
-| Rust naming & docs | Prioritize updating stale doc comments in `src/config/mod.rs` and cleaning up `get_*` / `set_*` names per Rust API Guidelines (WP0) |
+| Rust naming & docs | Prioritize updating stale doc comments in `src/config/mod.rs` and cleaning up `get_*` / `set_*` names per Rust API Guidelines (WP0). Naming priority: (1) generation from YANG, (2) Rust API Guidelines, (3) keep softflowd names as far as possible |
 
 ### 1.4 `goflowd` Bugs Explicitly Not Ported
 
@@ -486,6 +486,7 @@ Common rules for every WP:
 - **Status**: `[ ]` / **Commit**: `_______`
 - **Task 1 (`src/config/mod.rs` L4–24)**: Replace obsolete references (`goflowd.yang`, "uses the Selection Process so far") with `rsoftflowd.yang`, `scripts/gen_config.sh`, and current pipeline support.
 - **Task 2 (Rust API Guidelines C-GETTER)**:
+  - Priority: (1) generation from YANG, (2) Rust API Guidelines, (3) keep softflowd names as far as possible. `get_interface_mac` is renamed although C uses that name; keep the original in the `Original:` section of its rustdoc.
   - `src/exporter/export_common.rs`: `get_pkts_until_template()` → `pkts_until_template()`
   - `src/exporter/mod.rs`: `get_active_now()` → `active_now()`
   - `src/capture.rs`: `get_interface_mac()` → `interface_mac()`
