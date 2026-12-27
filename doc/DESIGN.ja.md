@@ -487,6 +487,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [ ] | **WP10** | 段階 7: `immediateCache`（PSAMP 統合）・`permanentCache`・Options 等 + `--collector` の YANG `collectingProcess` マッピング（H1） | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | 後回し: RFC 7011 トランスポート拡張（SCTP 再接続 / PMTU / TLS・DTLS (`rtc-dtls`) / PR-SCTP） | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
 | [ ] | **WP12** | 将来構想: IPFIX over QUIC（`draft-llg-opsawg-ipfix-over-quic`）サポート | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
+| [ ] | **WP13** | 将来構想: XDP (`aya`) によるパケット処理の高速化 | `src/selector/`, `src/observation_point/` | |
 
 共通ルール:
 - ソース先頭に `// SPDX-License-Identifier: BSD-2-Clause` と Copyright 行を付ける。
@@ -655,7 +656,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   - **接続・運用**: `RESET_STREAM` されたストリームの Template ID 再利用禁止（新規 Template ID を新ストリームで再定義）。再接続はデフォルト 60 秒に 1 回以下に制限。anycast IP への QUIC 接続設定を禁止。
   - **YANG 拡張**: `ietf-ipfix-psamp.yang` には `quicExporter` / `quicCollector` が存在しないため、将来 `yang/rsoftflowd.yang` で `exportingProcess/destination/DestinationParameters`（および `collectingProcess`）を `augment` する。
 
-### 6.15 将来構想・高速化: XDP (`aya`) によるパケット処理加速
+### 6.15 WP13: 将来構想・高速化: XDP (`aya`) によるパケット処理加速
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **内容**:

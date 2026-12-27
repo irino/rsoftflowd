@@ -476,6 +476,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | Deferred: RFC 7011 transports (SCTP reconnect / PMTU / TLS & DTLS via `rtc-dtls` / PR-SCTP) | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
 | [ ] | **WP12** | Future vision: IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`) | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
+| [ ] | **WP13** | Future vision: packet processing acceleration with XDP (`aya`) | `src/selector/`, `src/observation_point/` | |
 
 Common rules for every WP:
 - Start every file with `// SPDX-License-Identifier: BSD-2-Clause` and Copyright lines.
@@ -576,7 +577,7 @@ Common rules for every WP:
 - Reference: `draft-llg-opsawg-ipfix-over-quic-04` (IPFIXoQUIC, 2026-10-26).
 - Design points: Exporter = QUIC client, Collector = QUIC server, ALPN `"IPFIXoQ"` (`0x49 0x50 0x46 0x49 0x58 0x6f 0x51`), client-initiated unidirectional streams (`0x2`), binding each `(Transport Session, Observation Domain ID, Template ID)` to a single stream without cross-stream rebinding, per-`(Transport Session, Stream ID, Observation Domain ID)` Sequence Numbers, mandatory TLS 1.3+ client-certificate mutual authentication, **strict prohibition of 0-RTT Early Data (`MUST NOT`)**, no Template ID reuse after `RESET_STREAM`, minimum 60s default reconnect interval, no anycast targets, and future `yang/rsoftflowd.yang` augmentation for QUIC parameters.
 
-### 6.15 Future Vision & Acceleration: XDP (`aya`)
+### 6.15 WP13: Future Vision & Acceleration: XDP (`aya`)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - **Details**:
