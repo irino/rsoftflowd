@@ -374,7 +374,7 @@ pub struct RawPacket<'a> {
 /// interface (and for a name that is not an interface).
 ///
 /// Original: capture.c, `get_interface_mac()`.
-pub fn get_interface_mac(ifname: &str) -> Option<[u8; 6]> {
+pub fn interface_mac(ifname: &str) -> Option<[u8; 6]> {
     let interfaces = nix::ifaddrs::getifaddrs().ok()?;
     for interface in interfaces {
         if interface.interface_name != ifname {

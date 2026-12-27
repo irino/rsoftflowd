@@ -154,7 +154,7 @@ pub fn ipfix_resend_template() {
     }
 }
 
-pub fn get_pkts_until_template() -> i32 {
+pub fn pkts_until_template() -> i32 {
     IPFIX_PKTS_UNTIL_TEMPLATE.load(Ordering::Relaxed)
 }
 
@@ -224,7 +224,7 @@ pub fn export_build_flow_header(
     version: u16,
     param: &FlowTrackParameters,
 ) -> usize {
-    let now = crate::exporter::get_active_now(param);
+    let now = crate::exporter::active_now(param);
     let sys_uptime = now.sub_ms(&param.system_boot_time);
 
     match version {
@@ -330,7 +330,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         return -1;
     }
 
-    if get_pkts_until_template() <= 0 {
+    if pkts_until_template() <= 0 {
         set_pkts_until_template(0);
     }
 
@@ -356,7 +356,7 @@ pub fn send_ipfix_flows(sp: &mut SendParameter, bi_flag: bool, version: u16) -> 
         let mut option_data_records = 0u64;
 
         let with_template = !std::mem::take(&mut skip_template)
-            && (get_pkts_until_template() <= 0 || template_timeout_passed());
+            && (pkts_until_template() <= 0 || template_timeout_passed());
         if with_template {
             // The templates may not fit in one message: build them aside, then copy them Set
             // by Set, sending a message whenever the next Set does not fit (RFC 7011 section

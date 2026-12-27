@@ -163,7 +163,7 @@ pub struct SendParameter<'a> {
     pub verbose: bool,
 }
 
-pub fn get_active_now(param: &FlowTrackParameters) -> TimeVal {
+pub fn active_now(param: &FlowTrackParameters) -> TimeVal {
     if param.adjust_time {
         param.last_packet_time
     } else {

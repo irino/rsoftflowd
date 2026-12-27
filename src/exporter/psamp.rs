@@ -136,7 +136,7 @@ pub fn send_psamp_idle_template(target: &NetflowTarget, param: &FlowTrackParamet
     let mut destination_records = PSAMP_DESTINATION_RECORDS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let now = crate::exporter::get_active_now(param);
+    let now = crate::exporter::active_now(param);
     send_template_message(target, now, 1, &mut destination_records);
 }
 
@@ -170,7 +170,7 @@ pub fn send_psamp(
     drop(template_sent);
     PSAMP_PKTS_UNTIL_TEMPLATE.fetch_sub(1, Ordering::Relaxed);
 
-    let now = crate::exporter::get_active_now(param);
+    let now = crate::exporter::active_now(param);
     let mut destination_records = PSAMP_DESTINATION_RECORDS
         .lock()
         .unwrap_or_else(|e| e.into_inner());

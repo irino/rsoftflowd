@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use rsoftflowd::cache::layout::run::LayoutRun;
 use rsoftflowd::capture::{
-    CaptureStart, FileSource, PacketEvent, RawPacket, flow_cb, get_interface_mac, layout_cb,
+    CaptureStart, FileSource, PacketEvent, RawPacket, flow_cb, interface_mac, layout_cb,
     process_raw_packet, select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
 };
 use rsoftflowd::cli_errors::{load_config_or_exit, parse_daemon_args_or_exit, validate_options};
@@ -873,7 +873,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         && !tracker.param.direction_mac_set
         && let Some(ref dev) = capture_dev
     {
-        if let Some(mac) = get_interface_mac(dev) {
+        if let Some(mac) = interface_mac(dev) {
             tracker.param.direction_mac = Some(mac);
             tracker.param.direction_mac_set = true;
             if args.debug {

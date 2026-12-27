@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! `get_interface_mac()`: the MAC address of the capture interface, for the direction (`-H`).
-use rsoftflowd::capture::get_interface_mac;
+//! `interface_mac()`: the MAC address of the capture interface, for the direction (`-H`).
+use rsoftflowd::capture::interface_mac;
 
 /// The interfaces of the machine whose type is Ethernet, with the address that the kernel shows.
 fn ethernet_interfaces() -> Vec<(String, [u8; 6])> {
@@ -32,7 +32,7 @@ fn ethernet_interfaces() -> Vec<(String, [u8; 6])> {
 #[test]
 fn test_an_ethernet_interface_has_the_address_that_the_kernel_shows() {
     for (name, mac) in ethernet_interfaces() {
-        assert_eq!(get_interface_mac(&name), Some(mac), "interface {name}");
+        assert_eq!(interface_mac(&name), Some(mac), "interface {name}");
     }
 }
 
@@ -40,7 +40,7 @@ fn test_an_ethernet_interface_has_the_address_that_the_kernel_shows() {
 fn test_no_address_for_the_loopback_and_for_a_name_that_is_not_an_interface() {
     // As C on Linux: the loopback is not of the type Ethernet.
     #[cfg(target_os = "linux")]
-    assert_eq!(get_interface_mac("lo"), None);
-    assert_eq!(get_interface_mac("no-such-if0"), None);
-    assert_eq!(get_interface_mac(""), None);
+    assert_eq!(interface_mac("lo"), None);
+    assert_eq!(interface_mac("no-such-if0"), None);
+    assert_eq!(interface_mac(""), None);
 }
