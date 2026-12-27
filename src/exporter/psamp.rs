@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2019, 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
+use crate::collector::{CollectorDecoder, CollectorRecord};
 use crate::common::{FlowTrackParameters, TimeVal};
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
@@ -9,6 +10,7 @@ use crate::exporter::export_common::{
 };
 use byteorder::{BigEndian, WriteBytesExt};
 use std::io::Write;
+use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
@@ -241,72 +243,138 @@ pub fn send_psamp(
     1
 }
 
-/// What `parse_psamp_datagram()` made of a datagram (C: the return value of `recv_psamp()`).
+/// A frame of a record that `-R` received.
 #[derive(Debug, PartialEq)]
-pub enum PsampDatagram {
-    /// A PSAMP data record of softflowd: the packet is `datagram[offset..offset + caplen]`.
-    Packet {
-        timestamp: TimeVal,
-        caplen: u32,
-        orig_len: u32,
-        offset: usize,
-    },
-    /// An IPFIX message that is not a PSAMP data record of softflowd, for example its
-    /// template.  C: 0.
-    Other,
-    /// Too short, or not IPFIX.  C: -1.
-    Invalid,
+pub struct PsampFrame {
+    pub timestamp: TimeVal,
+    /// The length on the wire.
+    pub orig_len: u32,
+    /// The frame, cut at what was captured.
+    pub data: Vec<u8>,
 }
 
-/// IPFIX message header, set header, selectionSequenceId, observationTimeMicroseconds and
-/// sectionExportedOctets: what comes before the frame section.
-const PSAMP_RECORD_HEADER_SIZE: usize = 16 + 4 + PSAMP_FIXED_FIELDS_SIZE;
+/// What one datagram holds.
+#[derive(Debug, Default)]
+pub struct PsampInput {
+    pub frames: Vec<PsampFrame>,
+    /// Why the message was discarded.
+    pub discarded: Option<String>,
+}
 
-/// Reads one datagram that was received with `-R`.  Only the data records that softflowd
-/// itself exports are used; the selectionSequenceId is not.
+/// The IPFIX Information Elements that `-R` reads from a record.
+const IE_DATA_LINK_FRAME_SIZE: u16 = 312;
+const IE_DATA_LINK_FRAME_SECTION: u16 = 315;
+const IE_OBSERVATION_TIME_SECONDS: u16 = 322;
+const IE_OBSERVATION_TIME_MILLISECONDS: u16 = 323;
+const IE_OBSERVATION_TIME_MICROSECONDS: u16 = 324;
+const IE_OBSERVATION_TIME_NANOSECONDS: u16 = 325;
+const IE_SECTION_EXPORTED_OCTETS: u16 = 410;
+
+/// The frame of a record, if it has a dataLinkFrameSection; it is taken to be Ethernet.
+fn psamp_frame(record: &CollectorRecord) -> Option<PsampFrame> {
+    let mut section = None;
+    let (mut frame_size, mut exported) = (0u64, 0u64);
+    let mut timestamp = TimeVal {
+        tv_sec: i64::from(record.export_time),
+        tv_usec: 0,
+    };
+    for field in record.fields.iter().filter(|f| f.pen == 0) {
+        // Integers can have a reduced size.
+        let value = field
+            .value
+            .iter()
+            .take(8)
+            .fold(0u64, |v, &b| (v << 8) | u64::from(b));
+        match field.field_type {
+            IE_DATA_LINK_FRAME_SECTION => section = Some(&field.value),
+            IE_DATA_LINK_FRAME_SIZE => frame_size = value,
+            IE_SECTION_EXPORTED_OCTETS => exported = value,
+            IE_OBSERVATION_TIME_SECONDS => {
+                timestamp = TimeVal {
+                    tv_sec: value as i64,
+                    tv_usec: 0,
+                };
+            }
+            IE_OBSERVATION_TIME_MILLISECONDS => {
+                timestamp = TimeVal {
+                    tv_sec: (value / 1000) as i64,
+                    tv_usec: (value % 1000) as i32 * 1000,
+                };
+            }
+            IE_OBSERVATION_TIME_MICROSECONDS | IE_OBSERVATION_TIME_NANOSECONDS
+                if field.value.len() == 8 =>
+            {
+                // The NTP time as C reads it back (conv_ntp_to_unix()): the seconds are
+                // 32 bits wide, and the fraction is cut, not rounded.
+                timestamp = TimeVal {
+                    tv_sec: ((value >> 32) as u32).wrapping_sub(0x83AA_7E80) as i64,
+                    tv_usec: (f64::from(value as u32) * 1.0e6 / 4_294_967_296.0) as i32,
+                };
+            }
+            _ => {}
+        }
+    }
+    let section = section?;
+    let mut caplen = section.len();
+    let mut orig_len = if frame_size != 0 {
+        frame_size
+    } else {
+        caplen as u64
+    };
+    // A section of a fixed length can be longer than what was captured.
+    if exported != 0 {
+        orig_len = exported;
+        caplen = caplen.min(exported as usize);
+    }
+    Some(PsampFrame {
+        timestamp,
+        orig_len: orig_len as u32,
+        data: section[..caplen].to_vec(),
+    })
+}
+
+/// Decodes the datagrams of `-R` with the templates of their senders (RFC 7011 section 8).
+/// Every IPFIX data record with a dataLinkFrameSection is used; records that arrive before
+/// their template are dropped.
 ///
 /// Original: psamp.c (`recv_psamp()`)
-pub fn parse_psamp_datagram(buf: &[u8]) -> PsampDatagram {
-    if buf.len() < PSAMP_RECORD_HEADER_SIZE {
-        log::debug!(
-            "recv_psamp: recvsize: {} is shorter than needed size",
-            buf.len()
-        );
-        return PsampDatagram::Invalid;
+pub struct PsampReceiver {
+    decoder: CollectorDecoder,
+}
+
+impl Default for PsampReceiver {
+    fn default() -> Self {
+        Self::new()
     }
-    let be16 = |at: usize| u16::from_be_bytes([buf[at], buf[at + 1]]);
-    let be32 = |at: usize| u32::from_be_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]]);
-    if be16(0) != 10 {
-        return PsampDatagram::Invalid;
+}
+
+impl PsampReceiver {
+    pub fn new() -> Self {
+        let mut decoder = CollectorDecoder::new();
+        decoder.keep_records();
+        Self { decoder }
     }
-    // RFC 7011 section 9.1: discard a malformed message.  The message has to be in the
-    // datagram, and the set in the message.
-    let message_end = usize::from(be16(2));
-    let set_length = usize::from(be16(18));
-    let set_end = 16 + set_length;
-    if message_end > buf.len() || set_end > message_end || set_length < 4 {
-        return PsampDatagram::Invalid;
-    }
-    if be16(16) != PSAMP_SOFTFLOWD_TEMPLATE_ID {
-        return PsampDatagram::Other;
-    }
-    if set_end < PSAMP_RECORD_HEADER_SIZE {
-        return PsampDatagram::Invalid; // the set does not hold the fixed fields
-    }
-    // The NTP time as C reads it back (conv_ntp_to_unix()): the seconds are 32 bits
-    // wide, and the fraction is cut, not rounded.
-    let timestamp = TimeVal {
-        tv_sec: be32(28).wrapping_sub(0x83AA_7E80) as i64,
-        tv_usec: (be32(32) as f64 * 1.0e6 / 4_294_967_296.0) as i32,
-    };
-    let orig_len = be16(36) as u32;
-    // The frame section cannot be longer than the set.
-    let caplen = orig_len.min((set_end - PSAMP_RECORD_HEADER_SIZE) as u32);
-    PsampDatagram::Packet {
-        timestamp,
-        caplen,
-        orig_len,
-        offset: PSAMP_RECORD_HEADER_SIZE,
+
+    /// The frames of one datagram from `from`.
+    pub fn receive(&mut self, data: &[u8], from: SocketAddr) -> PsampInput {
+        self.decoder.set_source_port(from.port());
+        self.decoder.feed(data, &from.ip().to_string());
+        if self.decoder.header().is_none() {
+            let why = self.decoder.notes().first().cloned();
+            return PsampInput {
+                frames: Vec::new(),
+                discarded: Some(why.unwrap_or_else(|| "Malformed packet".to_string())),
+            };
+        }
+        PsampInput {
+            frames: self
+                .decoder
+                .take_records()
+                .iter()
+                .filter_map(psamp_frame)
+                .collect(),
+            discarded: None,
+        }
     }
 }
 
@@ -314,95 +382,77 @@ pub fn parse_psamp_datagram(buf: &[u8]) -> PsampDatagram {
 mod tests {
     use super::*;
 
-    /// A PSAMP message as C writes it: the NTP fraction of C is (usec + 1) * 2^32 / 10^6.
-    fn message(seconds: u32, fraction: u32, octets: u16, frame: &[u8]) -> Vec<u8> {
-        let mut m = vec![0, 10, 5, 148, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        m.extend_from_slice(&PSAMP_SOFTFLOWD_TEMPLATE_ID.to_be_bytes());
-        m.extend_from_slice(&[5, 132]);
-        m.extend_from_slice(&7u64.to_be_bytes());
-        m.extend_from_slice(&(seconds.wrapping_add(0x83AA_7E80)).to_be_bytes());
-        m.extend_from_slice(&fraction.to_be_bytes());
-        m.extend_from_slice(&octets.to_be_bytes());
-        m.extend_from_slice(frame);
+    fn message(sets: &[u8]) -> Vec<u8> {
+        let mut m = vec![0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        m.extend_from_slice(sets);
         let length = m.len() as u16;
         m[2..4].copy_from_slice(&length.to_be_bytes());
-        m[18..20].copy_from_slice(&(length - 16).to_be_bytes());
         m
     }
 
+    fn set(id: u16, body: &[u8]) -> Vec<u8> {
+        let mut s = id.to_be_bytes().to_vec();
+        s.extend_from_slice(&(body.len() as u16 + 4).to_be_bytes());
+        s.extend_from_slice(body);
+        s
+    }
+
+    /// The template of softflowd with a frame section of 8 octets.
+    fn template() -> Vec<u8> {
+        let mut body = Vec::new();
+        for value in [3072u16, 4, 301, 8, 324, 8, 410, 2, 315, 8] {
+            body.extend_from_slice(&value.to_be_bytes());
+        }
+        message(&set(2, &body))
+    }
+
+    fn data(seconds: u32, fraction: u32, octets: u16) -> Vec<u8> {
+        let mut body = 7u64.to_be_bytes().to_vec();
+        body.extend_from_slice(&(seconds.wrapping_add(0x83AA_7E80)).to_be_bytes());
+        body.extend_from_slice(&fraction.to_be_bytes());
+        body.extend_from_slice(&octets.to_be_bytes());
+        body.extend_from_slice(&[0xab; 8]);
+        message(&set(3072, &body))
+    }
+
+    fn from(port: u16) -> SocketAddr {
+        SocketAddr::from(([192, 0, 2, 1], port))
+    }
+
     #[test]
-    fn a_data_record_gives_the_packet_and_its_time() {
+    fn a_record_gives_the_frame_and_its_time_once_the_template_is_known() {
         // C sends 250000 us as (250000 + 1) * 2^32 / 10^6 and reads it back as 250000.
         let fraction = ((250_001f64) * 4_294_967_296.0 * 1.0e-6) as u32;
-        let datagram = message(1_700_000_000, fraction, 60, &[0xab; 100]);
+        let datagram = data(1_700_000_000, fraction, 6);
+        let mut receiver = PsampReceiver::new();
+        assert!(receiver.receive(&datagram, from(1000)).frames.is_empty());
+        assert!(receiver.receive(&template(), from(1000)).frames.is_empty());
+        assert!(receiver.receive(&datagram, from(1001)).frames.is_empty());
+        let frames = receiver.receive(&datagram, from(1000)).frames;
         assert_eq!(
-            parse_psamp_datagram(&datagram),
-            PsampDatagram::Packet {
+            frames,
+            [PsampFrame {
                 timestamp: TimeVal {
                     tv_sec: 1_700_000_000,
                     tv_usec: 250_000
                 },
-                caplen: 60,
-                orig_len: 60,
-                offset: 38,
-            }
+                orig_len: 6,
+                data: vec![0xab; 6],
+            }]
         );
-    }
-
-    #[test]
-    fn the_frame_section_is_cut_at_the_end_of_the_datagram() {
-        let datagram = message(1_700_000_000, 0, 3000, &[0xab; 100]);
-        match parse_psamp_datagram(&datagram) {
-            PsampDatagram::Packet {
-                caplen, orig_len, ..
-            } => assert_eq!((caplen, orig_len), (100, 3000)),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn what_is_not_a_data_record_of_softflowd_is_not_used() {
-        // Shorter than the fixed part: C returns -1.
-        assert_eq!(
-            parse_psamp_datagram(&message(0, 0, 0, &[])[..37]),
-            PsampDatagram::Invalid
-        );
-        // Not IPFIX: -1.
-        let mut datagram = message(0, 0, 0, &[]);
-        datagram[1] = 9;
-        assert_eq!(parse_psamp_datagram(&datagram), PsampDatagram::Invalid);
-        // Another set (the template, 2): 0.
-        let mut datagram = message(0, 0, 0, &[]);
-        datagram[16..18].copy_from_slice(&2u16.to_be_bytes());
-        assert_eq!(parse_psamp_datagram(&datagram), PsampDatagram::Other);
     }
 
     #[test]
     fn a_malformed_message_is_discarded() {
-        let good = message(1_700_000_000, 0, 60, &[0xab; 100]);
-        // (offset of a length field, value)
-        for (at, value) in [
-            (2, good.len() + 1), // the message is longer than the datagram
-            (18, good.len()),    // the set is longer than the message
-            (18, 3),             // shorter than a set header
-            (18, 21),            // the set ends before the fixed fields do
-        ] {
+        let mut receiver = PsampReceiver::new();
+        receiver.receive(&template(), from(1000));
+        let good = data(1_700_000_000, 0, 8);
+        for at in [2, 18] {
             let mut datagram = good.clone();
-            datagram[at..at + 2].copy_from_slice(&(value as u16).to_be_bytes());
-            assert_eq!(parse_psamp_datagram(&datagram), PsampDatagram::Invalid);
+            datagram[at] = 0xff;
+            let input = receiver.receive(&datagram, from(1000));
+            assert!(input.frames.is_empty() && input.discarded.is_some());
         }
-    }
-
-    #[test]
-    fn the_seconds_are_32_bits_wide_as_in_c() {
-        // Before 1970 the NTP seconds are less than 0x83AA7E80: C computes in unsigned int.
-        let mut datagram = message(0, 0, 0, &[]);
-        datagram[28..32].copy_from_slice(&1u32.to_be_bytes());
-        match parse_psamp_datagram(&datagram) {
-            PsampDatagram::Packet { timestamp, .. } => {
-                assert_eq!(timestamp.tv_sec, 1u32.wrapping_sub(0x83AA_7E80) as i64)
-            }
-            other => panic!("{other:?}"),
-        }
+        assert!(receiver.receive(&[], from(1000)).discarded.is_some());
     }
 }

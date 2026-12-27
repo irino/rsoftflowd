@@ -114,6 +114,16 @@ fn psamp_udp_datagram() -> Vec<u8> {
     datagram
 }
 
+/// The template of `psamp_udp_datagram()`: records are decoded only after it arrives.
+fn psamp_udp_template() -> Vec<u8> {
+    let mut message = vec![0, 10, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    // A Template Set of the template 3072 with four fields; 1390 octets of frame section.
+    for value in [2u16, 24, 3072, 4, 301, 8, 324, 8, 410, 2, 315, 1390] {
+        message.extend_from_slice(&value.to_be_bytes());
+    }
+    message
+}
+
 fn free_udp_port() -> u16 {
     let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
     probe.local_addr().unwrap().port()
@@ -167,6 +177,9 @@ fn test_d47_daemon_reads_the_psamp_port_and_exports() {
     );
     let datagram = psamp_udp_datagram();
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender
+        .send_to(&psamp_udp_template(), ("127.0.0.1", port))
+        .unwrap();
     sender.send_to(&datagram, ("127.0.0.1", port)).unwrap();
     std::thread::sleep(Duration::from_millis(500));
 

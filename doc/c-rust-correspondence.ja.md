@@ -44,7 +44,7 @@ softflowd のトップレベルのCソース (`softflowctl.c`、`softflowd_colle
 | `export.c` | `export_emit_group_enc` | `~` | `exporter/export.rs:emit_group` |  |
 | `export_common.c` | `ipfix_init_fields` | `X` | `exporter/export_template.rs:build_templates` |  |
 | `export_common.c` | `conv_unix_to_ntp` | `=` | `exporter/export_common.rs` |  |
-| `export_common.c` | `conv_ntp_to_unix` | `X` | `exporter/psamp.rs:parse_psamp_datagram` | インライン (psamp.rs:219 のコメント参照) |
+| `export_common.c` | `conv_ntp_to_unix` | `X` | `exporter/psamp.rs:PsampReceiver` | インライン (psamp.rs の psamp_frame() のコメント参照) |
 | `export_common.c` | `ipfix_flow_direction` | `=` | `exporter/export_common.rs` |  |
 | `export_common.c` | `ipfix_flow_to_template_index` | `=` | `exporter/export_common.rs` |  |
 | `export_common.c` | `export_build_flow_header` | `=` | `exporter/export_common.rs` |  |
@@ -131,7 +131,7 @@ softflowd のトップレベルのCソース (`softflowctl.c`、`softflowd_colle
 | `packet.c` | `datalink_check` | `~` | `packet_parser.rs:datalink_supported` |  |
 | `psamp.c` | `psamp_init_template` | `~` | `exporter/psamp.rs:write_psamp_template` |  |
 | `psamp.c` | `send_psamp` | `=` | `exporter/psamp.rs` |  |
-| `psamp.c` | `recv_psamp` | `~` | capture.rs:spawn_psamp_receiver, exporter/psamp.rs:parse_psamp_datagram |  |
+| `psamp.c` | `recv_psamp` | `~` | capture.rs:spawn_psamp_receiver, exporter/psamp.rs:PsampReceiver |  |
 | `sender.c` | `wait_for_export_threads` | `~` | `exporter/export_worker.rs:finish` |  |
 | `sender.c` | `threaded_send` | `~` | exporter/export_worker.rs:spawn (the loop of the thread) | 全エクスポートで1本のスレッド (D57) |
 | `sender.c` | `send_threaded` | `~` | `exporter/export_worker.rs:submit` | フローはコピーせず移動する (D57) |

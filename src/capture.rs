@@ -7,7 +7,7 @@ use crate::common::{
     FlowLookupMode, FlowTracker, TimeVal, TrackLevel,
 };
 use crate::expire::update_flow_expiry;
-use crate::exporter::psamp::{PsampDatagram, parse_psamp_datagram, send_psamp};
+use crate::exporter::psamp::{PsampReceiver, send_psamp};
 use crate::exporter::{NetflowTarget, SendParameter, send_flows};
 use crate::format::format_flow_brief;
 use crate::opts::RsoftflowdArgs;
@@ -302,27 +302,25 @@ pub fn spawn_psamp_receiver(
         // RFC 7011 section 10: any IPFIX message, whatever --max-l4-payload-size is.  The
         // Length field of the header has 16 bits.
         let mut buf = vec![0u8; usize::from(u16::MAX)];
+        let mut receiver = PsampReceiver::new();
         while !graceful_shutdown.load(std::sync::atomic::Ordering::SeqCst) {
-            match socket.recv(&mut buf) {
-                Ok(received) => match parse_psamp_datagram(&buf[..received]) {
-                    PsampDatagram::Packet {
-                        timestamp,
-                        caplen,
-                        orig_len,
-                        offset,
-                    } => {
+            match socket.recv_from(&mut buf) {
+                Ok((received, from)) => {
+                    let input = receiver.receive(&buf[..received], from);
+                    if let Some(why) = input.discarded {
+                        log::warn!("recv_psamp: from {from}: {why}");
+                    }
+                    for frame in input.frames {
                         let raw_event = RawPacketEvent {
                             linktype: 1, // LINKTYPE_ETHERNET
-                            data: buf[offset..offset + caplen as usize].to_vec(),
-                            caplen,
-                            orig_len,
-                            timestamp,
+                            caplen: frame.data.len() as u32,
+                            orig_len: frame.orig_len,
+                            timestamp: frame.timestamp,
+                            data: frame.data,
                         };
                         let _ = packet_tx.send(PacketEvent::Raw(raw_event));
                     }
-                    PsampDatagram::Other => {}
-                    PsampDatagram::Invalid => log::error!("recv_psamp error"),
-                },
+                }
                 Err(e)
                     if matches!(
                         e.kind(),

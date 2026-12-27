@@ -46,6 +46,17 @@ fn psamp_message(frame: &[u8], seconds: u32, octets: u16, set_id: u16, version: 
     message
 }
 
+/// The template of the PSAMP messages: records are decoded only after it arrives.
+fn psamp_template() -> Vec<u8> {
+    let mut message = vec![0, 10, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let section = (MESSAGE_SIZE - 38) as u16;
+    // A Template Set of the template 3072 with four fields.
+    for value in [2u16, 24, 3072, 4, 301, 8, 324, 8, 410, 2, 315, section] {
+        message.extend_from_slice(&value.to_be_bytes());
+    }
+    message
+}
+
 struct Receiver {
     child: Child,
     port: u16,
@@ -140,6 +151,7 @@ fn test_d44_psamp_datagrams_are_read_with_r() {
     let to = ("127.0.0.1", receiver.port);
     let secs = 1_700_000_000;
     let frame = tcp_frame(1000);
+    sender.send_to(&psamp_template(), to).unwrap();
     // Two packets of one flow, and a packet of another one.
     sender
         .send_to(
@@ -181,6 +193,7 @@ fn test_d44_frame_section_longer_than_the_datagram_is_cut() {
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     let to = ("127.0.0.1", receiver.port);
     let frame = tcp_frame(1000);
+    sender.send_to(&psamp_template(), to).unwrap();
     // The record says 3000 octets, the datagram has less: the packet is what was received,
     // and its length is 3000 as it is in a pcap record (the flow counts 3000 - 14 octets).
     sender
