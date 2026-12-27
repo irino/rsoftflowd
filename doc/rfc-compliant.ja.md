@@ -1,6 +1,6 @@
 # RFC 7011 要件と softflowd 実装の対比
 
-2026-12-22 作成、2026-12-25 更新
+2026-12-22 作成、2026-12-27 更新
 
 ## 前提
 
@@ -52,7 +52,7 @@
 | 済 | C と C++ の Template 再送間隔を設定できない (8.4) | MUST | 小 |
 | 済 | interfaceName の切り詰めで不正な UTF-8 になり得る (6.1.6) | MUST NOT | 小 |
 | 済 | `-R` の受信バッファが 65535 未満 (10) | MUST | 小 |
-| 4 | `-R` が Template を解釈せず、固定の形式を仮定する (8、9) | MUST | 中 |
+| 済 | `-R` が Template を解釈せず、固定の形式を仮定する (8、9) | MUST | 中 |
 | 5 | TLS と DTLS がない (11.1) | MUST | 大。対応するかの判断が必要 |
 
 RFC とは別に、Rust の `-A nano` が IE 154/155 (マイクロ秒) を出力していた問題は修正済みです (ca6edf7)。
@@ -77,7 +77,7 @@ rsoftflowd (Rust) を softflowd (C) のスーパーセットにします。パ�
 | 2 | 送るデータがない間も Template を再送する (8.4) | 済 | 済 | 決定 |
 | 2 | ポート省略時に 4739 を使う (10.1)。全バージョン | 済 | 済 | 決定 |
 | 2 | 受信した連番の飛びを記録する (9)。collector で指定でき、既定は無効 | 済 | 済 | 決定 |
-| 3 | `-R` で Template を解釈し、未知の IE を扱う (8、9) | 固定形式のまま | 実装 | 案 |
+| 3 | `-R` で Template を解釈する (8、9) | 済 | 済 | 決定 |
 | 3 | SCTP の再接続 (10.2.4) | 対応しない | 実装 | 案 |
 | 3 | PMTU の調査 (10.3.3) | 対応しない | 実装 | 案 |
 | 4 | TLS、DTLS (11.1) | 対応しない | 実装 | 決定 |
@@ -158,26 +158,26 @@ TLS 1.0、1.1 と DTLS 1.0 は [RFC 8996](https://www.rfc-editor.org/rfc/rfc8996
 
 2026-12-26 に、RFC 7011 の 8 章から 10 章を本文と照合しました。11 章は未照合です。
 
-「collector」は 3 言語の `softflowd_collector` 系 (`--collector` を含む)、「-R」は PSAMP の受信です。「確認」が「実行」の行は、細工したメッセージを 3 言語の collector に送り、同じ結果になりました。「コード」の行は C 版のコードを読んだ判断です。
+「collector」は 3 言語の `softflowd_collector` 系 (`--collector` を含む)、「-R」は PSAMP の受信です。「確認」が「実行」の行は、細工したメッセージを 3 言語の collector に送り、同じ結果になりました。`-R` の欄は、2026-12-27 に 3 言語の `-R` で確認した内容を含みます。「コード」の行は C 版のコードを読んだ判断です。
 
-| 節 | 要件 | 強さ | collector | -R | 確認 | 現状 (collector) |
+| 節 | 要件 | 強さ | collector | -R | 確認 | 現状 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 8 | 受けた Template を保持して解釈する | MUST | ○ | × | コード | `-R` は Template を読まず、ID 3072 の固定形式を仮定する |
-| 8 | 別の Transport Session の Template を使わない | MUST NOT | ○ | ― | 実行 | IPFIX はアドレスと送信元ポートで区別する。v9 は RFC 3954 に従いアドレスと Source ID |
-| 8 | Observation Domain ごとに Template を区別する | MUST | ○ | ― | コード | |
+| 8 | 受けた Template を保持して解釈する | MUST | ○ | ○ | 実行 | `-R` は Template より前の Data を捨てる |
+| 8 | 別の Transport Session の Template を使わない | MUST NOT | ○ | ○ | 実行 | IPFIX はアドレスと送信元ポートで区別する。v9 は RFC 3954 に従いアドレスと Source ID |
+| 8 | Observation Domain ごとに Template を区別する | MUST | ○ | ○ | 実行 | |
 | 8 | Template と Data が同じメッセージにあると仮定しない | MUST NOT | ○ | ○ | 実行 | |
-| 8 | 同じ IE が複数ある Template を正しく扱う | MUST | △ | ― | コード | 後の値で上書きする |
+| 8 | 同じ IE が複数ある Template を正しく扱う | MUST | △ | △ | コード | 後の値で上書きする |
 | 8.4 | UDP の Template Withdrawal を無視する | MUST | ○ | ○ | 実行 | |
-| 8.4 | 同じ ID の異なる Template は置き換える | MUST | ○ | ― | コード | |
+| 8.4 | 同じ ID の異なる Template は置き換える | MUST | ○ | ○ | コード | |
 | 8.4 | Template の有効期限を持つ | MAY | ― | ― | コード | |
 | 9 | Exporter を待ち受ける | MUST | ○ | ○ | 実行 | UDP だけ |
-| 9 | 理解できない IE を記録する | MUST | ○ | × | 実行 | `x` 列に出す。enterprise の IE は IANA の IE と区別し、`-b` の逆方向は `rpkt`、`rbyt` などになる |
-| 9 | パディングを受け付ける | MUST | ○ | ― | コード | |
-| 9、10.3.2 | 連番の飛びや順序の乱れを記録する | SHOULD | △ | × | 実行 | `--log-sequence-gaps` (既定は無効) |
-| 9.1 | 壊れたメッセージを破棄する | MUST | ○ | △ | 実行 | 長さが矛盾するメッセージは全体を破棄する。`-R` は先頭の Set を検査する |
-| 9.1 | 壊れたメッセージを記録する | SHOULD | ○ | × | 実行 | 理由を標準エラーに出す |
+| 9 | 理解できない IE を記録する | MUST | ○ | × | 実行 | collector は `x` 列に出し、enterprise の IE は IANA の IE と区別する (`-b` の逆方向は `rpkt`、`rbyt` など)。`-R` は使わない IE を記録しない |
+| 9 | パディングを受け付ける | MUST | ○ | ○ | 実行 | |
+| 9、10.3.2 | 連番の飛びや順序の乱れを記録する | SHOULD | △ | ○ | 実行 | collector は `--log-sequence-gaps` (既定は無効)。`-R` は常にログに出す |
+| 9.1 | 壊れたメッセージを破棄する | MUST | ○ | ○ | 実行 | 長さが矛盾するメッセージは全体を破棄する |
+| 9.1 | 壊れたメッセージを記録する | SHOULD | ○ | ○ | 実行 | collector は標準エラー、`-R` はログに出す |
 | 9.3 | Template のない Data を受け付ける | SHOULD | ○ | ○ | コード | その Set を捨てる |
-| 3.4.2.1 | 指定された scope の IE に対応する | SHOULD | △ | × | コード | `systemInitTimeMilliseconds` の利用だけ |
+| 3.4.2.1 | 指定された scope の IE に対応する | SHOULD | △ | ― | コード | `systemInitTimeMilliseconds` の利用だけ。`-R` は Options Data を使わない |
 | 5.2 | 時刻の桁あふれを現在の日時で解釈する | SHOULD | × | × | コード | 値をそのまま使う |
 | 10 | 65535 オクテットまで扱う | MUST | ○ | ○ | コード | |
 | 10.1 | PR-SCTP を使う SCTP を実装する | MUST | × | × | コード | UDP だけ |

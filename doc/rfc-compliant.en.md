@@ -1,6 +1,6 @@
 # RFC 7011 Requirements and softflowd Implementation Comparison
 
-Created: 2026-12-22, updated: 2026-12-25
+Created: 2026-12-22, updated: 2026-12-27
 
 ## Prerequisites
 
@@ -52,7 +52,7 @@ All items in the table above have been imported. Other non-compliances remain.
 | Done | Cannot configure Template resend interval in C and C++ (8.4) | MUST | Small |
 | Done | Truncation of interfaceName can result in invalid UTF-8 (6.1.6) | MUST NOT | Small |
 | Done | `-R` receive buffer less than 65535 (10) | MUST | Small |
-| 4 | `-R` does not interpret Templates and assumes fixed format (8, 9) | MUST | Medium |
+| Done | `-R` does not interpret Templates and assumes fixed format (8, 9) | MUST | Medium |
 | 5 | No TLS and DTLS (11.1) | MUST | Large. Need to decide whether to support |
 
 Aside from RFC, the problem that Rust's `-A nano` output elements 154/155 (microseconds) has been fixed (`ca6edf7`).
@@ -77,7 +77,7 @@ Categories: "Decided" for requested items, "Proposal" for items tentatively assi
 | 2 | Resend Template even when there is no data to send (8.4) | Done | Done | Decided |
 | 2 | Use 4739 when port is omitted (10.1), for all versions | Done | Done | Decided |
 | 2 | Record sequence number gaps on reception (9), selectable in the collector and disabled by default | Done | Done | Decided |
-| 3 | Interpret Template with `-R` and handle unknown IEs (8, 9) | Keep fixed format | To do | Proposal |
+| 3 | Interpret Templates with `-R` (8, 9) | Done | Done | Decided |
 | 3 | SCTP reconnection (10.2.4) | Not supported | To do | Proposal |
 | 3 | PMTU discovery (10.3.3) | Not supported | To do | Proposal |
 | 4 | TLS, DTLS (11.1) | Not supported | To do | Decided |
@@ -158,26 +158,26 @@ Variable-length information elements are not used, so not applicable (―).
 
 On 2026-12-26, Chapters 8 to 10 of RFC 7011 were checked against the text. Chapter 11 was not.
 
-"collector" means the `softflowd_collector` family of the three languages (including `--collector`), and "-R" the PSAMP reception. A row checked by "Run" had crafted messages sent to the three collectors, with the same result. A row checked by "Code" is a judgment from reading the C code.
+"collector" means the `softflowd_collector` family of the three languages (including `--collector`), and "-R" the PSAMP reception. A row checked by "Run" had crafted messages sent to the three collectors, with the same result. The `-R` column includes what was checked on 2026-12-27 by running `-R` of the three languages. A row checked by "Code" is a judgment from reading the C code.
 
-| Section | Requirement | Strength | collector | -R | Checked | Status (collector) |
+| Section | Requirement | Strength | collector | -R | Checked | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 8 | Keep received Templates and decode with them | MUST | ○ | × | Code | `-R` does not read Templates and assumes the fixed format of ID 3072 |
-| 8 | Do not use Templates of another Transport Session | MUST NOT | ○ | ― | Run | IPFIX is keyed by address and source port; v9 by address and Source ID as in RFC 3954 |
-| 8 | Separate Templates by Observation Domain | MUST | ○ | ― | Code | |
+| 8 | Keep received Templates and decode with them | MUST | ○ | ○ | Run | `-R` drops Data received before its Template |
+| 8 | Do not use Templates of another Transport Session | MUST NOT | ○ | ○ | Run | IPFIX is keyed by address and source port; v9 by address and Source ID as in RFC 3954 |
+| 8 | Separate Templates by Observation Domain | MUST | ○ | ○ | Run | |
 | 8 | Do not assume Template and Data are in the same message | MUST NOT | ○ | ○ | Run | |
-| 8 | Properly handle Templates with repeated IEs | MUST | △ | ― | Code | The later value overwrites |
+| 8 | Properly handle Templates with repeated IEs | MUST | △ | △ | Code | The later value overwrites |
 | 8.4 | Ignore Template Withdrawals over UDP | MUST | ○ | ○ | Run | |
-| 8.4 | Replace a different Template with the same ID | MUST | ○ | ― | Code | |
+| 8.4 | Replace a different Template with the same ID | MUST | ○ | ○ | Code | |
 | 8.4 | Template lifetime | MAY | ― | ― | Code | |
 | 9 | Listen for Exporters | MUST | ○ | ○ | Run | UDP only |
-| 9 | Note IEs that are not understood | MUST | ○ | × | Run | Printed in the `x` column. Enterprise IEs are kept apart from the IANA ones; the reverse direction of `-b` is `rpkt`, `rbyt` and so on |
-| 9 | Accept padding | MUST | ○ | ― | Code | |
-| 9, 10.3.2 | Log out-of-sequence messages | SHOULD | △ | × | Run | `--log-sequence-gaps` (disabled by default) |
-| 9.1 | Discard malformed messages | MUST | ○ | △ | Run | A message whose lengths do not agree is dropped as a whole. `-R` checks the first Set |
-| 9.1 | Log malformed messages | SHOULD | ○ | × | Run | The reason goes to standard error |
+| 9 | Note IEs that are not understood | MUST | ○ | × | Run | The collector prints them in the `x` column and keeps enterprise IEs apart from IANA ones (the reverse direction of `-b` is `rpkt`, `rbyt` and so on). `-R` does not note the IEs it does not use |
+| 9 | Accept padding | MUST | ○ | ○ | Run | |
+| 9, 10.3.2 | Log out-of-sequence messages | SHOULD | △ | ○ | Run | `--log-sequence-gaps` in the collector (disabled by default). `-R` always logs them |
+| 9.1 | Discard malformed messages | MUST | ○ | ○ | Run | A message whose lengths do not agree is dropped as a whole |
+| 9.1 | Log malformed messages | SHOULD | ○ | ○ | Run | The collector writes to standard error, `-R` to the log |
 | 9.3 | Accept Data without its Template | SHOULD | ○ | ○ | Code | The Set is dropped |
-| 3.4.2.1 | Support the listed scope IEs | SHOULD | △ | × | Code | Only `systemInitTimeMilliseconds` is used |
+| 3.4.2.1 | Support the listed scope IEs | SHOULD | △ | ― | Code | Only `systemInitTimeMilliseconds` is used. `-R` does not use Options Data |
 | 5.2 | Interpret timestamp wraparound with the current date | SHOULD | × | × | Code | Values are used as they are |
 | 10 | Handle up to 65535 octets | MUST | ○ | ○ | Code | |
 | 10.1 | Implement SCTP with PR-SCTP | MUST | × | × | Code | UDP only |
