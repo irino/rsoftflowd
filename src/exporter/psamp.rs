@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2019, 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-use crate::collector::{CollectorDecoder, CollectorRecord};
+use crate::collector::{CollectorDecoder, CollectorRecord, SequenceTracker};
 use crate::common::{FlowTrackParameters, TimeVal};
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::{
@@ -259,6 +259,8 @@ pub struct PsampInput {
     pub frames: Vec<PsampFrame>,
     /// Why the message was discarded.
     pub discarded: Option<String>,
+    /// A gap in the sequence numbers before the message.
+    pub gap: Option<String>,
 }
 
 /// The IPFIX Information Elements that `-R` reads from a record.
@@ -340,6 +342,7 @@ fn psamp_frame(record: &CollectorRecord) -> Option<PsampFrame> {
 /// Original: psamp.c (`recv_psamp()`)
 pub struct PsampReceiver {
     decoder: CollectorDecoder,
+    sequences: SequenceTracker,
 }
 
 impl Default for PsampReceiver {
@@ -352,7 +355,10 @@ impl PsampReceiver {
     pub fn new() -> Self {
         let mut decoder = CollectorDecoder::new();
         decoder.keep_records();
-        Self { decoder }
+        Self {
+            decoder,
+            sequences: SequenceTracker::default(),
+        }
     }
 
     /// The frames of one datagram from `from`.
@@ -364,6 +370,7 @@ impl PsampReceiver {
             return PsampInput {
                 frames: Vec::new(),
                 discarded: Some(why.unwrap_or_else(|| "Malformed packet".to_string())),
+                gap: None,
             };
         }
         PsampInput {
@@ -374,6 +381,8 @@ impl PsampReceiver {
                 .filter_map(psamp_frame)
                 .collect(),
             discarded: None,
+            // RFC 7011 section 9: note lost or reordered messages.
+            gap: self.sequences.check(&self.decoder, data, from),
         }
     }
 }
@@ -440,6 +449,19 @@ mod tests {
                 data: vec![0xab; 6],
             }]
         );
+    }
+
+    #[test]
+    fn a_lost_message_is_reported() {
+        let mut receiver = PsampReceiver::new();
+        receiver.receive(&template(), from(1000));
+        // The Sequence Number counts the Data Records sent before the message.
+        let mut datagram = data(1_700_000_000, 0, 8);
+        for (sequence, gap) in [(0u32, false), (1, false), (3, true), (4, false)] {
+            datagram[8..12].copy_from_slice(&sequence.to_be_bytes());
+            let input = receiver.receive(&datagram, from(1000));
+            assert_eq!(input.gap.is_some(), gap, "{sequence}: {:?}", input.gap);
+        }
     }
 
     #[test]

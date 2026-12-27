@@ -310,6 +310,9 @@ pub fn spawn_psamp_receiver(
                     if let Some(why) = input.discarded {
                         log::warn!("recv_psamp: from {from}: {why}");
                     }
+                    if let Some(gap) = input.gap {
+                        log::warn!("recv_psamp: {gap}");
+                    }
                     for frame in input.frames {
                         let raw_event = RawPacketEvent {
                             linktype: 1, // LINKTYPE_ETHERNET
