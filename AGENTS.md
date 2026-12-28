@@ -75,6 +75,11 @@
   - The history of fixes is the git log.
 - `doc/deprecated/` is kept for reference only. Do not update it.
 
+## Configuration
+
+- As a rule, every option that softflowd accepts can be set in YANG too. Add a leaf to
+  `yang/rsoftflowd.yang` where the standard models have none.
+
 ## Boundaries
 ### Always do
 - Run tests and type checks (`cargo fmt`, `cargo clippy`, `cargo test`) before completing code changes (except for Markdown-only edits).

@@ -55,6 +55,7 @@ English: [DESIGN.en.md](DESIGN.en.md)
 | 段階 4 と 5 の順序 | FlowKey 自由選択（段階 4）を先に完了し、その後に複数 Cache / ExportingProcess（段階 5）へ進む |
 | `unsafe` の禁止 | `src/lib.rs` の `#![forbid(unsafe_code)]` を維持する |
 | C 版との差分の記録先 | 意図して残す差分は `README.md` / `README.ja.md` の「C 版との違い」、未解決の差分と残務は本書の進捗表、修正の履歴は git log。`doc/deprecated/` は参照のみで更新しない |
+| 設定の範囲 | softflowd が受け付けるオプションは、原則として YANG（標準にないものは `yang/rsoftflowd.yang` の拡張）で設定できるようにする |
 | Rust 命名・文書整備 | `src/config/mod.rs` の古い doc comment 更新と、Rust API Guidelines（C-GETTER 等）に沿った既存 `get_*` / `set_*` 命名整理を **高優先度** で実施する（WP0）。命名の優先順位は ① YANG からの生成、② Rust API Guidelines、③ softflowd の名前を可能な限り維持 |
 
 ### 1.4 goflowd の実装をそのまま移さないもの（既知不具合）
@@ -259,7 +260,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G12 | `options` / `optionsTemplate*` | softflowd 固定の Options のみ | 未 |
 | G13 | `fileWriter`（RFC 5655） | `deviation` で除外中 | 対象外 |
 | G14 | `transportLayerSecurity` | 後回し（4 章 TLS/DTLS、WP11） | 後回し |
-| G15 | `ntopng` 拡張定義 | `yang/rsoftflowd.yang` に `extendedVersion` を追加（WP4） | 未 |
+| G15 | `ntopng` 拡張定義 | `yang/rsoftflowd.yang` に `extendedVersion` を追加（WP4a 済）。出力への接続は WP4b | 一部 |
 | G16 | `quicExporter`（将来構想） | `draft-llg-opsawg-ipfix-over-quic`（WP12） | 後回し |
 
 ### H. CollectingProcess・その他
@@ -514,14 +515,15 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | R1 | `-R` Template 解釈・未知スキップ・セッション区別・連番飛び記録 | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
 | [x] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
-| [ ] | **WP1b** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | |
+| [x] | **WP1b** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
 | [ ] | **WP1f** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
-| [x] | **WP4** | `ntopng` の YANG 拡張定義（`extendedVersion`）と `ipfixVersion == 0` 接続 | `yang/rsoftflowd.yang`, `src/config/` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
+| [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
+| [ ] | **WP4b** | `--config` の `ipfixVersion` / `extendedVersion` で v1 / v5 / ntopng を指定可能にする | `src/config/` | |
 | [ ] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
 | [ ] | **WP6** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、6.1.9 の下位ビット） | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
 | [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
@@ -567,14 +569,14 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.4 WP1b: Preset の Cache Layout を固定フローテーブルと同じ挙動にする
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `4df50251f245ed3797d8bbc46cbe74a7158b0cbb`
 
 #### WP1b〜WP1f 共通の方針
 
 - フローの追跡は、すべての出力形式で `LayoutFlowTable` と Preset の Cache Layout を使う。違いは Encoder だけにする。
 - `LayoutRun` の Encoder を `enum`（`Template`: v9 / IPFIX、`Fixed`: v1 / v5、`Ntopng`）にする。`-M` の `LayoutExportWorker` も同じ `enum` を受け取る。
 - v1 / v5 / ntopng は Template を持たないので、`LayoutFlow` から固定の構造体 `FlowRecord`（両側のアドレス、ポート、ToS、TCP フラグ、オクテット、パケット、プロトコル、VLAN、MAC、開始・最終時刻）を取り出す関数を 1 つ作り、両方の Encoder が使う。
-- v1 / v5 / ntopng は Preset だけで使える。`--config` の `cacheLayout` と組み合わせた指定は、起動時にエラーにする。
+- 出力形式は、コマンドラインの `-v` のほか、YANG の `ipfixVersion`（1 / 5 / 9 / 10）と、`ipfixVersion: 0` + `extendedVersion: "ntopng"` で指定できる（WP4b）。`cacheLayout` と組み合わせてもよい。フローのキーと集約は `cacheLayout` に従い、v1 / v5 / ntopng は固定の項目のうち Layout にあるものを出力し、ないものは 0 にする。
 - 新しいコードは `src/exporter/fixed.rs`、`src/exporter/record.rs`（`FlowRecord`）に置き、`ntopng.rs` は `FlowRecord` を受け取るように変える。WP2 より先に実施し、WP2 の移動先（`src/exporter/`）に最初から置く。
 - softflowd は過去の実装なので、好ましくない挙動までは合わせない。
 
@@ -643,15 +645,13 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **状態**: `[ ]` / **Commit**: `_______`
 - TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
 - VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
-- WP4 の残り（`--config` の `ipfixVersion: 0` と `extendedVersion: "ntopng"` を ntopng 出力につなぐ）もここで行い、`unsupported.rs` の拒否を外す。
 
 #### テスト方法
 
 - d1: `FlowRecord` と、同じ内容の固定テーブルの `Flow` から TLV ペイロードを作り、バイト単位で比べる（IPv4、IPv6、VLAN、MAC、片方向）。
 - d2: ZMQ の受信ソケットをテスト内に作り、pcap を `-v ntopng` で処理して、受信した件数と内容を確認する（`--features ntopng`）。
-- d3: `--config` で `extendedVersion` を指定し、起動して d2 と同じ出力になることを確認する。
 - 実行: `cargo test --features ntopng,softflowd_compat`。CI に `libzmq` のある構成を追加する。
-- **受け入れ条件**: d1〜d3 が通る。
+- **受け入れ条件**: d1、d2 が通る。
 
 ### 6.7 WP1e: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
 
@@ -668,7 +668,13 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - e2: スロット数を 1 にできるテスト用の入口を作り、異なる 2 キーを入れる。`hash` は 1 件目が期限切れになり、`tree` / `hash-tree` は 2 フローになる。
 - e3: 同じキー（逆方向を含む）の 2 パケットは、`hash` でも期限切れにならない。
 - e4: 3 モードが `--config` と `-F` の両方で指定できる。
-- **受け入れ条件**: e1〜e4 が通る。
+- **受け入れ条件**: e1〜e5 が通る。
+#### フローテーブルの事前確保（`flowTableCapacity`）
+
+- `HashMap::with_capacity(n)` で、`n` 件分をあらかじめ確保できる。これは上限ではなく（超えると自動で拡張する）、フロー数の上限は `maxFlows` のままである。
+- `yang/rsoftflowd.yang` の Cache に `leaf flowTableCapacity`（`uint32`、単位 flows、範囲 0〜$2^{24}$）を追加する。省略時と 0 は事前確保しない（現在の動作）。
+- テーブルは `std` の `HashMap` の既定のハッシャ（ランダムキーの SipHash）を使い続け、衝突攻撃への耐性を保つ。固定テーブルの `FlowBuildHasher` は使わない。
+- e5: `flowTableCapacity` を指定すると `capacity()` が指定値以上になり、指定値を超える数のフローも登録できる。範囲外の値は起動エラーになる。
 
 ### 6.8 WP1f: 切り替えと固定フローテーブルの隔離
 
@@ -704,7 +710,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   3. 2019-07-25 版からの型・名前・status 変更差分を確認し、`cargo test`（件数・往復・`filterMatch` 39 件検査）を通す。
 - **受け入れ条件**: `src/ie/table.rs` 先頭の `updated` 日付が `2026-12-01` になり、全テストが通る。
 
-### 6.11 WP4: `ntopng` の YANG 拡張定義（`extendedVersion`）
+### 6.11 WP4a: `ntopng` の YANG 拡張定義（`extendedVersion`）
 
 - **状態**: `[x]` / **Commit**: `a0606bea311e7e85a12dd7600b4e4d40ca790369`
 - **YANG 1.1 の制約（RFC 7950 §7.17）**: `grouping commonExporterParameters`（`ietf-ipfix-psamp.yang` L1032）自体は直接 `augment` のターゲットにできない。そのため、既存の `layoutExtension` と同じパターンで `grouping commonExporterExtension` を作り、`commonExporterParameters` を `uses` している **`udpExporter`, `tcpExporter`, `sctpExporter` の 3 コンテナ**に `augment` する。
@@ -756,6 +762,16 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **`must` ではなく `when` を使う理由**: `extendedVersion` は `default` を持つため、`must` は省略時の既定値にも適用され、`ipfixVersion` が 10（省略時を含む）の設定をすべて拒否する。`when` なら条件が偽のとき既定値は有効にならず、明示指定だけがエラーになる。
 - **`pyang-rust` の `when` 検査（検討）**: 現状の `validate()` は `when` を検査しないため、上記の `apply.rs` の検査が必要である。`pyang-rust` 側には、XPath 全体ではなく `../兄弟leaf = 定数` の形に限った `when` 検査の追加を検討する（兄弟 leaf の省略時は `default` 値で評価し、未対応の式はこれまでどおり「検査しない」一覧に出す）。
 - **受け入れ条件**: `generated.rs` がエラーなく生成される。`ipfixVersion: 0` で `extendedVersion` が省略または `"ntopng"` なら ntopng が選ばれ、`"unknown"` や `ipfixVersion` が 0 以外での明示指定がエラーになる単体テストが通る。
+- **WP4a の範囲**: YANG の定義、`when`、`generated.rs` の再生成まで（完了）。上記のうち `apply.rs` の検査と出力への接続は WP4b で行う。
+
+#### WP4b: `--config` で v1 / v5 / ntopng を指定する
+
+- **状態**: `[ ]` / **Commit**: `_______`
+- 前提は WP1c、WP1d。
+- `ipfixVersion` が 1 / 5 なら NetFlow v1 / v5、0 で `extendedVersion` が `"ntopng"`（省略時を含む）なら ntopng を出力する。9 / 10 は現状どおり。
+- `ipfixVersion` が 0 で `extendedVersion` が未知の値、宛先間で値が異なる場合、`ntopng` feature のないビルドで ntopng を指定した場合は起動エラーにする。
+- `unsupported.rs` の `extendedVersion` の拒否を外す。
+- **テスト**: `--config` で 1 / 5 / 0 を指定し、`cacheLayout` あり・なしのそれぞれで、コレクタ（ntopng は ZMQ の受信側）が受ける値を確認する。上の各エラーもテストする。
 
 ### 6.12 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
 

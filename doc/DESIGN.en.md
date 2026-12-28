@@ -258,7 +258,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
 | G13 | `fileWriter` (RFC 5655) | Excluded via `deviation` | Excluded |
 | G14 | `transportLayerSecurity` | Deferred (Section 4 & WP11) | Deferred |
-| G15 | `ntopng` extension | Add `extendedVersion` in `yang/rsoftflowd.yang` (WP4) | Todo |
+| G15 | `ntopng` extension | `extendedVersion` added to `yang/rsoftflowd.yang` (WP4a done); connecting it to the export is WP4b | Partial |
 | G16 | `quicExporter` (future) | `draft-llg-opsawg-ipfix-over-quic` (WP12) | Deferred |
 
 ### H. CollectingProcess & Miscellaneous
@@ -377,6 +377,7 @@ Evaluated `https://docs.rs/rtc-dtls/latest/rtc_dtls/` (`rtc-dtls` v0.21.5, relea
 | License | `rtc-dtls` itself is **`MIT/Apache-2.0`** (compatible with `BSD-2-Clause`) | Default `crypto-ring` pulls `ring` (ISC/OpenSSL composite, C/asm); `crypto-aws-lc-rs` pulls `aws-lc-rs` (Apache-2.0/OpenSSL, C/asm + CMake). `Arc<dyn RTCCryptoProvider>` allows plugging a custom provider |
 | `unsafe` usage | Neither `rtc-dtls/Cargo.toml` nor `rtc-dtls/src/lib.rs` declares `#![forbid(unsafe_code)]` | `rsoftflowd`'s `#![forbid(unsafe_code)]` is crate-local so builds succeed, but dependencies (`ring`, `aws-lc-rs`, `rkyv`) contain `unsafe`. Audit `rtc-dtls` itself with `cargo-geiger` before adoption |
 | Records of differences from C | Differences kept on purpose: "Differences from the C version" in `README.md` / `README.ja.md`. Open differences and remaining work: the progress table of this document. History of fixes: git log. `doc/deprecated/` is for reference only and is not updated |
+| Scope of configuration | As a rule, every option that softflowd accepts can be set in YANG (an extension in `yang/rsoftflowd.yang` where the standard has none) |
 | Architecture & versions | **Sans-I/O** (`endpoint::Endpoint`), **DTLS 1.2 (RFC 6347) & DTLS 1.3 (RFC 9147)** | No sockets/timers; fits existing `poll()` loop cleanly. Complies with RFC 8996 (deprecating DTLS 1.0) and supports DTLS over SCTP (WebRTC DataChannel heritage) |
 | MSRV | `webrtc-rs/rtc` workspace sets **`rust-version = "1.89"`** | `rsoftflowd/Cargo.toml` is currently `1.88` (`rust-toolchain.toml` is `1.91.1`); adopting `rtc-dtls` requires bumping `rust-version` to `>= 1.89` in its own patch |
 
@@ -503,14 +504,15 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | R1 | `-R` Template decoding, unknown skip, session isolation, sequence gaps | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
 | [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
-| [ ] | **WP1b** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | |
+| [x] | **WP1b** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
 | [ ] | **WP1f** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
-| [x] | **WP4** | Add `ntopng` YANG extension (`extendedVersion`) and `ipfixVersion == 0` wiring | `yang/rsoftflowd.yang`, `src/config/` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
+| [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
+| [ ] | **WP4b** | Select v1 / v5 / ntopng by `ipfixVersion` / `extendedVersion` of `--config` | `src/config/` | |
 | [ ] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
 | [ ] | **WP6** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits) | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
 | [ ] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
@@ -551,14 +553,14 @@ Common rules for every WP:
 
 ### 6.4 WP1b: Make the Preset Cache Layout Behave as the Fixed Flow Table
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `4df50251f245ed3797d8bbc46cbe74a7158b0cbb`
 
 #### Approach Common to WP1b–WP1f
 
 - Every export format tracks flows with `LayoutFlowTable` and the preset Cache Layout. Only the encoder differs.
 - The encoder of `LayoutRun` becomes an `enum` (`Template`: v9 / IPFIX, `Fixed`: v1 / v5, `Ntopng`). The `LayoutExportWorker` of `-M` takes the same `enum`.
 - v1 / v5 / ntopng have no Template. One function turns a `LayoutFlow` into a fixed struct `FlowRecord` (addresses, ports, ToS, TCP flags, octets and packets of both sides, protocol, VLAN, MAC, start and last time), and both encoders use it.
-- v1 / v5 / ntopng work with the preset only. Combining them with a `cacheLayout` of `--config` is an error at startup.
+- Besides `-v` of the command line, the format is selected by the YANG `ipfixVersion` (1 / 5 / 9 / 10) and by `ipfixVersion: 0` with `extendedVersion: "ntopng"` (WP4b). They may be combined with a `cacheLayout`: keys and aggregation follow the `cacheLayout`, and v1 / v5 / ntopng write those of their fixed items that the Layout has, and 0 for the others.
 - New code goes in `src/exporter/fixed.rs` and `src/exporter/record.rs` (`FlowRecord`); `ntopng.rs` is changed to take a `FlowRecord`. This is done before WP2, directly in its destination (`src/exporter/`).
 - softflowd is a past implementation; its undesirable behavior is not copied.
 
@@ -627,15 +629,13 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Status**: `[ ]` / **Commit**: `_______`
 - Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
 - VLAN and MAC are written only with `-T vlan` / `-T ether`.
-- Also do the rest of WP4 here (connect `ipfixVersion: 0` and `extendedVersion: "ntopng"` of `--config` to the ntopng export) and remove the refusal in `unsupported.rs`.
 
 #### Test Method
 
 - d1: build the TLV payload from a `FlowRecord` and from a fixed-table `Flow` with the same contents, and compare byte for byte (IPv4, IPv6, VLAN, MAC, one direction).
 - d2: open a ZMQ receiving socket in the test, process a pcap with `-v ntopng`, and check the number and contents of what arrives (`--features ntopng`).
-- d3: set `extendedVersion` in `--config` and check the output is that of d2.
 - Run `cargo test --features ntopng,softflowd_compat`. Add a CI configuration with `libzmq`.
-- **Acceptance**: d1–d3 pass.
+- **Acceptance**: d1 and d2 pass.
 
 ### 6.7 WP1e: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
 
@@ -652,7 +652,13 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - e2: give the tests a way to use one slot and add two keys: `hash` expires the first; `tree` / `hash-tree` keep two flows.
 - e3: two packets of one key (also in reverse) never expire it with `hash`.
 - e4: all three modes can be set both by `--config` and by `-F`.
-- **Acceptance**: e1–e4 pass.
+- **Acceptance**: e1–e5 pass.
+#### Preallocation of the Flow Table (`flowTableCapacity`)
+
+- `HashMap::with_capacity(n)` allocates room for `n` entries in advance. It is not a limit (the map grows beyond it); the limit of flows stays `maxFlows`.
+- Add `leaf flowTableCapacity` (`uint32`, units flows, range 0 to $2^{24}$) to the Cache in `yang/rsoftflowd.yang`. Omitted or 0 preallocates nothing (today’s behavior).
+- The table keeps the default hasher of the `std` `HashMap` (SipHash with random keys), which resists collision attacks. The `FlowBuildHasher` of the fixed table is not used.
+- e5: with `flowTableCapacity`, `capacity()` is at least that value and more flows than that can be added. A value out of range is an error at startup.
 
 ### 6.8 WP1f: Switch Over and Isolate the Fixed Flow Table
 
@@ -684,7 +690,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - Fetch `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`), run `python3 scripts/gen_ie_table.py ipfix.xml`, inspect diffs against `2019-07-25`, and run `cargo test`.
 - **Acceptance**: the `updated` date at the top of `src/ie/table.rs` is `2026-12-01`, and all tests pass.
 
-### 6.11 WP4: `ntopng` YANG Extension (`extendedVersion`)
+### 6.11 WP4a: `ntopng` YANG Extension (`extendedVersion`)
 
 - **Status**: `[x]` / **Commit**: `a0606bea311e7e85a12dd7600b4e4d40ca790369`
 - **YANG 1.1 constraint (RFC 7950 §7.17)**: `grouping commonExporterParameters` cannot be targeted directly by `augment`. Define `grouping commonExporterExtension` and `augment` all three containers that `use` it (`udpExporter`, `tcpExporter`, `sctpExporter`).
@@ -695,6 +701,16 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Why `when`, not `must`**: `extendedVersion` has a `default`, so a `must` also applies to the default in use and rejects every configuration with `ipfixVersion` 10 (including the omitted one). With `when`, the default is not in use while the condition is false, and only an explicit value is an error.
 - **`when` check in `pyang-rust` (to consider)**: `validate()` does not check `when` today, so the check in `apply.rs` above is needed. Consider adding to `pyang-rust` a `when` check limited to the form `../sibling-leaf = constant`, not the whole of XPath (an omitted sibling is evaluated with its `default`; unsupported expressions stay in the "not checked" list).
 - **Acceptance**: `generated.rs` is generated without errors. Unit tests pass showing that `ipfixVersion: 0` with `extendedVersion` omitted or `"ntopng"` selects ntopng, and that `"unknown"`, or an explicit value with a non-zero `ipfixVersion`, is an error.
+- **Scope of WP4a**: the YANG definition, `when` and the regenerated `generated.rs` (done). The check in `apply.rs` above and the connection to the export are WP4b.
+
+#### WP4b: Select v1 / v5 / ntopng with `--config`
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Requires WP1c and WP1d.
+- `ipfixVersion` 1 / 5 exports NetFlow v1 / v5; 0 with `extendedVersion` `"ntopng"` (also when omitted) exports ntopng. 9 / 10 are unchanged.
+- An unknown `extendedVersion` with `ipfixVersion` 0, different values among destinations, or ntopng in a build without the `ntopng` feature are errors at startup.
+- Remove the refusal of `extendedVersion` in `unsupported.rs`.
+- **Test**: with `--config`, set 1 / 5 / 0, with and without `cacheLayout`, and check what the collector (the ZMQ receiver for ntopng) gets. Test each error above.
 
 ### 6.12 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
 
