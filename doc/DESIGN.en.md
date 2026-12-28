@@ -45,7 +45,7 @@ The goal of `rsoftflowd` is to **implement the RFC 6728 IPFIX/PSAMP Configuratio
 | `maxFlows` behavior (E5) | `timeoutCache` / `naturalCache` proactively expire flows like `softflowd` (`flowEndReason = 5`). When `permanentCache` is full, drop new flows, log once when full, and count drops in stats |
 | IE registry table (F1) | Pre-generate `src/ie/table.rs` from IANA XML using `scripts/gen_ie_table.py` and commit the output (do not generate at build time) |
 | Reduced-size encoding (F3) | Disallowed for `isFlowKey` fields; allowed for non-key integers and `float64` (4 octets) |
-| Counter overflow prevention | Maximum IANA counter width is `uint64`. Store and compare counters internally as `u128`, expiring the flow just before overflowing `octet_limit` / `packet_limit` (improving on `softflowd`'s $2^{31}$ half-counter expiry) |
+| Counter overflow protection | Counters are `uint64`. A flow is expired from the Cache when a counter exceeds a watermark (YANG `counterWatermark`, default 99%) of the limit of its exported field (Section 5.5, WP1b2) |
 | Non-key packet-derived IEs | Except timestamps and counters, export the value from the first packet (per direction in `Bi`) |
 | Packets with missing key values | Not measured in configured Layouts (counted under `Packets not matching the cacheLayout`); only Preset zero-fills missing keys |
 | Biflow orientation | Controlled by `cacheLayout/direction` (default `bidirectional`). Normalize keys by value order for a single lookup, keep `initiator` (first packet's side), and orient forward/reverse at export (Preset keeps side 0) |
@@ -227,7 +227,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | --- | --- | --- | --- |
 | F1 | IE registry table | `src/ie/table.rs` currently `2019-07-25` (460 entries). **Todo**: regenerate from `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`) | Done (update pending) |
 | F2 | `ieName` / `ieId` resolution | `src/cache/layout/compile.rs` | Done |
-| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B); pre-overflow expiry via `u128` (Section 5.5, boundary unit tests) | Done |
+| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B). Expiry before overflow is implemented; expiry by watermark is WP1b2 (Section 5.5) | Partial |
 | F4 | Arbitrary `isFlowKey` | Packets missing a key field are not measured (`not_matching`); Preset zero-fills | Done |
 | F5 | Non-key fields | Counters, timestamps, TCP flags, first-packet values | Done |
 | F6 | Dynamic Template / Data Record generation | IPFIX & NetFlow v9 (v9 timestamps restricted to IE 21/22, Section 5.6); move `cache/layout/export.rs` to `exporter/` | Done (move pending) |
@@ -441,17 +441,21 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 - **Non-key only (`AGGREGATES`)**: `1, 2, 6, 10, 14, 21, 22, 61, 136, 150..=157`. MPLS stack labels (`70..=79`) use 3 octets (`softflowd` compatibility).
 - **Extraction rules**: IPv4/IPv6 IEs require matching IP version; ports (7, 11) require TCP/UDP/DCCP/SCTP (or ICMP when `icmpTypeCodeAsDestinationTransportPort=true`); 180/181 UDP only; 182/183 TCP only; `vlanId` (58) uses innermost tag (0 if untagged); MAC is 0 on non-Ethernet; `fragmentIdentification` (54) is 0 if IPv6 lacks Fragment header.
 
-### 5.5 Counters and Reduced-Size Encoding (`u128` Pre-Overflow Expiry)
+### 5.5 Counters and Reduced-size Encoding (`u64`, Expiry by Watermark)
 
-- Maximum IANA counter width is `uint64` (8 octets).
-- `LayoutFlow` stores `octets: [u128; 2]` and `packets: [u128; 2]` in **`u128`**, preventing Rust overflow even at `u64::MAX`.
-- `Plan::new()` computes `octet_limit` / `packet_limit` from the smallest configured field length (`(1u128 << (8 * length)) - 1`).
-- Pre-addition check (already implemented in `src/cache/layout/table.rs` L287–321):
-  1. Single packet exceeding `octet_limit` (or `packet_limit == 0`) returns `Outcome::TooLarge` (`stats.too_large += 1`).
-  2. If `flow.octets[side] + octets > octet_limit || flow.packets[side] + 1 > packet_limit`, expire the existing flow immediately (`ExpiryReason::OverBytes`, `FLOW_END_REASON_LACK_OF_RESOURCE`) into `pending` and create a new flow for the incoming packet.
-- This improves upon `softflowd`'s $2^{31}$-octet half-counter eviction (byte-exact equivalence tests must stay under $2^{31}$).
+- The widest IANA/IPFIX counter is `uint64` (8 octets). `octets` / `packets` of `LayoutFlow` become **`[u64; 2]`** (`u128` today; changed in WP1b2).
+- The `limit` of a counter comes from the smallest field length of the non-key IE `1` / `2` of the Layout ($2^{8n}-1$ for length `n`).
+- The watermark is `floor((limit + 1) × counterWatermark / 100)`, computed once at startup in `u128`; comparisons at run time are in `u64`.
+- The order of checks:
+  1. A single packet larger than `limit` is `Outcome::TooLarge`.
+  2. If adding would exceed `limit`, expire the flow first and start a new one with this packet (needed for short fields, where 1% is less than a packet).
+  3. If the value after adding exceeds the watermark, expire the flow including this packet (`ExpiryReason::OverBytes`, `flowEndReason` lack of resources).
+- With `counterWatermark: 50`, a 4-octet counter expires above $2^{31}$, as softflowd does. 100 expires only when the limit would be exceeded.
 - The unit tests (`table.rs`) cover the limit of each length from 1 to 8 octets, the counter of the second side in `Bi`, and that a packet that does not fit leaves the existing flow unchanged.
-- Additional `ExpiryQueue<Arc<[u8]>>` rules: `Uni` starts `tcp.fin` grace on its own FIN (`Bi` requires both FINs; RST triggers in either direction); protocol timeouts and per-protocol stats apply only if `protocolIdentifier` is in the Layout.
+- Other expiry rules (`ExpiryQueue<Arc<[u8]>>`, `src/cache/queue.rs`):
+  - In `Uni`, the FIN of one direction starts the `tcp.fin` wait (an RST of either works). `Bi` needs both FINs.
+  - Without `protocolIdentifier` in the key, only the active and general timeouts apply.
+  - Per-protocol statistics are written only when the Layout has `protocolIdentifier`.
 
 ### 5.6 NetFlow v9 Timestamp IEs (Restricted to IE 21/22)
 
@@ -468,9 +472,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 - **Target specification**:
   - Allowed values: **`tree`**, **`hash-tree`** (default), **`hash`** (no `hash+tree` alias).
   - Add `flowLookup` (`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`) to `yang/rsoftflowd.yang` (WP1e).
-  - Implement in `LayoutFlowTable`: `HashTree` (`HashMap`), `Tree` (`BTreeMap`), and `Hash` (`HashMap` + fixed `nbuckets` slot index evicting colliding resident flows to `pending`).
-
----
+  - In `LayoutFlowTable`: reuse the implementation of `src/flow.rs`. The table is a `HashMap` in every mode; they differ in the number of slots (1 for `tree`, at least `max_flows` for `hash-tree`, a power of two of at least twice `max_flows` for `hash`, at most $2^{24}$), and only `hash` expires the resident flow (to `pending`) on a slot collision. The slot comes from the key bytes with the hasher of `src/flow.rs`.
 
 ### 5.8 Audit against RFC 5103 (2026-12-28)
 
@@ -504,7 +506,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | R1 | `-R` Template decoding, unknown skip, session isolation, sequence gaps | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
 | [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
-| [x] | **WP1b** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
+| [x] | **WP1b1** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
+| [ ] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
 | [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
@@ -551,7 +554,7 @@ Common rules for every WP:
 - **Done and remaining**: the fixed-Template NetFlow v9 / IPFIX exporter is now in `src/compat/` (the binary exports v9 / IPFIX from a Cache Layout, so it never reached it). The fixed flow table and its expiry stay in the default build, because NetFlow v1 / v5 (the default) and ntopng still use them. Moving them needs v1 / v5 / ntopng support in the Layout path first.
 - **Remaining work**: WP1b–WP1f (Sections 6.4–6.8) isolate the fixed flow table.
 
-### 6.4 WP1b: Make the Preset Cache Layout Behave as the Fixed Flow Table
+### 6.4 WP1b1: Make the Preset Cache Layout Behave as the Fixed Flow Table
 
 - **Status**: `[x]` / **Commit**: `4df50251f245ed3797d8bbc46cbe74a7158b0cbb`
 
@@ -569,7 +572,7 @@ Common rules for every WP:
 | Item | Decision | Today and change |
 | --- | --- | --- |
 | MPLS labels | Depth and values are part of the key (as the fixed flow table and C) | Not in the preset key. Add hidden keys to the preset only; `--config` follows the keys of its Layout |
-| Large flows | Only when a counter would exceed its limit ($2^{32}-1$ for 4 octets) is the flow sent as it is, and the packet starts a new one. The "over $2^{31}$" of the fixed flow table is not copied | `LayoutFlowTable` counts in `u128` and already does this. No code change; fix it with tests |
+| Large flows | WP1b2 changes this to expiry by watermark (Section 5.5) | As of WP1b1, expired only when the limit would be exceeded |
 | `dump-flows` | The format of the fixed flow table (addresses, ports, TCP flags, flow label, VLAN, MAC) | The preset prints the key in hexadecimal. Use the same format with the preset |
 | `-F hash` | Done in WP1e | ― |
 
@@ -590,6 +593,15 @@ Common: unit tests build `ParsedPacket` in code and fix the clock (`param.adjust
 Run `cargo test`, `cargo test --features softflowd_compat` and `cargo clippy --all-targets -- -D warnings`.
 
 - **Acceptance**: b1–b7 pass. The existing `--config` tests do not change.
+
+#### WP1b2: `u64` Counters and Expiry by Watermark
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Done before WP1c. The checks are specified in Section 5.5.
+- Add `leaf counterWatermark` (`uint8`, range 1 to 100, units percent, `default 99`) to the Cache in `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh`. The preset uses the same default through `*_or_default()`.
+- Update the row of large flows in "Differences from the C version" of `README.md` / `README.ja.md`.
+- **Test**: (g1) 4 octets: a flow exactly at the 99% watermark continues; above it, it is expired including that packet. (g2) With 50, exactly $2^{31}$ continues and $2^{31}+1$ expires. (g3) With 100, expired only when the limit would be exceeded. (g4) No overflow with lengths 1 and 8. (g5) 0 and 101 are errors at startup. Adjust b5 and b6 to this specification.
+- **Acceptance**: g1–g5 pass.
 
 ### 6.5 WP1c: NetFlow v1 / v5 on the Layout Path
 
@@ -644,7 +656,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **`flow_lookup`**:
   - Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh` (no `hash+tree` alias).
   - `tree` and `hash-tree` use Rust’s `HashMap`, which resolves hash collisions internally and never merges different keys, so nothing expires because of a collision.
-  - `hash` has a fixed number of slots (a power of two of at least twice `max_flows`, at most $2^{24}$). When the slot of a new key holds the flow of another key, that flow is expired (reason Collision, `flowEndReason` lack of resources).
+  - `hash` reuses the slots of `src/flow.rs` (Section 5.7). Make the computation of the number of slots a function that both tables use, and give the Layout table a slot table. When the slot of a new key holds the flow of another key, that flow is expired (reason Collision, `flowEndReason` lack of resources).
 
 #### Test Method
 
@@ -652,14 +664,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - e2: give the tests a way to use one slot and add two keys: `hash` expires the first; `tree` / `hash-tree` keep two flows.
 - e3: two packets of one key (also in reverse) never expire it with `hash`.
 - e4: all three modes can be set both by `--config` and by `-F`.
-- **Acceptance**: e1–e5 pass.
-#### Preallocation of the Flow Table (`flowTableCapacity`)
-
-- `HashMap::with_capacity(n)` allocates room for `n` entries in advance. It is not a limit (the map grows beyond it); the limit of flows stays `maxFlows`.
-- Add `leaf flowTableCapacity` (`uint32`, units flows, range 0 to $2^{24}$) to the Cache in `yang/rsoftflowd.yang`. Omitted or 0 preallocates nothing (today’s behavior).
-- The table keeps the default hasher of the `std` `HashMap` (SipHash with random keys), which resists collision attacks. The `FlowBuildHasher` of the fixed table is not used.
-- e5: with `flowTableCapacity`, `capacity()` is at least that value and more flows than that can be added. A value out of range is an error at startup.
-
+- **Acceptance**: e1–e4 pass.
 ### 6.8 WP1f: Switch Over and Isolate the Fixed Flow Table
 
 - **Status**: `[ ]` / **Commit**: `_______`

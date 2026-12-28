@@ -45,7 +45,7 @@ English: [DESIGN.en.md](DESIGN.en.md)
 | `maxFlows`（E5） | `timeoutCache` / `naturalCache` は softflowd 互換の能動的期限切れ（`flowEndReason = 5`）。`permanentCache` 満杯時は新フローを破棄し、ログ（満杯時点で出力）と統計に残す |
 | IE 定義表（F1） | `scripts/gen_ie_table.py` で IANA XML から事前生成し、`src/ie/table.rs` をコミットする（ビルド時生成はしない） |
 | Reduced-size encoding（F3） | `isFlowKey` のフィールドには使わない。キーでない整数および float64→4B では許可する |
-| カウンタのオーバーフロー防止 | 最大カウンタは `uint64`。内部保持・比較は `u128` で行い、オーバーフロー直前（`octet_limit` / `packet_limit` 超過前）に Cache から Expire する（softflowd の $2^{31}$ 半分 expire の改善） |
+| カウンタのオーバーフロー防止 | 内部は `uint64` で保持する。出力フィールド長の上限に対する水準値（YANG `counterWatermark`、既定 99%）を超えたら Cache から Expire する（5.5 節、WP1b2） |
 | キー以外のパケット由来 IE | 時刻とカウンタ以外は、最初のパケットの値を出力する（`Bi` では方向ごとの最初のパケット） |
 | キーの値がないパケット | 設定の Layout では測らず、統計 `Packets not matching the cacheLayout` に数える（Preset のみ互換のため 0 埋め） |
 | Biflow の向き | `cacheLayout/direction`（既定 `bidirectional`）で決める。キャッシュ内は値の大小で正規化して 1 回検索し、`initiator`（最初のパケット側）を保持してエクスポート時に順方向を決める（Preset は従来どおり側 0） |
@@ -229,7 +229,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | --- | --- | --- | --- |
 | F1 | IE の定義表 | `src/ie/table.rs` は現在 `2019-07-25` 版（460 件）。**残務**: `https://www.iana.org/assignments/ipfix/ipfix.xml`（最終更新 **2026-12-01**）で `scripts/gen_ie_table.py` を再実行し更新 | 済（要更新） |
 | F2 | `ieName` / `ieId` の解決 | `src/cache/layout/compile.rs`。名前/番号不一致・未登録・非対応を区別してエラー | 済 |
-| F3 | `ieLength` | Reduced-size encoding（キー以外の整数、float64→4B）。カウンタは内部 `u128` 比較でオーバーフロー前 expire（5.5 節、境界の単体テストあり） | 済 |
+| F3 | `ieLength` | Reduced-size encoding（キー以外の整数、float64→4B）。オーバーフロー前の expire は実装済み。水準値による expire は WP1b2（5.5 節） | 一部 |
 | F4 | `isFlowKey` による任意の FlowKey | 値がないパケットは測らず `not_matching` に計上（Preset のみ 0 埋め） | 済 |
 | F5 | キー以外のフィールド | カウンタ・時刻・TCP フラグ・初回パケット値 | 済 |
 | F6 | Template / Data Record 動的生成 | IPFIX・NetFlow v9 対応（v9 の時刻 IE は 21/22 に限定、5.6 節）。現在 `src/cache/layout/export.rs` にあるため `src/exporter/` へ分離予定 | 済（要分離） |
@@ -445,15 +445,16 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **非キーのみ（`AGGREGATES`）**: `1` (octetDeltaCount), `2` (packetDeltaCount), `6` (tcpControlBits), `10`/`14` (ingress/egressInterface), `21`/`22` (flowEnd/StartSysUpTime), `61` (flowDirection), `136` (flowEndReason), `150〜157` (flowStart/End Seconds/Milliseconds/Microseconds/Nanoseconds)。MPLS ラベル（`70..=79`）は softflowd 互換で固定 3 オクテット。
 - **値取得条件**: IPv4/IPv6 アドレスは該当ファミリのみ。ポート（7, 11）は TCP/UDP/DCCP/SCTP（または `icmpTypeCodeAsDestinationTransportPort=true` 時の ICMP）。180/181 は UDP のみ、182/183 は TCP のみ。`vlanId`（58）は最内層タグ（タグなしは 0）。MAC は非 Ethernet でも 0。`fragmentIdentification`（54）は Fragment ヘッダなしの IPv6 では 0。
 
-### 5.5 カウンタと Reduced-size Encoding（`u128` 保持・オーバーフロー前 Expire）
+### 5.5 カウンタと Reduced-size Encoding（`u64` 保持・水準値で Expire）
 
-- IANA/IPFIX のカウンタ最大幅は `uint64`（8 オクテット）である。
-- `LayoutFlow` の `octets: [u128; 2]`、`packets: [u128; 2]` は **`u128` で保持** する（これにより `u64::MAX` への加算でも Rust 整数オーバーフローを起こさない）。
-- `Plan::new()` が Layout の非キー IE `1` / `2` の最小フィールド長から `octet_limit` / `packet_limit`（`largest(length) = (1u128 << (8 * length)) - 1`）を算出する。
-- パケット加算前の判定（現行 `src/cache/layout/table.rs` L287〜321 で実装済み）:
-  1. 単一パケットが `octets > octet_limit` または `packet_limit == 0` なら `Outcome::TooLarge`（`stats.too_large += 1`）。
-  2. 既存フローへの加算で `flow.octets[side] + octets > octet_limit || flow.packets[side] + 1 > packet_limit` となる場合は、**そのフローを先に Expire（`ExpiryReason::OverBytes`, `FLOW_END_REASON_LACK_OF_RESOURCE`）して `pending` に積み、新しいパケットで新フローを開始する**。
-- これは softflowd の $2^{31}$ オクテット（32bit の半分）で Expire する挙動の改善である。バイト単位の一致テストでは $2^{31}$ 未満のデータを用いる。
+- IANA/IPFIX のカウンタ最大幅は `uint64`（8 オクテット）である。`LayoutFlow` の `octets` / `packets` は **`[u64; 2]`** にする（現在は `u128`。WP1b2 で変更する）。
+- カウンタごとの上限 `limit` は、Layout の非キー IE `1` / `2` の最小フィールド長から求める（長さ `n` なら $2^{8n}-1$）。
+- 水準値は `floor((limit + 1) × counterWatermark / 100)` とする。起動時に 1 回だけ `u128` で計算し、実行時の比較は `u64` で行う。
+- 判定は次の順とする。
+  1. 単一パケットが `limit` を超える場合は `Outcome::TooLarge`。
+  2. 加算すると `limit` を超える場合は、そのフローを先に Expire し、このパケットから新しいフローを始める（短いフィールド長では 1% の余裕が 1 パケットより小さいので必要）。
+  3. 加算後の値が水準値を超えた場合は、このパケットを含めてフローを Expire する（`ExpiryReason::OverBytes`、`flowEndReason` は lack of resources）。
+- `counterWatermark: 50` で 4 オクテットのカウンタは「$2^{31}$ 超で Expire」となり、softflowd と同じになる。100 は上限を超えるときだけ Expire する。
 - 単体テスト（`table.rs`）は、1〜8 オクテットの各長の境界、`Bi` の 2 番目の側のカウンタ、収まらないパケットが既存フローを変えないことを含む。
 - 期限切れのその他規則（`ExpiryQueue<Arc<[u8]>>`、`src/cache/queue.rs`）:
   - `Uni` の FIN は自方向の FIN で `tcp.fin` 待ちに入る（RST はどちらでも有効）。`Bi` は両方向 FIN。
@@ -475,13 +476,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   - **今の Layout 実装（`src/cache/layout/table.rs`）**: `flows: HashMap<Arc<[u8]>, LayoutFlow>` **のみ** で実装されており、`FlowLookupMode` は未対応。`src/config/apply.rs` の `check_layout()`（L148〜153）で `--flow-lookup` は警告を出して無視されている。
 - **今後の仕様**:
   - 選択肢は **`tree`**, **`hash-tree`**（default）, **`hash`** のみとする（`hash+tree` のエイリアスは不要）。
-  - YANG モデル: `yang/rsoftflowd.yang` に `flowLookup`（`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`）を追加する（WP7）。
-  - `LayoutFlowTable` への実装方針:
-    - `HashTree`（既定）: `HashMap<Arc<[u8]>, LayoutFlow>` を使用（Rust では衝突時も安全に全フロー保持）。
-    - `Tree`: `BTreeMap<Arc<[u8]>, LayoutFlow>` を使用（辞書順管理）。
-    - `Hash`: `nbuckets`（`max_flows * 2` を 2 のべき乗に切り上げ、上限 `1 << 24`）の固定スロット `HashMap<u32, Arc<[u8]>>` を併用し、スロット衝突時に常駐フローを Expire（`pending` へ退避）する。
-
----
+  - YANG モデル: `yang/rsoftflowd.yang` に `flowLookup`（`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`）を追加する（WP1e）。
+  - `LayoutFlowTable` への実装方針: `src/flow.rs` の実装を流用する。本体の表はどのモードも `HashMap` で、違いはスロット数（`tree` は 1、`hash-tree` は `max_flows` 以上、`hash` は `max_flows` の 2 倍以上の 2 のべき乗、上限 $2^{24}$）と、`hash` だけがスロット衝突で先のフローを Expire（`pending` へ退避）することである。スロット番号はキーのバイト列から `src/flow.rs` と同じハッシャで求める。
 
 ### 5.8 RFC 5103 との照合結果（2026-12-28）
 
@@ -515,7 +511,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | R1 | `-R` Template 解釈・未知スキップ・セッション区別・連番飛び記録 | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
 | [x] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
-| [x] | **WP1b** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
+| [x] | **WP1b1** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
+| [ ] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
 | [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
@@ -567,7 +564,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **実施内容と残り**: 固定 Template の NetFlow v9 / IPFIX エクスポータを `src/compat/` に移した（バイナリは v9 / IPFIX を Cache Layout で出力するため到達しない）。固定フローテーブルと期限切れ処理は、NetFlow v1 / v5（既定）と ntopng がまだ使うため、既定ビルドに残す。これらを移すには、先に Layout 経路の v1 / v5 / ntopng 対応が必要である。
 - **残りの作業**: 固定フローテーブルの隔離は WP1b〜WP1f（6.4〜6.8 節）で行う。
 
-### 6.4 WP1b: Preset の Cache Layout を固定フローテーブルと同じ挙動にする
+### 6.4 WP1b1: Preset の Cache Layout を固定フローテーブルと同じ挙動にする
 
 - **状態**: `[x]` / **Commit**: `4df50251f245ed3797d8bbc46cbe74a7158b0cbb`
 
@@ -585,7 +582,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | 項目 | 方針 | 現状と対応 |
 | --- | --- | --- |
 | MPLS ラベル | ラベルの段数と値をキーにする（固定フローテーブル・C 版と同じ） | Preset はキーにしていない。出力しない内部キーを Preset にだけ追加する。`--config` は Layout のキー指定に従う |
-| 大きいフロー | カウンタの上限（4 オクテットなら $2^{32}-1$）を超えるときだけ、超える前の内容を送出し、そのパケットから新しいフローを始める。固定フローテーブルの「$2^{31}$ 超」には合わせない | `LayoutFlowTable` は `u128` で数え、この挙動である。コードは変えず、テストで固定する |
+| 大きいフロー | WP1b2 で水準値による Expire にする（5.5 節） | WP1b1 の時点では、上限を超えるときだけ Expire する |
 | `dump-flows` | 固定フローテーブルと同じ書式（アドレス、ポート、TCP フラグ、flow label、VLAN、MAC） | Preset はキーを 16 進で表示している。Preset では同じ書式にする |
 | `-F hash` | WP1e で対応する | ― |
 
@@ -606,6 +603,15 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 実行: `cargo test`、`cargo test --features softflowd_compat`、`cargo clippy --all-targets -- -D warnings`。
 
 - **受け入れ条件**: b1〜b7 が通る。`--config` の既存テストは変わらない。
+
+#### WP1b2: カウンタの `u64` 化と水準値による Expire
+
+- **状態**: `[ ]` / **Commit**: `_______`
+- WP1c より先に実施する。判定の仕様は 5.5 節。
+- `yang/rsoftflowd.yang` の Cache に `leaf counterWatermark`（`uint8`、範囲 1〜100、単位 percent、`default 99`）を追加し、`scripts/gen_config.sh` で再生成する。Preset も `*_or_default()` でこの既定値を使う。
+- `README.md` / `README.ja.md` の「C 版との違い」の大きいフローの行を更新する。
+- **テスト**: (g1) 4 オクテットで、99% の水準値ちょうどは継続し、超えたパケットを含めて Expire する。(g2) 50 で $2^{31}$ ちょうどは継続し、$2^{31}+1$ で Expire する。(g3) 100 では上限を超えるときだけ Expire する。(g4) 長さ 1 と 8 でオーバーフローしない。(g5) 0 と 101 は起動エラー。b5 と b6 はこの仕様に合わせて直す。
+- **受け入れ条件**: g1〜g5 が通る。
 
 ### 6.5 WP1c: Layout 経路の NetFlow v1 / v5 出力
 
@@ -660,7 +666,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **`flow_lookup`**:
   - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。
   - `tree` と `hash-tree` は Rust の `HashMap` を使う。`HashMap` はハッシュ値の衝突を内部で解決し、別のキーが同じフローになることはないので、衝突による期限切れはない。
-  - `hash` は固定数のスロット（`max_flows` の 2 倍以上の 2 のべき乗、上限 $2^{24}$）を持つ。新しいキーのスロットに別のキーのフローがあれば、そのフローを期限切れにする（理由は Collision、`flowEndReason` は lack of resources）。
+  - `hash` は `src/flow.rs` のスロット方式を流用する（5.7 節）。スロット数の計算を両方の表から使える関数にし、Layout の表にもスロット表を持たせる。新しいキーのスロットに別のキーのフローがあれば、そのフローを期限切れにする（理由は Collision、`flowEndReason` は lack of resources）。
 
 #### テスト方法
 
@@ -668,14 +674,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - e2: スロット数を 1 にできるテスト用の入口を作り、異なる 2 キーを入れる。`hash` は 1 件目が期限切れになり、`tree` / `hash-tree` は 2 フローになる。
 - e3: 同じキー（逆方向を含む）の 2 パケットは、`hash` でも期限切れにならない。
 - e4: 3 モードが `--config` と `-F` の両方で指定できる。
-- **受け入れ条件**: e1〜e5 が通る。
-#### フローテーブルの事前確保（`flowTableCapacity`）
-
-- `HashMap::with_capacity(n)` で、`n` 件分をあらかじめ確保できる。これは上限ではなく（超えると自動で拡張する）、フロー数の上限は `maxFlows` のままである。
-- `yang/rsoftflowd.yang` の Cache に `leaf flowTableCapacity`（`uint32`、単位 flows、範囲 0〜$2^{24}$）を追加する。省略時と 0 は事前確保しない（現在の動作）。
-- テーブルは `std` の `HashMap` の既定のハッシャ（ランダムキーの SipHash）を使い続け、衝突攻撃への耐性を保つ。固定テーブルの `FlowBuildHasher` は使わない。
-- e5: `flowTableCapacity` を指定すると `capacity()` が指定値以上になり、指定値を超える数のフローも登録できる。範囲外の値は起動エラーになる。
-
+- **受け入れ条件**: e1〜e4 が通る。
 ### 6.8 WP1f: 切り替えと固定フローテーブルの隔離
 
 - **状態**: `[ ]` / **Commit**: `_______`
@@ -843,7 +842,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **内容**:
   - 将来的な XDP (`aya`) を用いたカーネル内パケット処理加速を見据え、`filterMatch` の IE を BPF 式（libpcap フィルタコンパイル等）に頼らず直接取り出す仕組み（`matches_direct`）の構造を維持・考慮する。
   - 現状の `parse_packet` 依存のままで問題なく、無理に BPF の制約と動作を合わせる必要はない。
-- 前提は WP7、WP15、WP16、WP17。
+- 前提は WP1b、WP1c、WP1d、WP1e。
 - `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
 - `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。
 - 旧経路との比較テストは `softflowd_compat` に残す。
