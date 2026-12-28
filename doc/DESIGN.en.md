@@ -552,55 +552,123 @@ Common rules for every WP:
 ### 6.4 WP1b: Make the Preset Cache Layout Behave as the Fixed Flow Table
 
 - **Status**: `[ ]` / **Commit**: `_______`
-- **Approach**:
-  - Every export format tracks flows with `LayoutFlowTable` and the preset Cache Layout. Only the encoder differs.
-  - The encoder of `LayoutRun` becomes an `enum` (`Template`: v9 / IPFIX, `Fixed`: v1 / v5, `Ntopng`). The `LayoutExportWorker` of `-M` takes the same `enum`.
-  - v1 / v5 / ntopng have no Template. One function turns the key bytes and `first` of a `LayoutFlow` into a fixed struct `FlowRecord` (addresses, ports, ToS, TCP flags, octets and packets of both sides, protocol, VLAN, MAC, start and last time), and both encoders use it. The places are computed once from the Layout at startup.
-  - v1 / v5 / ntopng work with the preset only. Combining them with a `cacheLayout` of `--config` is an error at startup.
-  - New code goes in `src/exporter/fixed.rs` and `src/exporter/record.rs` (`FlowRecord`); `ntopng.rs` is changed to take a `FlowRecord`. Start after WP2 to avoid conflicts with its moves.
-- **WP1b Details**:
-  These differences exist in today's v9 / IPFIX (preset) too, so fix them first.
 
-  | Item | Fixed flow table (as C) | Preset today | Change | How it was checked |
-  | --- | --- | --- | --- | --- |
-  | MPLS labels | Depth and values are part of the key | Not in the key (two flows that differ only in labels become one) | Add a hidden key that is not exported (as the hidden `ipVersion` key) | Run with a pcap on 2026-12-28 (v5: 2 flows, v9 / IPFIX: 1) |
-  | Large flows | Expired when a side exceeds $2^{31}$, including that packet | Expired just before 32 bits overflow; a new flow starts | A threshold for the preset only; `--config` is unchanged | Code |
-  | `-F hash` | Expiry on a slot collision | `-F` is ignored | `flowLookup` of WP1e (prerequisite of WP1f) | Code |
-  | `dump-flows` | Formatted addresses and ports | The key in hexadecimal | The same format with the preset | Code |
+#### Approach Common to WP1b–WP1f
 
-- **Acceptance**: tests pass showing the same results as the fixed flow table for MPLS, over $2^{31}$ and `dump-flows`. The existing `--config` tests do not change.
+- Every export format tracks flows with `LayoutFlowTable` and the preset Cache Layout. Only the encoder differs.
+- The encoder of `LayoutRun` becomes an `enum` (`Template`: v9 / IPFIX, `Fixed`: v1 / v5, `Ntopng`). The `LayoutExportWorker` of `-M` takes the same `enum`.
+- v1 / v5 / ntopng have no Template. One function turns a `LayoutFlow` into a fixed struct `FlowRecord` (addresses, ports, ToS, TCP flags, octets and packets of both sides, protocol, VLAN, MAC, start and last time), and both encoders use it.
+- v1 / v5 / ntopng work with the preset only. Combining them with a `cacheLayout` of `--config` is an error at startup.
+- New code goes in `src/exporter/fixed.rs` and `src/exporter/record.rs` (`FlowRecord`); `ntopng.rs` is changed to take a `FlowRecord`. This is done before WP2, directly in its destination (`src/exporter/`).
+- softflowd is a past implementation; its undesirable behavior is not copied.
+
+#### Changes
+
+| Item | Decision | Today and change |
+| --- | --- | --- |
+| MPLS labels | Depth and values are part of the key (as the fixed flow table and C) | Not in the preset key. Add hidden keys to the preset only; `--config` follows the keys of its Layout |
+| Large flows | Only when a counter would exceed its limit ($2^{32}-1$ for 4 octets) is the flow sent as it is, and the packet starts a new one. The "over $2^{31}$" of the fixed flow table is not copied | `LayoutFlowTable` counts in `u128` and already does this. No code change; fix it with tests |
+| `dump-flows` | The format of the fixed flow table (addresses, ports, TCP flags, flow label, VLAN, MAC) | The preset prints the key in hexadecimal. Use the same format with the preset |
+| `-F hash` | Done in WP1e | ― |
+
+#### Test Method
+
+Common: unit tests build `ParsedPacket` in code and fix the clock (`param.adjust_time` and `last_packet_time`). The binary is checked by reading a pcap with `-r` and comparing the statistics of `-d` (`Flows expired`, `flows exported`).
+
+| # | Target | Input | Expected |
+| --- | --- | --- | --- |
+| b1 | MPLS value | Two packets of one 5-tuple with labels 100 and 200 | 2 flows |
+| b2 | MPLS depth | No label, one label, two labels | 3 flows |
+| b3 | MPLS reverse | Both directions with the same label | 1 flow, one packet on each side |
+| b4 | No effect on `--config` | b1 with a Layout that has no MPLS key | 1 flow |
+| b5 | Over $2^{31}$ | Octets above $2^{31}$, then one packet | Not expired |
+| b6 | Limit $2^{32}-1$ | A packet that reaches exactly $2^{32}-1$, then one more | The first stays in the flow; the second expires it and the new flow counts that packet only |
+| b7 | `dump-flows` format | IPv4 both directions, IPv6 with a flow label, ICMP, `-T ether` | The same text as `render_dump_flows()` of the fixed flow table (except the seconds of `expires_in`) |
+
+Run `cargo test`, `cargo test --features softflowd_compat` and `cargo clippy --all-targets -- -D warnings`.
+
+- **Acceptance**: b1–b7 pass. The existing `--config` tests do not change.
 
 ### 6.5 WP1c: NetFlow v1 / v5 on the Layout Path
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Share `export_build_flow_header()` for the header (`flow_sequence` of v5 is `flows_exported`, sampling is `0x4000 | rate`).
-- IPv6 flows are not exported. One record for each direction that has packets; at most 24 records for v1 and 30 for v5.
-- `nextHop`, AS and masks are 0. Forward is the side with the lower value (`Orientation::LowerSide`).
-- Count `records_sent`, `flows_exported`, `flows_dropped` and `packets_sent` as `export_fixed.rs` does, and choose destinations for `-l` the same way.
-- **Acceptance**: with `--features softflowd_compat`, tests show that v1 / v5 messages are byte-for-byte those of the old path (with a fixed clock; including each `-T` level, `-H`, `-s`, VLAN, MPLS, ICMP, one direction only and splitting at the record limit). The results of `tools/softflowd_test_parity.py` of the softflowd repository do not change.
+- IPv6 flows are not exported. One record for each direction that has packets. `nextHop`, AS and masks are 0.
+- **Record limit**: the standard 24 (v1) and 30 (v5) are the default with the preset (30 v5 records are 1464 octets, above the IPFIX default payload of 1428, which does not apply to v1 / v5 by default). Only when `--max-l4-payload-size` is given is the limit cut to `min(standard, floor((size - header) / 48))`, at least 1. The header is 16 octets for v1 and 24 for v5.
+- Byte-for-byte equality with the old path is not required: a collector must get the same flow information.
+- Count `records_sent`, `flows_exported`, `flows_dropped` and `packets_sent`; choose destinations for `-l` as `export_fixed.rs` does.
+
+#### Test Method
+
+An integration test with `--features softflowd_compat` feeds the same pcap (made in code) to the old and the new path. The datagrams are read with the decoder of `src/collector.rs`, normalized and compared.
+
+- Compared: addresses, ports, protocol, ToS, TCP flags, octets, packets, start and end time, input and output interface.
+- Not compared: how records are split into messages, their order, header time and sequence.
+- Normalization: sort records by (addresses, ports, protocol, start time).
+
+| # | Input / condition | Check |
+| --- | --- | --- |
+| c1 | TCP / UDP, both directions and one direction | The sets of records are equal |
+| c2 | ICMP | type / code are in the destination port and equal |
+| c3 | Each `-T` level, VLAN, MPLS, `-H` | Equal (with MPLS, the record counts too) |
+| c4 | IPv4 and IPv6 mixed | IPv6 is not exported; IPv4 is equal |
+| c5 | 70 flows | At most 24 (v1) or 30 (v5) per datagram; the totals are equal |
+| c6 | `--max-l4-payload-size 512` | At most 10 per datagram for both ((512 - header) / 48); the totals are equal |
+| c7 | `-s 10` (v5) | The sampling field is `0x400a` |
+| c8 | Two exports | `flow_sequence` of the second is the number of flows exported before |
+| c9 | `-l` with two destinations | Every record arrives once |
+
+Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (and `-v 5`), and check the counts and values it shows.
+
+- **Acceptance**: c1–c9 pass.
 
 ### 6.6 WP1d: ntopng on the Layout Path
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
 - VLAN and MAC are written only with `-T vlan` / `-T ether`.
-- **Acceptance**: the TLV payload of the same flows is byte-for-byte that of the old path (`--features ntopng,softflowd_compat`). Add a CI configuration with `libzmq`.
+- Also do the rest of WP4 here (connect `ipfixVersion: 0` and `extendedVersion: "ntopng"` of `--config` to the ntopng export) and remove the refusal in `unsupported.rs`.
+
+#### Test Method
+
+- d1: build the TLV payload from a `FlowRecord` and from a fixed-table `Flow` with the same contents, and compare byte for byte (IPv4, IPv6, VLAN, MAC, one direction).
+- d2: open a ZMQ receiving socket in the test, process a pcap with `-v ntopng`, and check the number and contents of what arrives (`--features ntopng`).
+- d3: set `extendedVersion` in `--config` and check the output is that of d2.
+- Run `cargo test --features ntopng,softflowd_compat`. Add a CI configuration with `libzmq`.
+- **Acceptance**: d1–d3 pass.
 
 ### 6.7 WP1e: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
 
 - **Status**: `[ ]` / **Commit**: `_______`
-- Add test confirming `--config` NetFlow v9 Layouts with IE `150..=157` fail cleanly (only `21/22` permitted).
-- Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang`, implement all three modes in `LayoutFlowTable`, and remove the ignore warning in `apply.rs`.
-- **Acceptance**: each of the three `flow_lookup` modes works both with `--config` and with the preset, and the test of expiry on a `Hash` slot collision passes.
+- Fix with a test that `--config` with `ipfixVersion: 9` and IE `150..=157` is an error at startup (Section 5.6).
+- **`flow_lookup`**:
+  - Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh` (no `hash+tree` alias).
+  - `tree` and `hash-tree` use Rust’s `HashMap`, which resolves hash collisions internally and never merges different keys, so nothing expires because of a collision.
+  - `hash` has a fixed number of slots (a power of two of at least twice `max_flows`, at most $2^{24}$). When the slot of a new key holds the flow of another key, that flow is expired (reason Collision, `flowEndReason` lack of resources).
+
+#### Test Method
+
+- e1: `ipfixVersion: 9` with each of IE 150–157 fails at startup; IE 21 / 22 succeed.
+- e2: give the tests a way to use one slot and add two keys: `hash` expires the first; `tree` / `hash-tree` keep two flows.
+- e3: two packets of one key (also in reverse) never expire it with `hash`.
+- e4: all three modes can be set both by `--config` and by `-F`.
+- **Acceptance**: e1–e4 pass.
 
 ### 6.8 WP1f: Switch Over and Isolate the Fixed Flow Table
 
 - **Status**: `[ ]` / **Commit**: `_______`
-- Requires WP1e, WP1b, WP1c and WP1d.
+- Requires WP1b–WP1e.
 - `rsoftflowd` always creates a `LayoutRun`; remove `Option<LayoutRun>` and its `None` branches.
 - Separate `FlowTrackParameters` from `FlowTracker`, then move `FlowTracker`, the fixed-table parts of `expire.rs`, `export_fixed.rs` and `send_flows()` to `src/compat/`.
 - Keep the comparison tests under `softflowd_compat`.
-- **Acceptance**: `cargo test` and `cargo test --features softflowd_compat` pass without warnings, and the results of `tools/softflowd_test_parity.py` of the softflowd repository do not change. Compare memory use and time before and after, and record the results.
+
+#### Test Method
+
+- f1: run `cargo test` and `cargo test --features softflowd_compat`.
+- f2: process a pcap with each of `-v 1 / 5 / 9 / 10 / psamp / ntopng`, before and after, and compare what a collector gets, normalized as in c. Record intended differences (the $2^{31}$ handling).
+- f3: check the control socket (`statistics`, `dump-flows`, `delete-all`, `shutdown`) and `-M`.
+- f4: with a large pcap, compare run time (median of three) and maximum resident memory (`/usr/bin/time -v`) before and after, and record them.
+- **Acceptance**: f1 passes without warnings; f2 and f3 show no unintended difference.
 
 ### 6.9 WP2: Directory Separation per RFC 6728 UML
 

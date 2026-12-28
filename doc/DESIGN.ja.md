@@ -568,57 +568,123 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 ### 6.4 WP1b: Preset の Cache Layout を固定フローテーブルと同じ挙動にする
 
 - **状態**: `[ ]` / **Commit**: `_______`
-- **方針**:
-  - フローの追跡は、すべての出力形式で `LayoutFlowTable` と Preset の Cache Layout を使う。違いは Encoder だけにする。
-  - `LayoutRun` の Encoder を `enum`（`Template`: v9 / IPFIX、`Fixed`: v1 / v5、`Ntopng`）にする。`-M` の `LayoutExportWorker` も同じ `enum` を受け取る。
-  - v1 / v5 / ntopng は Template を持たないので、`LayoutFlow` のキーのバイト列と `first` から固定の構造体 `FlowRecord`（両側のアドレス、ポート、ToS、TCP フラグ、オクテット、パケット、プロトコル、VLAN、MAC、開始・最終時刻）を取り出す関数を 1 つ作り、両方の Encoder が使う。取り出す位置は Layout から起動時に 1 回だけ計算する。
-  - v1 / v5 / ntopng は Preset だけで使える。`--config` の `cacheLayout` と組み合わせた指定は、起動時にエラーにする。
-  - 新しいコードは `src/exporter/fixed.rs`、`src/exporter/record.rs`（`FlowRecord`）に置き、`ntopng.rs` は `FlowRecord` を受け取るように変える。WP2 の移動と衝突しないように、WP2 の後に着手する。
-- **WP1b 詳細**:
-  現在の v9 / IPFIX（Preset）にもある差なので、最初に直す。
 
-  | 項目 | 固定フローテーブル（C 版と同じ） | Preset の現状 | 対応 | 確認方法 |
-  | --- | --- | --- | --- | --- |
-  | MPLS ラベル | ラベルの段数と値がキー | キーでない（ラベルだけ違う 2 フローが 1 件になる） | 出力しない内部キーに追加（`ipVersion` の内部キーと同じ扱い） | 2026-12-28 に pcap で実行して確認（v5: 2 件、v9 / IPFIX: 1 件） |
-  | 大きいフロー | 片側が $2^{31}$ を超えたら、そのパケットを含めて期限切れ | 32 bit を超える直前に期限切れにし、次のフローを作る | Preset 専用のしきい値を追加。`--config` の挙動は変えない | コード |
-  | `-F hash` | スロット衝突で期限切れ | `-F` を無視 | WP1e の `flowLookup` で対応（WP1f の前提） | コード |
-  | `dump-flows` | アドレスとポートを整形して表示 | キーを 16 進で表示 | Preset では同じ書式にする | コード |
+#### WP1b〜WP1f 共通の方針
 
-- **受け入れ条件**: MPLS、$2^{31}$ 超、`dump-flows` について、固定フローテーブルと同じ結果になるテストが通る。`--config` の既存テストは変わらない。
+- フローの追跡は、すべての出力形式で `LayoutFlowTable` と Preset の Cache Layout を使う。違いは Encoder だけにする。
+- `LayoutRun` の Encoder を `enum`（`Template`: v9 / IPFIX、`Fixed`: v1 / v5、`Ntopng`）にする。`-M` の `LayoutExportWorker` も同じ `enum` を受け取る。
+- v1 / v5 / ntopng は Template を持たないので、`LayoutFlow` から固定の構造体 `FlowRecord`（両側のアドレス、ポート、ToS、TCP フラグ、オクテット、パケット、プロトコル、VLAN、MAC、開始・最終時刻）を取り出す関数を 1 つ作り、両方の Encoder が使う。
+- v1 / v5 / ntopng は Preset だけで使える。`--config` の `cacheLayout` と組み合わせた指定は、起動時にエラーにする。
+- 新しいコードは `src/exporter/fixed.rs`、`src/exporter/record.rs`（`FlowRecord`）に置き、`ntopng.rs` は `FlowRecord` を受け取るように変える。WP2 より先に実施し、WP2 の移動先（`src/exporter/`）に最初から置く。
+- softflowd は過去の実装なので、好ましくない挙動までは合わせない。
+
+#### 変更内容
+
+| 項目 | 方針 | 現状と対応 |
+| --- | --- | --- |
+| MPLS ラベル | ラベルの段数と値をキーにする（固定フローテーブル・C 版と同じ） | Preset はキーにしていない。出力しない内部キーを Preset にだけ追加する。`--config` は Layout のキー指定に従う |
+| 大きいフロー | カウンタの上限（4 オクテットなら $2^{32}-1$）を超えるときだけ、超える前の内容を送出し、そのパケットから新しいフローを始める。固定フローテーブルの「$2^{31}$ 超」には合わせない | `LayoutFlowTable` は `u128` で数え、この挙動である。コードは変えず、テストで固定する |
+| `dump-flows` | 固定フローテーブルと同じ書式（アドレス、ポート、TCP フラグ、flow label、VLAN、MAC） | Preset はキーを 16 進で表示している。Preset では同じ書式にする |
+| `-F hash` | WP1e で対応する | ― |
+
+#### テスト方法
+
+共通: 単体テストは `ParsedPacket` をコードで作り、時刻を固定して（`param.adjust_time` と `last_packet_time`）実行する。バイナリの確認は、pcap を `-r` で読み、`-d` の統計（`Flows expired`、`flows exported`）を比べる。
+
+| # | 対象 | 入力 | 期待する結果 |
+| --- | --- | --- | --- |
+| b1 | MPLS の値 | 同じ 5-tuple で、ラベル 100 と 200 の 2 パケット | 2 フロー |
+| b2 | MPLS の段数 | ラベルなし、1 段、2 段 | 3 フロー |
+| b3 | MPLS の逆方向 | 同じラベルの往復 | 1 フロー、両側に 1 パケット |
+| b4 | `--config` への非影響 | MPLS をキーにしない Layout で b1 | 1 フロー |
+| b5 | $2^{31}$ 超 | オクテットのカウンタを $2^{31}$ 超にして 1 パケット追加 | 期限切れにならない |
+| b6 | $2^{32}-1$ の境界 | ちょうど $2^{32}-1$ になるパケット、次の 1 パケット | 1 件目は同じフロー。2 件目で期限切れになり、新しいフローは 2 件目だけを数える |
+| b7 | `dump-flows` の書式 | IPv4 の往復、IPv6（flow label あり）、ICMP、`-T ether` | 固定フローテーブルの `render_dump_flows()` と同じ文字列（`expires_in` の秒数を除く） |
+
+実行: `cargo test`、`cargo test --features softflowd_compat`、`cargo clippy --all-targets -- -D warnings`。
+
+- **受け入れ条件**: b1〜b7 が通る。`--config` の既存テストは変わらない。
 
 ### 6.5 WP1c: Layout 経路の NetFlow v1 / v5 出力
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - ヘッダは `export_build_flow_header()` を共用する（v5 の `flow_sequence` は `flows_exported`、sampling は `0x4000 | rate`）。
-- IPv6 のフローは出力しない。パケットのある方向ごとに 1 レコードとする。上限は v1 が 24、v5 が 30 レコード。
-- `nextHop`、AS、mask は 0。順方向は値の小さい側（`Orientation::LowerSide`）とする。
-- `records_sent`、`flows_exported`、`flows_dropped`、`packets_sent` の数え方は `export_fixed.rs` と同じにする。`-l` の宛先選択も同じにする。
-- **受け入れ条件**: `--features softflowd_compat` のテストで、v1 / v5 のメッセージが旧経路とバイト単位で一致する（時刻を固定し、`-T` の各レベル、`-H`、`-s`、VLAN、MPLS、ICMP、片方向、上限による分割を含む）。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。
+- IPv6 のフローは出力しない。パケットのある方向ごとに 1 レコードとする。`nextHop`、AS、mask は 0。
+- **レコード数の上限**: 規定値は v1 が 24、v5 が 30 で、Preset の既定ではこの値を使う（v5 の 30 件は 1464 オクテットで、IPFIX の既定のペイロード長 1428 を超えるが、v1 / v5 の既定には適用しない）。`--max-l4-payload-size` を指定したときだけ、`min(規定値, floor((指定値 - ヘッダ長) / 48))`（最小 1）に切り詰める。ヘッダ長は v1 が 16、v5 が 24。
+- 旧経路とのバイト単位の一致は求めない。コレクタで受けて、同じフロー情報になればよい。
+- `records_sent`、`flows_exported`、`flows_dropped`、`packets_sent` を数える。`-l` の宛先選択は `export_fixed.rs` と同じにする。
+
+#### テスト方法
+
+`--features softflowd_compat` の結合テストで、同じ pcap（コードで生成）を旧経路と新経路に通す。出力したデータグラムを `src/collector.rs` のデコーダで読み、次のように正規化して比べる。
+
+- 比べる項目: アドレス、ポート、プロトコル、ToS、TCP フラグ、オクテット、パケット、開始・終了時刻、入力・出力インターフェース。
+- 比べない項目: メッセージの区切り方、レコードの順序、ヘッダの時刻と連番。
+- 正規化: レコードを（アドレス、ポート、プロトコル、開始時刻）で並べ替える。
+
+| # | 入力・条件 | 確認すること |
+| --- | --- | --- |
+| c1 | TCP / UDP の往復と片方向 | レコードの集合が一致する |
+| c2 | ICMP | type / code が宛先ポートに入り、一致する |
+| c3 | `-T` の各レベル、VLAN、MPLS、`-H` | 一致する（MPLS はレコード数も一致する） |
+| c4 | IPv4 と IPv6 の混在 | IPv6 は出力されず、IPv4 は一致する |
+| c5 | 70 フロー | 1 データグラムは v1 が 24 件以下、v5 が 30 件以下で、合計が一致する |
+| c6 | `--max-l4-payload-size 512` | v1 / v5 とも 10 件以下（(512 - ヘッダ長) / 48）で、合計が一致する |
+| c7 | `-s 10`（v5） | ヘッダの sampling が `0x400a` |
+| c8 | 2 回に分けた送出 | 2 通目の `flow_sequence` が、それまでの送出フロー数になる |
+| c9 | `-l` で 2 宛先 | 全レコードが欠けも重複もなく届く |
+
+手動確認: `rsoftflowd-collector` を起動し、`rsoftflowd -r sample.pcap -v 1`（および `-v 5`）の出力を表示して、件数と値を確認する。
+
+- **受け入れ条件**: c1〜c9 が通る。
 
 ### 6.6 WP1d: Layout 経路の ntopng 出力
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
 - VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
-- **受け入れ条件**: 同じフローから作る TLV ペイロードが、旧経路とバイト単位で一致する（`--features ntopng,softflowd_compat`）。CI に `libzmq` のある構成を追加する。
+- WP4 の残り（`--config` の `ipfixVersion: 0` と `extendedVersion: "ntopng"` を ntopng 出力につなぐ）もここで行い、`unsupported.rs` の拒否を外す。
+
+#### テスト方法
+
+- d1: `FlowRecord` と、同じ内容の固定テーブルの `Flow` から TLV ペイロードを作り、バイト単位で比べる（IPv4、IPv6、VLAN、MAC、片方向）。
+- d2: ZMQ の受信ソケットをテスト内に作り、pcap を `-v ntopng` で処理して、受信した件数と内容を確認する（`--features ntopng`）。
+- d3: `--config` で `extendedVersion` を指定し、起動して d2 と同じ出力になることを確認する。
+- 実行: `cargo test --features ntopng,softflowd_compat`。CI に `libzmq` のある構成を追加する。
+- **受け入れ条件**: d1〜d3 が通る。
 
 ### 6.7 WP1e: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **状態**: `[ ]` / **Commit**: `_______`
 - **NetFlow v9 時刻 IE**: `--config` で `ipfixVersion: 9` と IE `150..=157` を組み合わせたときに起動エラーになることをテストで固定する（5.6 節）。
 - **`flow_lookup`**:
   - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。
-  - `src/cache/layout/table.rs` の `LayoutFlowTable` に 3 モードを実装し、`src/config/apply.rs` の警告無視を解除する（5.7 節）。
-- **受け入れ条件**: `flow_lookup` の 3 モードがそれぞれ `--config` と preset の両方で動作し、`Hash` のスロット衝突時の Expire テストが通る。
+  - `tree` と `hash-tree` は Rust の `HashMap` を使う。`HashMap` はハッシュ値の衝突を内部で解決し、別のキーが同じフローになることはないので、衝突による期限切れはない。
+  - `hash` は固定数のスロット（`max_flows` の 2 倍以上の 2 のべき乗、上限 $2^{24}$）を持つ。新しいキーのスロットに別のキーのフローがあれば、そのフローを期限切れにする（理由は Collision、`flowEndReason` は lack of resources）。
+
+#### テスト方法
+
+- e1: `ipfixVersion: 9` と IE 150〜157 の各組み合わせが起動エラー、IE 21 / 22 は成功する。
+- e2: スロット数を 1 にできるテスト用の入口を作り、異なる 2 キーを入れる。`hash` は 1 件目が期限切れになり、`tree` / `hash-tree` は 2 フローになる。
+- e3: 同じキー（逆方向を含む）の 2 パケットは、`hash` でも期限切れにならない。
+- e4: 3 モードが `--config` と `-F` の両方で指定できる。
+- **受け入れ条件**: e1〜e4 が通る。
 
 ### 6.8 WP1f: 切り替えと固定フローテーブルの隔離
 
 - **状態**: `[ ]` / **Commit**: `_______`
-- 前提は WP1e、WP1b、WP1c、WP1d。
+- 前提は WP1b〜WP1e。
 - `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
 - `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。
 - 旧経路との比較テストは `softflowd_compat` に残す。
-- **受け入れ条件**: `cargo test` と `cargo test --features softflowd_compat` が警告なしで通る。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。メモリ使用量と処理時間を切り替え前後で比べ、結果を記録する。
+
+#### テスト方法
+
+- f1: `cargo test` と `cargo test --features softflowd_compat` を実行する。
+- f2: `-v 1 / 5 / 9 / 10 / psamp / ntopng` の各形式で pcap を処理し、切り替え前後でコレクタが受けるフロー情報を c と同じ正規化で比べる。意図した差（$2^{31}$ の扱い）は記録する。
+- f3: 制御ソケット（`statistics`、`dump-flows`、`delete-all`、`shutdown`）と `-M` の動作を確認する。
+- f4: 大きい pcap で、処理時間（3 回の中央値）と最大常駐メモリ（`/usr/bin/time -v`）を切り替え前後で比べ、結果を記録する。
+- **受け入れ条件**: f1 が警告なしで通り、f2 と f3 に意図しない差がない。
 
 ### 6.9 WP2: RFC 6728 UML に従うディレクトリ分離
 
