@@ -28,6 +28,22 @@ pub fn check(config: &Ipfix) -> Vec<String> {
             .as_deref()
             .is_some_and(|m| m.ends_with("fallback"));
         refuse(fallback, place, "exportMode fallback");
+        // The model has extendedVersion, but the exporter does not use it yet.
+        for destination in &exporter.destination {
+            let extended = destination
+                .udp_exporter
+                .as_ref()
+                .is_some_and(|e| e.extended_version.is_some())
+                || destination
+                    .tcp_exporter
+                    .as_ref()
+                    .is_some_and(|e| e.extended_version.is_some())
+                || destination
+                    .sctp_exporter
+                    .as_ref()
+                    .is_some_and(|e| e.extended_version.is_some());
+            refuse(extended, place, "extendedVersion");
+        }
     }
     errors
 }
@@ -68,6 +84,34 @@ mod tests {
             r#""splitSharedInformationElements": false,"#,
         );
         assert!(errors(&text).is_empty());
+    }
+
+    #[test]
+    fn extended_version_is_allowed_only_with_ipfix_version_0_and_is_not_supported_yet() {
+        use pyang_rust_runtime::Validate;
+
+        let with = |leaves: &str| -> Ipfix {
+            let text = config("", "").replace(
+                r#""destinationIPAddress": "127.0.0.1""#,
+                &format!(r#""destinationIPAddress": "127.0.0.1"{leaves}"#),
+            );
+            serde_json::from_str(&text).unwrap()
+        };
+        let extended = r#""rsoftflowd:extendedVersion": "ntopng""#;
+
+        for version in ["", r#", "ipfixVersion": 10"#, r#", "ipfixVersion": 0"#] {
+            assert!(with(version).validate().is_ok(), "{version}");
+        }
+        let allowed = with(&format!(r#", "ipfixVersion": 0, {extended}"#));
+        assert!(allowed.validate().is_ok());
+        assert_eq!(
+            check(&allowed),
+            ["exportingProcess: extendedVersion is not supported"]
+        );
+        for version in ["", r#", "ipfixVersion": 10"#] {
+            let refused = with(&format!("{version}, {extended}"));
+            assert!(refused.validate().is_err(), "{version}");
+        }
     }
 
     #[test]

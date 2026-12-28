@@ -126,6 +126,36 @@ module rsoftflowd {
     }
   }
 
+  grouping commonExporterExtension {
+    description
+      "Parameters that rsoftflowd adds to commonExporterParameters
+       (udpExporter, tcpExporter and sctpExporter).";
+    leaf extendedVersion {
+      when "../ipfix:ipfixVersion = 0";
+      type string;
+      default "ntopng";
+      description
+        "Name of the non-standard export format that is used when
+         ipfixVersion is 0.  It must not be set when ipfixVersion is
+         not 0.";
+    }
+  }
+
+  augment "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+        + "ipfix:DestinationParameters/ipfix:udpExporter/ipfix:udpExporter" {
+    uses commonExporterExtension;
+  }
+
+  augment "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+        + "ipfix:DestinationParameters/ipfix:tcpExporter/ipfix:tcpExporter" {
+    uses commonExporterExtension;
+  }
+
+  augment "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
+        + "ipfix:DestinationParameters/ipfix:sctpExporter/ipfix:sctpExporter" {
+    uses commonExporterExtension;
+  }
+
   // What rsoftflowd cannot do is written as a deviation, so that the generated
   // types do not have it and a file that uses it is refused when it is read.
   // The paths have the choice and the case of ietf-ipfix-psamp (the case of a
