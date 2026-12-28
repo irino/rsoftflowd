@@ -227,12 +227,12 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | --- | --- | --- | --- |
 | F1 | IE registry table | `src/ie/table.rs` currently `2019-07-25` (460 entries). **Todo**: regenerate from `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`) | Done (update pending) |
 | F2 | `ieName` / `ieId` resolution | `src/cache/layout/compile.rs` | Done |
-| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B); pre-overflow expiry via `u128` (Section 5.5) | Done (audit edge cases) |
+| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B); pre-overflow expiry via `u128` (Section 5.5, boundary unit tests) | Done |
 | F4 | Arbitrary `isFlowKey` | Packets missing a key field are not measured (`not_matching`); Preset zero-fills | Done |
 | F5 | Non-key fields | Counters, timestamps, TCP flags, first-packet values | Done |
 | F6 | Dynamic Template / Data Record generation | IPFIX & NetFlow v9 (v9 timestamps restricted to IE 21/22, Section 5.6); move `cache/layout/export.rs` to `exporter/` | Done (move pending) |
 | F7 | Direction handling | `cacheLayout/direction` (`unidirectional` / `bidirectional`, default `bidirectional`) | Done |
-| F8 | Reverse IEs (PEN 29305) | Validated & exported; `isFlowKey` disallowed; `unidirectional` warns (0); RFC 5103 full text audit pending | Done (audit pending) |
+| F8 | Reverse IEs (PEN 29305) | Validated & exported; `isFlowKey` disallowed; `unidirectional` warns (0). Audit results in Section 5.8 (non-compliance: WP14) | Partial |
 | F9 | `ipv4MapIPv6` | `cacheLayout` leaf (default `true`); stores IPv4 as `::ffff:a.b.c.d` with implicit trailing `ipVersion` key | Done |
 | F10a | `icmpTypeCodeAsDestinationTransportPort` | `cacheLayout` leaf (default `true`); stores `type * 256 + code` in `destinationTransportPort` and 0 in `sourceTransportPort` | Done |
 | F10b | `splitSharedInformationElements` | `exportingProcess` leaf (default `true`); splits into 4 Templates (IPv4/IPv6 × ICMP/non-ICMP) | Done |
@@ -273,7 +273,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 
 ## 4. RFC 7011 Compliance, Receiver Audit, and Future Transports
 
-Baseline: RFC 7011 (§3–10.1 re-checked 2026-12-25; receiver §8–10 updated 2026-12-27; §10.2+ and §11 not yet re-audited). Legend: ○ Compliant / △ Partial / × Non-compliant / ― Out of scope / ? Unchecked.
+Baseline: RFC 7011 (§3–10.1 re-checked 2026-12-25; receiver §8–10 updated 2026-12-27; §11, §12 and the receiver side of §6.1.6 and §6.1.9 audited 2026-12-28 (Section 4.6); §10.2+ not yet re-audited). Legend: ○ Compliant / △ Partial / × Non-compliant / ― Out of scope / ? Unchecked.
 
 ### 4.1 Policy and Completed Items
 
@@ -323,7 +323,7 @@ Baseline: RFC 7011 (§3–10.1 re-checked 2026-12-25; receiver §8–10 updated 
 | 10.3.3 | PMTU discovery / max 512 octets if unknown | MUST / SHOULD | Deferred / △ | Default 1428; configurable down to 512 with splitting |
 | 10.4.1 | Count dropped records over TCP | MUST | △ | Per destination; not reported to Collector; PSAMP uncounted |
 | 11.1 | TLS (TCP) / DTLS (UDP, SCTP) | MUST | Deferred | Unimplemented |
-| 11.2–12 | Authentication, mitigations, privacy, management | ― | ? | Text not yet audited |
+| 11.2–12 | Authentication, mitigations, privacy, management | ― | △ | Section 4.6 |
 
 > Also fixed: `-A nano` emits IE 156/157 (`ca6edf7`); received Length validation (`0c2abc4`).
 
@@ -366,8 +366,6 @@ Rows marked `Exec` were verified by sending crafted messages to all three implem
   - Receiver: PR-SCTP (`MUST`, deferred), duplicate IEs in Template (`MUST`, △), scope IEs (`SHOULD`, △), timestamp wraparound (`SHOULD`, ×), `-R` burst drops.
   - Exporter: TLS/DTLS (`MUST`, ×, deferred), PR-SCTP (deferred), PMTU discovery (deferred), dropped-record accounting (`MUST`, △), SCTP reconnect (`SHOULD`, ×, deferred).
 - **Unverified**:
-  - Remainder of RFC 7011 §11 (authentication, etc.) and §12.
-  - Receiver-side UTF-8 validation (6.1.6) and ignoring low 11 fractional timestamp bits (6.1.9).
   - PSAMP tests in `tools/softflowd_test*.py` and `test_d47_*`.
 
 ### 4.5 Evaluation of `rtc-dtls` as DTLS Candidate (checked 2026-12-27)
@@ -383,6 +381,26 @@ Evaluated `https://docs.rs/rtc-dtls/latest/rtc_dtls/` (`rtc-dtls` v0.21.5, relea
 | MSRV | `webrtc-rs/rtc` workspace sets **`rust-version = "1.89"`** | `rsoftflowd/Cargo.toml` is currently `1.88` (`rust-toolchain.toml` is `1.91.1`); adopting `rtc-dtls` requires bumping `rust-version` to `>= 1.89` in its own patch |
 
 ---
+
+### 4.6 Audit of RFC 7011 §11–12 and Receiver-side §6.1.6 / §6.1.9 (2026-12-28)
+
+Checked by reading the source against the RFC text (nothing was run).
+
+| § | Requirement | Level | Verdict | Current state |
+| --- | --- | --- | --- | --- |
+| 6.1.6 receive | Detect and ignore ill-formed UTF-8 string values | SHOULD | ― | The collector never decodes a string IE as text (number or hex output); `-R` uses no string IE. A check is needed if text output is added |
+| 6.1.9 receive `-R` | Ignore the bottom 11 Fraction bits of dateTimeMicroseconds | MUST | × | `psamp.rs` converts `observationTimeMicroseconds` (324) with those bits. No effect with exporters that send 0 (WP14) |
+| 6.1.9 receive collector | Same | MUST | △ | IE 154 / 155 are not converted to a time; the raw value, including those bits, is shown in column `x` |
+| 11.1 | Secure IEs that carry end-user payload | SHOULD | △ | PSAMP sends frames in clear text; a dedicated network is needed |
+| 11.2 / 11.3 | TLS / DTLS, mutual authentication, certificate verification | MUST (when used) | ― | Not implemented (WP11). Mutual authentication, DNS-ID and verification against authorized certificates are required; no SSL, and TLS 1.2 or later (RFC 8996) |
+| 11.4 | State and rate limits in the collector | MAY | ― | No limit on stored Templates. A limit, if added, SHOULD be configurable |
+| 11.5 | Keep UDP without DTLS on a dedicated network | SHOULD | ― | Operational |
+| 11.6 | Detect insertion and loss by sequence numbers | MUST | △ | `-R` always logs; the collector only with `--log-sequence-gaps` |
+| 11.6 | Detect and log TCP / SCTP resets | SHOULD | △ | Send failures are counted as dropped, not logged as a reset |
+| 11.7 | Check the consistency of Message / Set lengths | Description | ○ | §9.1 in Section 4.3 |
+| 11.8 / 12 | Privacy and management | ― | ― | No normative requirement on the implementation |
+
+All 32 Fraction bits of `dateTimeNanoseconds` are significant; the rule to ignore the bottom 11 bits applies to `dateTimeMicroseconds` only.
 
 ## 5. Cache Layout & Arbitrary FlowKey Specification (Stage 4)
 
@@ -431,6 +449,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
   1. Single packet exceeding `octet_limit` (or `packet_limit == 0`) returns `Outcome::TooLarge` (`stats.too_large += 1`).
   2. If `flow.octets[side] + octets > octet_limit || flow.packets[side] + 1 > packet_limit`, expire the existing flow immediately (`ExpiryReason::OverBytes`, `FLOW_END_REASON_LACK_OF_RESOURCE`) into `pending` and create a new flow for the incoming packet.
 - This improves upon `softflowd`'s $2^{31}$-octet half-counter eviction (byte-exact equivalence tests must stay under $2^{31}$).
+- The unit tests (`table.rs`) cover the limit of each length from 1 to 8 octets, the counter of the second side in `Bi`, and that a packet that does not fit leaves the existing flow unchanged.
 - Additional `ExpiryQueue<Arc<[u8]>>` rules: `Uni` starts `tcp.fin` grace on its own FIN (`Bi` requires both FINs; RST triggers in either direction); protocol timeouts and per-protocol stats apply only if `protocolIdentifier` is in the Layout.
 
 ### 5.6 NetFlow v9 Timestamp IEs (Restricted to IE 21/22)
@@ -452,6 +471,24 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 
 ---
 
+### 5.8 Audit against RFC 5103 (2026-12-28)
+
+| § | Requirement | Level | Verdict | Current state |
+| --- | --- | --- | --- | --- |
+| 4 | Source / destination directional keys define the Biflow direction | Definition | ○ | Six pairs in `pairs.rs`. The MAC pair is 56 / 57 (softflowd compatible); 80 / 81 are not supported |
+| 4 | No Reverse IE in a record without a directional key | MUST NOT | × | `compile.rs` accepts Reverse IEs with `protocolIdentifier` as the only key (run in both directions, WP14) |
+| 4 | The receiver drops and logs such illegal records | SHOULD | × | The collector does not check (code) |
+| 4 | Uniflows have no Reverse IE (counters only are allowed) | SHOULD | △ | In `unidirectional`, non-counter Reverse IEs also only warn and are 0 |
+| 5.1 | The initiator is the Source | SHOULD (when needed) | ○ | `bidirectional` uses the side of the first packet; after an active timeout, that of the next packet |
+| 5.2 | The endpoint outside the perimeter is the Source | SHOULD (at a perimeter) | ― | No way to configure it |
+| 5.3 | An arbitrary direction is consistent, also over active timeouts | SHOULD | ○ | The preset takes the side with the lower value as forward |
+| 6.1 | Enterprise bit and PEN 29305 | Definition | ○ | `export.rs` (unit tests) |
+| 6.1 | No reverse of a non-reversible IE | MUST NOT | ○ | Identifier IEs, `paddingOctets` and `biflowDirection` are errors as unsupported IEs (run) |
+| 6.2 | PEN 29305 does not cover enterprise-specific IEs | Definition | ○ | `ieEnterpriseNumber` is 0 or 29305 only |
+| 6.3 | `biflowDirection` (IE 239) | MAY | ― | Not supported; the method is known out of band from the configuration |
+
+Rejecting Reverse time IEs and Reverse directional-pair IEs is a limitation of this implementation, stricter than the RFC.
+
 ## 6. Remaining Work Packages (Tracker & Detailed Specifications)
 
 Mark `[ ]` → `[x]` and record the commit hash in `Commit` as each WP lands.
@@ -470,6 +507,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [ ] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
 | [ ] | **WP4** | Add `ntopng` YANG extension (`extendedVersion`) and `ipfixVersion == 0` wiring | `yang/rsoftflowd.yang`, `src/config/` | |
 | [ ] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
+| [ ] | **WP14** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits) | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
 | [ ] | **WP6** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP7** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
 | [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
@@ -587,10 +625,15 @@ Common rules for every WP:
 
 ---
 
+### 6.16 WP14: Fix Non-compliance Found by the RFC Audits
+
+- **Status**: [ ]
+- `compile.rs`: make it an error when a Layout has Reverse IEs and no directional key (`pairs.rs`).
+- `psamp.rs`: clear the bottom 11 Fraction bits (`0x7ff`) of `observationTimeMicroseconds` before conversion (nanoseconds unchanged).
+- `collector.rs`: drop and log Biflow records without a directional key; handling of the low bits of IE 154 / 155 (decide first, as the output would differ from C / C++).
+- **Acceptance**: unit tests for each pass, and the existing `unidirectional` / `bidirectional` tests still pass.
+
 ## 7. Open Audits & Pre-Implementation Checks
 
-- **Audit RFC 5103 §5** (Direction Assignment: Initiator, Perimeter, Arbitrary) and **§6** (Reverse Information Element PEN 29305, biflowDirection IE) against `compile.rs` / `pairs.rs`.
-- **Audit RFC 7011 §11–12 and receiver-side checks**: UTF-8 validation (6.1.6: detection and ignoring of ill-formed UTF-8 string values) and timestamp precision masking (6.1.9: verifying and ignoring the bottom 11 bits of the Fraction field for `dateTimeMicroseconds` / `dateTimeNanoseconds`).
 - Run PSAMP suites in `tools/softflowd_test*.py` and `test_d47_*`.
 - Run `cargo-geiger` / `unsafe` audit on `rtc-dtls` and evaluate pure-Rust `RTCCryptoProvider` options prior to WP11.
-- Add boundary unit tests for `u128` counter pre-overflow expiry in `table.rs`.

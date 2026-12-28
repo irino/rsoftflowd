@@ -228,12 +228,12 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | --- | --- | --- | --- |
 | F1 | IE の定義表 | `src/ie/table.rs` は現在 `2019-07-25` 版（460 件）。**残務**: `https://www.iana.org/assignments/ipfix/ipfix.xml`（最終更新 **2026-12-01**）で `scripts/gen_ie_table.py` を再実行し更新 | 済（要更新） |
 | F2 | `ieName` / `ieId` の解決 | `src/cache/layout/compile.rs`。名前/番号不一致・未登録・非対応を区別してエラー | 済 |
-| F3 | `ieLength` | Reduced-size encoding（キー以外の整数、float64→4B）。カウンタは内部 `u128` 比較でオーバーフロー前 expire（5.5 節） | 済（細部確認残） |
+| F3 | `ieLength` | Reduced-size encoding（キー以外の整数、float64→4B）。カウンタは内部 `u128` 比較でオーバーフロー前 expire（5.5 節、境界の単体テストあり） | 済 |
 | F4 | `isFlowKey` による任意の FlowKey | 値がないパケットは測らず `not_matching` に計上（Preset のみ 0 埋め） | 済 |
 | F5 | キー以外のフィールド | カウンタ・時刻・TCP フラグ・初回パケット値 | 済 |
 | F6 | Template / Data Record 動的生成 | IPFIX・NetFlow v9 対応（v9 の時刻 IE は 21/22 に限定、5.6 節）。現在 `src/cache/layout/export.rs` にあるため `src/exporter/` へ分離予定 | 済（要分離） |
 | F7 | 向きの扱い | `cacheLayout/direction`（`unidirectional` / `bidirectional`、既定 `bidirectional`） | 済 |
-| F8 | Reverse IE（PEN 29305） | 検査・エクスポート済み。`isFlowKey` 併用不可。`unidirectional` では警告（値 0）。RFC 5103 本文との詳細照合が残務 | 済（要照合） |
+| F8 | Reverse IE（PEN 29305） | 検査・エクスポート済み。`isFlowKey` 併用不可。`unidirectional` では警告（値 0）。RFC 5103 との照合結果は 5.8 節（不適合は WP14） | 一部 |
 | F9 | `ipv4MapIPv6` | `cacheLayout` leaf（既定 `true`）。IPv4 を `::ffff:a.b.c.d` で保持し、`ipVersion` を暗黙の最終 Key として追加（非出力） | 済 |
 | F10a | `icmpTypeCodeAsDestinationTransportPort` | `cacheLayout` leaf（既定 `true`）。ICMP/ICMPv6 の `destinationTransportPort` に `type * 256 + code`、`sourceTransportPort` に 0 | 済 |
 | F10b | `splitSharedInformationElements` | `exportingProcess` leaf（既定 `true`）。IPv4/IPv6 × ICMP/非 ICMP の 4 Template に分割 | 済 |
@@ -274,7 +274,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 ## 4. RFC 7011 準拠状況と受信側照合・将来トランスポート調査
 
-基準: RFC 7011（3〜10.1 節は 2026-12-25 再照合、8〜10 章の受信側は 2026-12-27 更新、10.2 節以降と 11 章は未再照合）。判定: ○ 適合 / △ 一部 / × 不適合 / ― 対象外 / ? 未確認。
+基準: RFC 7011（3〜10.1 節は 2026-12-25 再照合、8〜10 章の受信側は 2026-12-27 更新、11・12 章と 6.1.6・6.1.9 の受信側は 2026-12-28 照合（4.6 節）、10.2 節以降は未再照合）。判定: ○ 適合 / △ 一部 / × 不適合 / ― 対象外 / ? 未確認。
 
 ### 4.1 方針と完了済み事項
 
@@ -324,7 +324,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | 10.3.3 | PMTU 調査 / 不明時最大 512 オクテット | MUST / SHOULD | 後回し / △ | 既定 1428。512 まで指定可・分割可 |
 | 10.4.1 | TCP で破棄レコードを計上 | MUST | △ | 宛先ごと計上。Collector 非報告、PSAMP 未計上 |
 | 11.1 | TLS（TCP）/ DTLS（UDP, SCTP） | MUST | 後回し | 未実装 |
-| 11.2〜12 | 認証・攻撃対策・プライバシー・管理 | ― | ? | 本文未確認 |
+| 11.2〜12 | 認証・攻撃対策・プライバシー・管理 | ― | △ | 4.6 節 |
 
 > 別途修正済み: `-A nano` で IE 156/157 を出力（`ca6edf7`）、受信 Length 検査（`0c2abc4`）。
 
@@ -367,8 +367,6 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
   - 受信側: PR-SCTP（MUST、後回し）、同一 IE 重複 Template（MUST, △）、scope IE（SHOULD, △）、時刻桁あふれ（SHOULD, ×）、`-R` 連続受信取りこぼし。
   - 送信側: TLS/DTLS（MUST, ×、後回し）、PR-SCTP（後回し）、PMTU 確認（後回し）、破棄レコード扱い（MUST, △）、SCTP 再接続（SHOULD, ×、後回し）。
 - **未確認**:
-  - RFC 7011 第 11 章の残り（認証など）と第 12 章。
-  - 受信側における UTF-8 検査（6.1.6）および時刻下位ビット無視（6.1.9）。
   - `tools/softflowd_test*.py` の PSAMP 関連および `test_d47_*` の実行確認。
 
 ### 4.5 DTLS 候補クレート `rtc-dtls` の評価結果（2026-12-27 調査）
@@ -383,6 +381,26 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | MSRV | `webrtc-rs/rtc` ワークスペースで **`rust-version = "1.89"`** | 現在の `rsoftflowd/Cargo.toml` は `rust-version = "1.88"`（`rust-toolchain.toml` は `1.91.1`）。採用時は `Cargo.toml` の `rust-version` を `1.89` 以上へ上げるパッチが必要 |
 
 ---
+
+### 4.6 RFC 7011 第 11・12 章と受信側の 6.1.6・6.1.9 の照合（2026-12-28）
+
+確認はソースと RFC 本文の照合による（実行した確認はない）。
+
+| 節 | 要件 | 強さ | 判定 | 現状 |
+| --- | --- | --- | --- | --- |
+| 6.1.6 受信 | 不正な UTF-8 の string 値を検出して無視 | SHOULD | ― | `collector` は string IE を文字列として解釈せず、数値か 16 進で出力する。`-R` は string IE を使わない。文字列として表示する機能を追加する場合は検査が必要 |
+| 6.1.9 受信 `-R` | dateTimeMicroseconds の Fraction 下位 11bit を無視 | MUST | × | `psamp.rs` は `observationTimeMicroseconds`（324）の下位ビットもそのまま換算する。0 を送る Exporter では影響なし（WP14） |
+| 6.1.9 受信 `collector` | 同上 | MUST | △ | IE 154 / 155 は時刻に換算せず、生の値を `x` 列に出す（下位ビットを含む） |
+| 11.1 | エンドユーザのペイロードを含む IE は盗聴を防ぐ手段で送る | SHOULD | △ | PSAMP はフレームを平文の UDP などで送る。専用ネットワークでの運用が必要 |
+| 11.2 / 11.3 | TLS / DTLS、相互認証、証明書の検証 | MUST（使用時） | ― | 未実装（WP11）。実装時は相互認証、DNS-ID、許可した証明書との照合が必須。SSL と TLS 1.1 未満は禁止（RFC 8996 により 1.2 以上とする） |
+| 11.4 | Collector の状態量・レート制限 | MAY | ― | Template の保持数に上限はない。制限を設ける場合は設定可能にする（SHOULD） |
+| 11.5 | DTLS を使わない UDP は専用ネットワークに分離 | SHOULD | ― | 運用事項 |
+| 11.6 | 連番の追跡で挿入・欠落を検出 | MUST | △ | `-R` は常にログに出す。`collector` は `--log-sequence-gaps` 指定時のみ |
+| 11.6 | TCP / SCTP の接続リセットを検出して記録 | SHOULD | △ | 送信失敗は破棄数に計上するが、リセットとして記録しない |
+| 11.7 | Message / Set の長さの整合性を検査 | 記述 | ○ | 4.3 節の 9.1 |
+| 11.8 / 12 | プライバシー・管理 | ― | ― | 実装への規定語の要件はない |
+
+`dateTimeNanoseconds` は Fraction の全 32bit が有効で、下位 11bit を無視する規定は `dateTimeMicroseconds` だけに適用される。
 
 ## 5. Cache Layout と FlowKey の詳細設計（段階 4 仕様）
 
@@ -435,6 +453,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   1. 単一パケットが `octets > octet_limit` または `packet_limit == 0` なら `Outcome::TooLarge`（`stats.too_large += 1`）。
   2. 既存フローへの加算で `flow.octets[side] + octets > octet_limit || flow.packets[side] + 1 > packet_limit` となる場合は、**そのフローを先に Expire（`ExpiryReason::OverBytes`, `FLOW_END_REASON_LACK_OF_RESOURCE`）して `pending` に積み、新しいパケットで新フローを開始する**。
 - これは softflowd の $2^{31}$ オクテット（32bit の半分）で Expire する挙動の改善である。バイト単位の一致テストでは $2^{31}$ 未満のデータを用いる。
+- 単体テスト（`table.rs`）は、1〜8 オクテットの各長の境界、`Bi` の 2 番目の側のカウンタ、収まらないパケットが既存フローを変えないことを含む。
 - 期限切れのその他規則（`ExpiryQueue<Arc<[u8]>>`、`src/cache/queue.rs`）:
   - `Uni` の FIN は自方向の FIN で `tcp.fin` 待ちに入る（RST はどちらでも有効）。`Bi` は両方向 FIN。
   - `protocolIdentifier` がキーにない場合はプロトコル別タイムアウトを参照せず、Active / General タイムアウトのみ適用する。
@@ -463,6 +482,24 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ---
 
+### 5.8 RFC 5103 との照合結果（2026-12-28）
+
+| 節 | 要件 | 強さ | 判定 | 現状 |
+| --- | --- | --- | --- | --- |
+| 4 | source / destination の方向キーで Biflow の向きを定める | 定義 | ○ | `pairs.rs` の 6 対。MAC の対は 56 / 57（softflowd 互換）で、80 / 81 は未対応 |
+| 4 | 方向キーを持たないレコードに Reverse IE を含めない | MUST NOT | × | `compile.rs` は `protocolIdentifier` のみをキーにした Reverse IE を受け付ける（`unidirectional` / `bidirectional` とも実行して確認、WP14） |
+| 4 | そのような不正レコードを受信側で破棄・記録 | SHOULD | × | `collector` は検査しない（コードで確認） |
+| 4 | 単方向では Reverse IE を含めない（カウンタのみは可） | SHOULD | △ | `unidirectional` ではカウンタ以外の Reverse IE も警告のみで値 0 になる |
+| 5.1 | 開始側を Source とする | SHOULD（必要な場合） | ○ | `bidirectional` は最初のパケットの側。Active timeout 後は次のパケットの側になる |
+| 5.2 | 境界（Perimeter）の外側を Source とする | SHOULD（境界配置の場合） | ― | 指定する手段がない |
+| 5.3 | 任意の方向は一貫させ、Active timeout 後も維持 | SHOULD | ○ | preset は値の小さい側を順方向にする |
+| 6.1 | Reverse IE は Enterprise bit と PEN 29305 | 定義 | ○ | `export.rs`（単体テストあり） |
+| 6.1 | 逆方向にできない IE の Reverse を送らない | MUST NOT | ○ | 識別子 IE、`paddingOctets`、`biflowDirection` は非対応 IE としてエラー（実行して確認） |
+| 6.2 | enterprise-specific IE の逆方向は PEN 29305 の対象外 | 定義 | ○ | `ieEnterpriseNumber` は 0 と 29305 のみ |
+| 6.3 | `biflowDirection`（IE 239） | MAY | ― | 未対応。方向の決め方は設定で帯域外に伝える |
+
+時刻 IE と方向対の IE の Reverse を拒否するのは、RFC より厳しい本実装の制限である。
+
 ## 6. 残務一覧（進捗管理表＋詳細仕様）
 
 実装完了ごとに表の `[ ]` を `[x]` にし、`Commit` 列へコミットハッシュを記入してください。
@@ -481,6 +518,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [ ] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
 | [ ] | **WP4** | `ntopng` の YANG 拡張定義（`extendedVersion`）と `ipfixVersion == 0` 接続 | `yang/rsoftflowd.yang`, `src/config/` | |
 | [ ] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
+| [ ] | **WP14** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、6.1.9 の下位ビット） | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
 | [ ] | **WP6** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP7** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
@@ -666,10 +704,15 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ---
 
+### 6.16 WP14: RFC 照合で判明した不適合の修正
+
+- **状態**: [ ]
+- `compile.rs`: Reverse IE があり方向キー（`pairs.rs`）がキーに 1 つもない Layout をエラーにする。
+- `psamp.rs`: `observationTimeMicroseconds` の Fraction 下位 11bit を `0x7ff` で落としてから換算する（nanoseconds は変えない）。
+- `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットの扱い（C / C++ 版の出力との違いが出るため、実施前に判断する）。
+- **受け入れ条件**: それぞれの単体テストが通り、`unidirectional` / `bidirectional` の既存テストが変わらず通る。
+
 ## 7. 未確認・着手前に確認すべき事項
 
-- **RFC 5103 本文との詳細照合**: 5 章（方向割り当て: Initiator / Perimeter / Arbitrary）と 6 章（Reverse Information Element PEN 29305、biflowDirection IE）を `src/cache/layout/compile.rs` / `pairs.rs` と突き合わせる。
-- **RFC 7011 第 11 章残り・第 12 章、受信側の UTF-8 検査（6.1.6: 不正 UTF-8 値の検出と無視）、時刻下位ビット無視（6.1.9: `dateTimeMicroseconds`/`dateTimeNanoseconds` の Fraction 下位 11bit が 0 であることの確認と無視）の確認**。
 - **`tools/softflowd_test*.py` の PSAMP 関連および `test_d47_*` の実行確認**。
 - **`rtc-dtls` の `unsafe` 監査**: WP11 着手時に `cargo-geiger` 等で `rtc-dtls` 本体および暗号プロバイダ（`ring` / `aws-lc-rs` 以外の Pure Rust プロバイダ可否）を確認する。
-- **Reduced-size カウンタ境界条件**: `uint128` 比較によるオーバーフロー直前 Expire 動作の単体テストカバレッジ追加確認。
