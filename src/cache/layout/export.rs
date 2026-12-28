@@ -635,8 +635,8 @@ impl LayoutEncoder {
                     };
                     out.extend_from_slice(&flow.key[offset + 12..offset + 16]);
                 }
-                Source::Octets => write_uint(flow.octets[side], length, out),
-                Source::Packets => write_uint(flow.packets[side], length, out),
+                Source::Octets => write_uint(u128::from(flow.octets[side]), length, out),
+                Source::Packets => write_uint(u128::from(flow.packets[side]), length, out),
                 Source::TcpFlags => write_uint(u128::from(flow.tcp_flags[side]), length, out),
                 Source::First(place) => write_first(flow.first[side][place], length, out),
                 Source::StartSysUpTime => write_uint(

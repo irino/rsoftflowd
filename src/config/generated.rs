@@ -844,6 +844,31 @@ pub struct IpfixCache {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub exporting_process: Vec<String>,
+    /// The level of the octet and packet counters of a flow, relative
+    /// to the largest value of their fields in the Data Record.  A
+    /// flow whose counter goes above this level is expired, with the
+    /// packet that took it there.  50 expires a flow with a 4-octet
+    /// counter above 2^31; 100 expires a flow only when its counter
+    /// would overflow.
+    #[serde(
+        rename(
+            serialize = "rsoftflowd:counterWatermark",
+            deserialize = "counterWatermark"
+        ),
+        alias = "rsoftflowd:counterWatermark",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub counter_watermark: Option<u8>,
+}
+
+impl IpfixCache {
+    /// The value of `counterWatermark`, or its YANG default.
+    pub fn counter_watermark_or_default(&self) -> u8 {
+        match &self.counter_watermark {
+            Some(v) => *v,
+            None => 99,
+        }
+    }
 }
 
 impl rt::Validate for IpfixCache {
@@ -871,6 +896,10 @@ impl rt::Validate for IpfixCache {
         }
         if let Some(v) = &self.natural_cache {
             v.validate_into(&rt::join(path, "naturalCache"), errors);
+        }
+        if let Some(v) = &self.counter_watermark {
+            let leaf_path = rt::join(path, "counterWatermark");
+            rt::check_range(errors, &leaf_path, *v, &[(1, 100)], "1..100");
         }
         {
             let mut present: Vec<&str> = Vec::new();

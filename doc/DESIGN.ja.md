@@ -229,7 +229,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | --- | --- | --- | --- |
 | F1 | IE の定義表 | `src/ie/table.rs` は現在 `2019-07-25` 版（460 件）。**残務**: `https://www.iana.org/assignments/ipfix/ipfix.xml`（最終更新 **2026-12-01**）で `scripts/gen_ie_table.py` を再実行し更新 | 済（要更新） |
 | F2 | `ieName` / `ieId` の解決 | `src/cache/layout/compile.rs`。名前/番号不一致・未登録・非対応を区別してエラー | 済 |
-| F3 | `ieLength` | Reduced-size encoding（キー以外の整数、float64→4B）。オーバーフロー前の expire は実装済み。水準値による expire は WP1b2（5.5 節） | 一部 |
+| F3 | `ieLength` | Reduced-size encoding（キー以外の整数、float64→4B）。水準値による expire とオーバーフロー前の expire は実装済み（5.5 節） | 一部 |
 | F4 | `isFlowKey` による任意の FlowKey | 値がないパケットは測らず `not_matching` に計上（Preset のみ 0 埋め） | 済 |
 | F5 | キー以外のフィールド | カウンタ・時刻・TCP フラグ・初回パケット値 | 済 |
 | F6 | Template / Data Record 動的生成 | IPFIX・NetFlow v9 対応（v9 の時刻 IE は 21/22 に限定、5.6 節）。現在 `src/cache/layout/export.rs` にあるため `src/exporter/` へ分離予定 | 済（要分離） |
@@ -447,7 +447,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 5.5 カウンタと Reduced-size Encoding（`u64` 保持・水準値で Expire）
 
-- IANA/IPFIX のカウンタ最大幅は `uint64`（8 オクテット）である。`LayoutFlow` の `octets` / `packets` は **`[u64; 2]`** にする（現在は `u128`。WP1b2 で変更する）。
+- IANA/IPFIX のカウンタ最大幅は `uint64`（8 オクテット）である。`LayoutFlow` の `octets` / `packets` は **`[u64; 2]`** とする。
 - カウンタごとの上限 `limit` は、Layout の非キー IE `1` / `2` の最小フィールド長から求める（長さ `n` なら $2^{8n}-1$）。
 - 水準値は `floor((limit + 1) × counterWatermark / 100)` とする。起動時に 1 回だけ `u128` で計算し、実行時の比較は `u64` で行う。
 - 判定は次の順とする。
@@ -512,7 +512,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
 | [x] | **WP1b1** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
-| [ ] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
+| [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
 | [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
@@ -606,7 +606,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 #### WP1b2: カウンタの `u64` 化と水準値による Expire
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `_______`
 - WP1c より先に実施する。判定の仕様は 5.5 節。
 - `yang/rsoftflowd.yang` の Cache に `leaf counterWatermark`（`uint8`、範囲 1〜100、単位 percent、`default 99`）を追加し、`scripts/gen_config.sh` で再生成する。Preset も `*_or_default()` でこの既定値を使う。
 - `README.md` / `README.ja.md` の「C 版との違い」の大きいフローの行を更新する。

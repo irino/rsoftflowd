@@ -6,6 +6,7 @@
 
 use crate::cache::layout::compile::{
     FieldSpec, Layout, REVERSE_ENTERPRISE_NUMBER, Settings, TableMode, compile,
+    default_counter_watermark,
 };
 use crate::cache::layout::export::{LayoutEncoder, Orientation, RecordMode, TemplateIds};
 use crate::common::TrackLevel;
@@ -138,6 +139,7 @@ pub fn preset_layout(options: &PresetOptions) -> Result<Layout, Vec<String>> {
         ipv4_map_ipv6: true,
         icmp_type_code_as_destination_transport_port: true,
         zero_missing_keys: true,
+        counter_watermark: default_counter_watermark(),
     };
     let mut layout = compile(&preset_specs(options), settings)?;
     layout.softflowd_keys = true;

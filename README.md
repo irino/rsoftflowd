@@ -91,7 +91,7 @@ is no longer updated, where the way the difference was found and checked is writ
 | `-v ntopng-json` (D60) | `./configure --enable-ntopng-json` (with `--enable-ntopng`): the old JSON export for ntopng 5.x or earlier, which stays only in C. | None: the version is refused. `-v ntopng` is built with `cargo build --features ntopng`. |
 | `--config FILE` (D61) | No such option. | Reads and checks a goflowd configuration file; packets are selected by its Selection Process (one path from an observation point to an exporting process is supported), the settings of the observation point, the cache and the destinations override the options, and the rest is not used yet. `--c`, `--co` and `--con` (short forms of `--control-socket` in C) are ambiguous with it and are refused; `--cont` and longer forms work. |
 | `--mpls-octets include\|exclude` (D65) | No such option: the octet counts include the MPLS label stack (4 bytes for each label). | `include` (default) is the same as C; `exclude` counts the IP packet only. `--mpls` is ambiguous (`--mpls-labels`, `--mpls-octets`) and is refused; `--mpls-l` and longer forms work. |
-| Large flows with NetFlow v9 / IPFIX | Expired when one direction exceeds 2^31 octets | Expired just before the limit of the counter would be exceeded (2^32 − 1 for 4 octets); a new flow starts |
+| Large flows with NetFlow v9 / IPFIX | Expired when one direction exceeds 2^31 octets | Expired when a counter goes above `counterWatermark` percent of its field (99 by default; 50 is 2^31 for 4 octets), or before a packet would overflow it |
 
 More documents in `doc/`: the record, no longer updated, of the differences that were found, fixed
 or kept ([DIFFERENCES-FROM-C.en.md](doc/deprecated/DIFFERENCES-FROM-C.en.md)); the

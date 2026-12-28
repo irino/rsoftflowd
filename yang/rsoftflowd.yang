@@ -19,6 +19,11 @@ module rsoftflowd {
      doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md, section 8, tells why each
      leaf of the Cache Layout is here.";
 
+  revision "2026-12-29" {
+    description
+      "Add the leaf counterWatermark of the Cache.";
+  }
+
   revision "2026-12-20" {
     description
       "Renamed from goflowd.  The leaf pcapgoImplementation is removed.
@@ -111,6 +116,23 @@ module rsoftflowd {
   augment "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:naturalCache/"
         + "ipfix:naturalCache/ipfix:cacheLayout" {
     uses layoutExtension;
+  }
+
+  augment "/ipfix:ipfix/ipfix:cache" {
+    leaf counterWatermark {
+      type uint8 {
+        range "1..100";
+      }
+      units "percent";
+      default 99;
+      description
+        "The level of the octet and packet counters of a flow, relative
+         to the largest value of their fields in the Data Record.  A
+         flow whose counter goes above this level is expired, with the
+         packet that took it there.  50 expires a flow with a 4-octet
+         counter above 2^31; 100 expires a flow only when its counter
+         would overflow.";
+    }
   }
 
   augment "/ipfix:ipfix/ipfix:exportingProcess" {

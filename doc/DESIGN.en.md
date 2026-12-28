@@ -227,7 +227,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | --- | --- | --- | --- |
 | F1 | IE registry table | `src/ie/table.rs` currently `2019-07-25` (460 entries). **Todo**: regenerate from `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`) | Done (update pending) |
 | F2 | `ieName` / `ieId` resolution | `src/cache/layout/compile.rs` | Done |
-| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B). Expiry before overflow is implemented; expiry by watermark is WP1b2 (Section 5.5) | Partial |
+| F3 | `ieLength` | Reduced-size encoding (non-key ints, float64→4B). Expiry by watermark and before overflow is implemented (Section 5.5) | Partial |
 | F4 | Arbitrary `isFlowKey` | Packets missing a key field are not measured (`not_matching`); Preset zero-fills | Done |
 | F5 | Non-key fields | Counters, timestamps, TCP flags, first-packet values | Done |
 | F6 | Dynamic Template / Data Record generation | IPFIX & NetFlow v9 (v9 timestamps restricted to IE 21/22, Section 5.6); move `cache/layout/export.rs` to `exporter/` | Done (move pending) |
@@ -443,7 +443,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 
 ### 5.5 Counters and Reduced-size Encoding (`u64`, Expiry by Watermark)
 
-- The widest IANA/IPFIX counter is `uint64` (8 octets). `octets` / `packets` of `LayoutFlow` become **`[u64; 2]`** (`u128` today; changed in WP1b2).
+- The widest IANA/IPFIX counter is `uint64` (8 octets). `octets` / `packets` of `LayoutFlow` are **`[u64; 2]`**.
 - The `limit` of a counter comes from the smallest field length of the non-key IE `1` / `2` of the Layout ($2^{8n}-1$ for length `n`).
 - The watermark is `floor((limit + 1) × counterWatermark / 100)`, computed once at startup in `u128`; comparisons at run time are in `u64`.
 - The order of checks:
@@ -507,7 +507,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
 | [x] | **WP1b1** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
-| [ ] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
+| [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
 | [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
@@ -596,7 +596,7 @@ Run `cargo test`, `cargo test --features softflowd_compat` and `cargo clippy --a
 
 #### WP1b2: `u64` Counters and Expiry by Watermark
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `_______`
 - Done before WP1c. The checks are specified in Section 5.5.
 - Add `leaf counterWatermark` (`uint8`, range 1 to 100, units percent, `default 99`) to the Cache in `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh`. The preset uses the same default through `*_or_default()`.
 - Update the row of large flows in "Differences from the C version" of `README.md` / `README.ja.md`.

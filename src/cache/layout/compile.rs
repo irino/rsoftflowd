@@ -81,7 +81,7 @@ pub struct Field {
 }
 
 /// What the file says about a Layout besides its fields: the leaves of `cacheLayout` in
-/// `rsoftflowd.yang`.
+/// `rsoftflowd.yang`, and `counterWatermark` of its Cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// `direction`.
@@ -95,6 +95,14 @@ pub struct Settings {
     pub icmp_type_code_as_destination_transport_port: bool,
     /// Whether a missing value for a key field is treated as 0 instead of NotMatching.
     pub zero_missing_keys: bool,
+    /// `counterWatermark`: the level of the counters, in percent of the largest value of their
+    /// fields, above which a flow is expired.
+    pub counter_watermark: u8,
+}
+
+/// The YANG default of `counterWatermark`.
+pub fn default_counter_watermark() -> u8 {
+    IpfixCache::default().counter_watermark_or_default()
 }
 
 /// A mode alone is the settings of the strict Layout.
@@ -105,6 +113,7 @@ impl From<TableMode> for Settings {
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
             zero_missing_keys: false,
+            counter_watermark: default_counter_watermark(),
         }
     }
 }
@@ -116,6 +125,7 @@ impl Default for Settings {
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
             zero_missing_keys: false,
+            counter_watermark: default_counter_watermark(),
         }
     }
 }
@@ -137,6 +147,8 @@ pub struct Layout {
     /// Only for the preset: the MPLS label stack is a part of the flow key, and the flows keep
     /// what `dump-flows` shows, as the fixed flow table does.
     pub softflowd_keys: bool,
+    /// `counterWatermark`, in percent (1 to 100).
+    pub counter_watermark: u8,
     /// What is accepted and is not as it should be, for the log at the start.
     pub warnings: Vec<String>,
 }
@@ -309,6 +321,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
                 .icmp_type_code_as_destination_transport_port,
             zero_missing_keys: settings.zero_missing_keys,
             softflowd_keys: false,
+            counter_watermark: settings.counter_watermark,
             warnings,
         })
     } else {
@@ -342,6 +355,7 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
                     icmp_type_code_as_destination_transport_port: layout
                         .icmp_type_code_as_destination_transport_port_or_default(),
                     zero_missing_keys: false,
+                    counter_watermark: cache.counter_watermark_or_default(),
                 };
                 (fields, settings)
             })
@@ -715,6 +729,7 @@ mod tests {
             ipv4_map_ipv6,
             icmp_type_code_as_destination_transport_port: false,
             zero_missing_keys: false,
+            counter_watermark: default_counter_watermark(),
         }
     }
 
@@ -849,5 +864,19 @@ mod tests {
             };
             assert!(compile(&[rev], TableMode::Bi).is_err());
         }
+    }
+
+    #[test]
+    fn the_counter_watermark_is_the_one_of_the_cache_or_99() {
+        let watermark = |leaf: &str| {
+            let cache: IpfixCache = serde_json::from_str(&format!(
+                r#"{{"name": "c", {leaf} "timeoutCache": {{"cacheLayout": {{"cacheField":
+                    [{{"name": "o", "ieName": "octetDeltaCount"}}]}}}}}}"#
+            ))
+            .unwrap();
+            compile_cache(&cache).unwrap().unwrap().counter_watermark
+        };
+        assert_eq!(watermark(""), 99);
+        assert_eq!(watermark(r#""counterWatermark": 50,"#), 50);
     }
 }

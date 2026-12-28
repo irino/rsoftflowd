@@ -221,8 +221,8 @@ fn dump_preset_flow(out: &mut String, f: &LayoutFlow, ends: &Endpoints, now: i64
     let text = format_flow_fields(&FlowText {
         flow_seq: f.flow_seq,
         key: &ends.key,
-        octets: f.octets,
-        packets: f.packets,
+        octets: f.octets.map(u128::from),
+        packets: f.packets.map(u128::from),
         start: f.flow_start,
         last: f.flow_last,
         tcp_flags: f.tcp_flags,
@@ -258,9 +258,9 @@ pub fn update_statistics(param: &mut FlowTrackParameters, flow: &LayoutFlow, pro
         .max(0.0);
     let n = param.flows_expired as f64;
     param.duration.update(duration, n);
-    let octets = (flow.octets[0] + flow.octets[1]) as f64;
+    let octets = (u128::from(flow.octets[0]) + u128::from(flow.octets[1])) as f64;
     param.octets.update(octets, n);
-    let packets = (flow.packets[0] + flow.packets[1]) as f64;
+    let packets = (u128::from(flow.packets[0]) + u128::from(flow.packets[1])) as f64;
     param.packets.update(packets, n);
     if let Some(protocol) = protocol {
         let i = usize::from(protocol);

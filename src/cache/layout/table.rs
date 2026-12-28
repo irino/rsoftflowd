@@ -41,8 +41,8 @@ pub struct LayoutFlow {
     pub flow_seq: u64,
     pub flow_start: TimeVal,
     pub flow_last: TimeVal,
-    pub octets: [u128; 2],
-    pub packets: [u128; 2],
+    pub octets: [u64; 2],
+    pub packets: [u64; 2],
     /// The OR of the TCP flags of the packets of each side.
     pub tcp_flags: [u16; 2],
     /// For each side, the values of the first packet of that side, for the non-key fields that
@@ -107,8 +107,11 @@ struct Plan {
     /// What the Layout changes in the values of the Information Elements.
     options: ExtractOptions,
     /// The largest value that the counters of octets and of packets can hold.
-    octet_limit: u128,
-    packet_limit: u128,
+    octet_limit: u64,
+    packet_limit: u64,
+    /// The values of the counters above which a flow is expired (`counterWatermark`).
+    octet_watermark: u64,
+    packet_watermark: u64,
     zero_missing_keys: bool,
     softflowd_keys: bool,
 }
@@ -120,6 +123,18 @@ pub fn largest(length: u16) -> u128 {
     } else {
         (1u128 << (8 * u32::from(length))) - 1
     }
+}
+
+/// The largest value that a counter of `length` octets holds, in the `u64` of a flow.
+fn counter_limit(length: u16) -> u64 {
+    u64::try_from(largest(length)).unwrap_or(u64::MAX)
+}
+
+/// `percent` of the number of values of a counter whose largest value is `limit`, but not more
+/// than `limit`.
+fn watermark(limit: u64, percent: u8) -> u64 {
+    let mark = (u128::from(limit) + 1) * u128::from(percent) / 100;
+    u64::try_from(mark).map_or(limit, |mark| mark.min(limit))
 }
 
 /// The time that the expiry is judged by: the time of the last packet with `-a` (adjust_time),
@@ -183,12 +198,12 @@ impl Plan {
         }
 
         let firsts = firsts(layout);
-        let mut octet_limit = u128::MAX;
-        let mut packet_limit = u128::MAX;
+        let mut octet_limit = u64::MAX;
+        let mut packet_limit = u64::MAX;
         for field in layout.fields.iter().filter(|f| !f.key) {
             match field.ie.id {
-                1 => octet_limit = octet_limit.min(largest(field.length)),
-                2 => packet_limit = packet_limit.min(largest(field.length)),
+                1 => octet_limit = octet_limit.min(counter_limit(field.length)),
+                2 => packet_limit = packet_limit.min(counter_limit(field.length)),
                 _ => {}
             }
         }
@@ -206,6 +221,8 @@ impl Plan {
             },
             octet_limit,
             packet_limit,
+            octet_watermark: watermark(octet_limit, layout.counter_watermark),
+            packet_watermark: watermark(packet_limit, layout.counter_watermark),
             zero_missing_keys: layout.zero_missing_keys,
             softflowd_keys: layout.softflowd_keys,
         }
@@ -296,7 +313,7 @@ impl LayoutFlowTable {
             };
             values.push(value);
         }
-        let octets = u128::from(octets);
+        let octets = u64::from(octets);
         if octets > self.plan.octet_limit || self.plan.packet_limit == 0 {
             self.stats.too_large += 1;
             return Outcome::TooLarge;
@@ -327,18 +344,13 @@ impl LayoutFlowTable {
         // A counter must not overflow its field: the flow is expired as it is, and this packet
         // starts a new one.
         let overflows = self.flows.get(bytes.as_slice()).is_some_and(|flow| {
-            flow.octets[side] + octets > self.plan.octet_limit
-                || flow.packets[side] + 1 > self.plan.packet_limit
+            flow.octets[side]
+                .checked_add(octets)
+                .is_none_or(|sum| sum > self.plan.octet_limit)
+                || flow.packets[side] >= self.plan.packet_limit
         });
-        if overflows && let Some(mut flow) = self.flows.remove(bytes.as_slice()) {
-            if let Some(expiry) = flow.expiry_key.take() {
-                self.expiries.remove(&expiry);
-            }
-            flow.expiry_reason = ExpiryReason::OverBytes;
-            flow.flow_end_reason = FLOW_END_REASON_LACK_OF_RESOURCE;
-            self.stats.flows_expired += 1;
-            self.stats.expired[ExpiryReason::OverBytes as usize] += 1;
-            self.pending.push(flow);
+        if overflows {
+            self.expire_over_counter(&bytes);
         }
 
         let key: Arc<[u8]> = match self.flows.get_key_value(bytes.as_slice()) {
@@ -422,9 +434,31 @@ impl LayoutFlowTable {
         if let Some(Value::U16(flags)) = extract(6, packet) {
             flow.tcp_flags[side] |= flags;
         }
+        let over_watermark = flow.octets[side] > self.plan.octet_watermark
+            || flow.packets[side] > self.plan.packet_watermark;
         self.stats.packets += 1;
-        self.update_expiry(&key, param);
+        // Above the watermark the flow is expired with this packet in it.
+        if over_watermark {
+            self.expire_over_counter(&key);
+        } else {
+            self.update_expiry(&key, param);
+        }
         Outcome::Counted
+    }
+
+    /// Expires the flow of `key` at once, because of the size of its counters.
+    fn expire_over_counter(&mut self, key: &[u8]) {
+        let Some(mut flow) = self.flows.remove(key) else {
+            return;
+        };
+        if let Some(expiry) = flow.expiry_key.take() {
+            self.expiries.remove(&expiry);
+        }
+        flow.expiry_reason = ExpiryReason::OverBytes;
+        flow.flow_end_reason = FLOW_END_REASON_LACK_OF_RESOURCE;
+        self.stats.flows_expired += 1;
+        self.stats.expired[ExpiryReason::OverBytes as usize] += 1;
+        self.pending.push(flow);
     }
 
     /// Takes the flows that are expired at `now_sec` in `mode` out of the table.
@@ -644,6 +678,19 @@ mod tests {
         )
     }
 
+    /// A table with `counterWatermark`.
+    fn watermarked_table(specs: &[FieldSpec], percent: u8) -> LayoutFlowTable {
+        let mut layout =
+            compile(specs, crate::cache::layout::compile::mode_by_reverse(specs)).unwrap();
+        layout.counter_watermark = percent;
+        LayoutFlowTable::new(&layout)
+    }
+
+    /// A table that expires a flow only when a counter would overflow.
+    fn exact_table(specs: &[FieldSpec]) -> LayoutFlowTable {
+        watermarked_table(specs, 100)
+    }
+
     fn param() -> FlowTrackParameters {
         FlowTrackParameters {
             general_timeout: 3600,
@@ -845,7 +892,7 @@ mod tests {
         // The octets are in one octet: 255 is the largest.
         let mut specs = uni_specs();
         specs[5] = sized(field("octets", "octetDeltaCount", false), 1);
-        let mut t = table(&specs);
+        let mut t = exact_table(&specs);
         t.process(&tcp(A, B, 0, 1), 100, &param());
         t.process(&tcp(A, B, 0, 2), 155, &param());
         // 255 exactly fits.
@@ -886,7 +933,7 @@ mod tests {
     fn the_packets_are_counted_up_to_the_limit_of_their_field() {
         let mut specs = uni_specs();
         specs[6] = sized(field("packets", "packetDeltaCount", false), 1);
-        let mut t = table(&specs);
+        let mut t = exact_table(&specs);
         for secs in 0..255 {
             t.process(&tcp(A, B, 0, secs), 1, &param());
         }
@@ -899,17 +946,17 @@ mod tests {
 
     #[test]
     fn a_counter_does_not_wrap_at_the_size_of_the_largest_field() {
-        let mut t = table(&uni_specs());
+        let mut t = exact_table(&uni_specs());
         t.process(&tcp(A, B, 0, 1), 10, &param());
         let key = Arc::clone(&only_flow(&t).key);
         // The largest value that eight octets hold, less 5.
-        t.flows.get_mut(&*key).unwrap().octets[0] = u128::from(u64::MAX) - 5;
+        t.flows.get_mut(&*key).unwrap().octets[0] = u64::MAX - 5;
         t.process(&tcp(A, B, 0, 2), 5, &param());
         assert!(t.pending.is_empty());
-        assert_eq!(only_flow(&t).octets[0], u128::from(u64::MAX));
+        assert_eq!(only_flow(&t).octets[0], u64::MAX);
         t.process(&tcp(A, B, 0, 3), 1, &param());
         assert_eq!(t.pending.len(), 1);
-        assert_eq!(t.pending[0].octets[0], u128::from(u64::MAX));
+        assert_eq!(t.pending[0].octets[0], u64::MAX);
     }
 
     #[test]
@@ -917,7 +964,7 @@ mod tests {
         let mut specs = bi_specs();
         let reverse_octets = specs.iter().position(|s| s.name == "roctets").unwrap();
         specs[reverse_octets] = sized(reverse("roctets", "octetDeltaCount"), 1);
-        let mut t = table(&specs);
+        let mut t = exact_table(&specs);
         // Either side may be the forward one at the export, so both are held to 255.
         assert_eq!(t.process(&tcp(A, B, 0, 1), 255, &param()), Outcome::Counted);
         t.process(&tcp(A, B, 0, 2), 1, &param());
@@ -929,16 +976,16 @@ mod tests {
         for length in 1..=8u16 {
             let mut specs = uni_specs();
             specs[5] = sized(field("octets", "octetDeltaCount", false), length);
-            let mut t = table(&specs);
+            let mut t = exact_table(&specs);
             t.process(&tcp(A, B, 0, 1), 1, &param());
             let key = Arc::clone(&only_flow(&t).key);
-            t.flows.get_mut(&*key).unwrap().octets[0] = largest(length) - 5;
+            t.flows.get_mut(&*key).unwrap().octets[0] = counter_limit(length) - 5;
             t.process(&tcp(A, B, 0, 2), 5, &param());
             assert!(t.pending.is_empty(), "length {length}");
-            assert_eq!(only_flow(&t).octets[0], largest(length));
+            assert_eq!(only_flow(&t).octets[0], counter_limit(length));
             t.process(&tcp(A, B, 0, 3), 1, &param());
             assert_eq!(t.pending.len(), 1, "length {length}");
-            assert_eq!(t.pending[0].octets[0], largest(length));
+            assert_eq!(t.pending[0].octets[0], counter_limit(length));
             assert_eq!(only_flow(&t).octets[0], 1);
         }
     }
@@ -948,7 +995,7 @@ mod tests {
         let mut specs = bi_specs();
         let octets = specs.iter().position(|s| s.name == "octets").unwrap();
         specs[octets] = sized(field("octets", "octetDeltaCount", false), 1);
-        let mut t = table(&specs);
+        let mut t = exact_table(&specs);
         t.process(&tcp(A, B, 0, 1), 1, &param());
         // The reply is on side 1.
         t.process(&tcp(B, A, 0, 2), 255, &param());
@@ -1017,20 +1064,77 @@ mod tests {
     }
 
     #[test]
-    fn a_flow_of_the_preset_expires_only_above_the_limit_of_its_counter() {
+    fn a_flow_of_the_preset_expires_above_the_default_watermark() {
         let (mut t, p) = preset_table(TrackLevel::Full);
         t.process(&tcp(A, B, 0, 1), 1, &p);
         let key = Arc::clone(&only_flow(&t).key);
-        // Above 2^31, where the fixed flow table expires a flow.
+        // Above 2^31, where the fixed flow table expires a flow: 99% is higher.
         t.flows.get_mut(&*key).unwrap().octets[0] = 1 << 31;
         t.process(&tcp(A, B, 0, 2), 1, &p);
         assert!(t.pending.is_empty());
-        t.flows.get_mut(&*key).unwrap().octets[0] = largest(4) - 1;
+        // 99% of 2^32.
+        t.flows.get_mut(&*key).unwrap().octets[0] = 4_252_017_623;
         t.process(&tcp(A, B, 0, 3), 1, &p);
-        assert!(t.pending.is_empty());
-        assert_eq!(only_flow(&t).octets[0], largest(4));
-        t.process(&tcp(A, B, 0, 4), 1, &p);
-        assert_eq!(t.pending.len(), 1);
+        consistent(&t);
+        assert_eq!(t.pending[0].octets[0], 4_252_017_624);
+        assert!(t.flows.is_empty());
+    }
+
+    /// Puts `start` in the octets of a new flow, then counts two packets of one octet.
+    fn expiry_at(percent: u8, start: u64) -> LayoutFlowTable {
+        let mut t = watermarked_table(&uni_specs_with_octets(4), percent);
+        t.process(&tcp(A, B, 0, 1), 1, &param());
+        let key = Arc::clone(&only_flow(&t).key);
+        t.flows.get_mut(&*key).unwrap().octets[0] = start;
+        t.process(&tcp(A, B, 0, 2), 1, &param());
+        assert!(t.pending.is_empty(), "the watermark itself stays");
+        t.process(&tcp(A, B, 0, 3), 1, &param());
+        consistent(&t);
+        t
+    }
+
+    fn uni_specs_with_octets(length: u16) -> Vec<FieldSpec> {
+        let mut specs = uni_specs();
+        specs[5] = sized(field("octets", "octetDeltaCount", false), length);
+        specs
+    }
+
+    #[test]
+    fn a_flow_above_the_watermark_is_expired_with_the_packet() {
+        for (percent, mark) in [(99, 4_252_017_623), (50, 1u64 << 31)] {
+            let t = expiry_at(percent, mark - 1);
+            assert!(t.flows.is_empty(), "{percent}%");
+            let old = &t.pending[0];
+            assert_eq!((old.octets[0], old.packets[0]), (mark + 1, 3));
+            assert_eq!(old.expiry_reason, ExpiryReason::OverBytes);
+            assert_eq!(old.flow_end_reason, FLOW_END_REASON_LACK_OF_RESOURCE);
+            assert_eq!(t.stats.expired[ExpiryReason::OverBytes as usize], 1);
+        }
+    }
+
+    #[test]
+    fn a_packet_that_would_pass_the_limit_starts_a_new_flow_below_the_watermark_too() {
+        let mut t = watermarked_table(&uni_specs_with_octets(1), 99);
+        t.process(&tcp(A, B, 0, 1), 200, &param());
+        t.process(&tcp(A, B, 0, 2), 100, &param());
+        consistent(&t);
+        assert_eq!(t.pending[0].octets[0], 200);
+        assert_eq!(only_flow(&t).octets[0], 100);
+    }
+
+    #[test]
+    fn the_watermarks_of_the_smallest_and_the_largest_counter() {
+        assert_eq!(watermark(counter_limit(1), 99), 253);
+        assert_eq!(watermark(counter_limit(8), 100), u64::MAX);
+        assert_eq!(watermark(counter_limit(8), 50), 1 << 63);
+        // A packet at the largest value does not overflow the sum.
+        let mut t = watermarked_table(&uni_specs(), 99);
+        t.process(&tcp(A, B, 0, 1), 1, &param());
+        let key = Arc::clone(&only_flow(&t).key);
+        t.flows.get_mut(&*key).unwrap().octets[0] = u64::MAX;
+        t.process(&tcp(A, B, 0, 2), 1, &param());
+        consistent(&t);
+        assert_eq!(t.pending[0].octets[0], u64::MAX);
         assert_eq!(only_flow(&t).octets[0], 1);
     }
 
@@ -1298,7 +1402,7 @@ mod tests {
     #[test]
     fn the_flows_that_overflowed_a_counter_leave_with_the_next_scan_first() {
         let p = param();
-        let mut t = table(&sized_packets_specs());
+        let mut t = exact_table(&sized_packets_specs());
         t.process(&packet(17, A, B, 0, 100), 60, &p);
         t.process(&packet(17, C, B, 0, 101), 60, &p);
         // A second packet of the first flow does not fit its one-octet counter.

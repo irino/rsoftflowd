@@ -447,3 +447,21 @@ fn max_flows_of_the_file_overrides_the_command_line() {
     let line = "  cache: maxFlows of 0 is not supported";
     assert!(stderr(&out).lines().any(|l| l == line), "{}", stderr(&out));
 }
+
+#[test]
+fn a_counter_watermark_outside_1_to_100_is_refused() {
+    for watermark in [0, 101] {
+        let text = GOOD.replacen(
+            r#""name": "Flow cache","#,
+            &format!(r#""name": "Flow cache", "counterWatermark": {watermark},"#),
+            1,
+        );
+        assert_ne!(text, GOOD);
+        let file = ConfigFile::new("watermark", &text);
+        let out = run(&["--config", &file.path()]);
+        assert_eq!(out.status.code(), Some(1));
+        let text = stderr(&out);
+        assert!(text.contains("counterWatermark"), "{text}");
+        assert!(text.contains("1..100"), "{text}");
+    }
+}
