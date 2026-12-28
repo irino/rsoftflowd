@@ -233,7 +233,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | F5 | キー以外のフィールド | カウンタ・時刻・TCP フラグ・初回パケット値 | 済 |
 | F6 | Template / Data Record 動的生成 | IPFIX・NetFlow v9 対応（v9 の時刻 IE は 21/22 に限定、5.6 節）。現在 `src/cache/layout/export.rs` にあるため `src/exporter/` へ分離予定 | 済（要分離） |
 | F7 | 向きの扱い | `cacheLayout/direction`（`unidirectional` / `bidirectional`、既定 `bidirectional`） | 済 |
-| F8 | Reverse IE（PEN 29305） | 検査・エクスポート済み。`isFlowKey` 併用不可。`unidirectional` では警告（値 0）。RFC 5103 との照合結果は 5.8 節（不適合は WP14） | 一部 |
+| F8 | Reverse IE（PEN 29305） | 検査・エクスポート済み。`isFlowKey` 併用不可。`unidirectional` では警告（値 0）。RFC 5103 との照合結果は 5.8 節（不適合は WP6） | 一部 |
 | F9 | `ipv4MapIPv6` | `cacheLayout` leaf（既定 `true`）。IPv4 を `::ffff:a.b.c.d` で保持し、`ipVersion` を暗黙の最終 Key として追加（非出力） | 済 |
 | F10a | `icmpTypeCodeAsDestinationTransportPort` | `cacheLayout` leaf（既定 `true`）。ICMP/ICMPv6 の `destinationTransportPort` に `type * 256 + code`、`sourceTransportPort` に 0 | 済 |
 | F10b | `splitSharedInformationElements` | `exportingProcess` leaf（既定 `true`）。IPv4/IPv6 × ICMP/非 ICMP の 4 Template に分割 | 済 |
@@ -487,7 +487,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | 節 | 要件 | 強さ | 判定 | 現状 |
 | --- | --- | --- | --- | --- |
 | 4 | source / destination の方向キーで Biflow の向きを定める | 定義 | ○ | `pairs.rs` の 6 対。MAC の対は 56 / 57（softflowd 互換）で、80 / 81 は未対応 |
-| 4 | 方向キーを持たないレコードに Reverse IE を含めない | MUST NOT | × | `compile.rs` は `protocolIdentifier` のみをキーにした Reverse IE を受け付ける（`unidirectional` / `bidirectional` とも実行して確認、WP14） |
+| 4 | 方向キーを持たないレコードに Reverse IE を含めない | MUST NOT | × | `compile.rs` は `protocolIdentifier` のみをキーにした Reverse IE を受け付ける（`unidirectional` / `bidirectional` とも実行して確認、WP6） |
 | 4 | そのような不正レコードを受信側で破棄・記録 | SHOULD | × | `collector` は検査しない（コードで確認） |
 | 4 | 単方向では Reverse IE を含めない（カウンタのみは可） | SHOULD | △ | `unidirectional` ではカウンタ以外の Reverse IE も警告のみで値 0 になる |
 | 5.1 | 開始側を Source とする | SHOULD（必要な場合） | ○ | `bidirectional` は最初のパケットの側。Active timeout 後は次のパケットの側になる |
@@ -513,18 +513,18 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | 4a〜4h | IE 表・抽出・検査・テーブル・動的出力・preset 統合・切替 | `src/ie/`, `src/cache/layout/` | `9a82572` |
 | [x] | R1 | `-R` Template 解釈・未知スキップ・セッション区別・連番飛び記録 | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
 | [x] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
-| [ ] | **WP1** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
+| [x] | **WP1a** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
+| [ ] | **WP1b** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | |
+| [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
+| [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
+| [ ] | **WP1e** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [ ] | **WP1f** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
-| [ ] | **WP15** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | |
-| [ ] | **WP16** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
-| [ ] | **WP17** | Layout 経路の ntopng 出力 | `src/exporter/` | |
-| [ ] | **WP18** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
-| [ ] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
-| [ ] | **WP4** | `ntopng` の YANG 拡張定義（`extendedVersion`）と `ipfixVersion == 0` 接続 | `yang/rsoftflowd.yang`, `src/config/` | |
+| [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
+| [x] | **WP4** | `ntopng` の YANG 拡張定義（`extendedVersion`）と `ipfixVersion == 0` 接続 | `yang/rsoftflowd.yang`, `src/config/` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [ ] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
-| [ ] | **WP14** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、6.1.9 の下位ビット） | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
-| [ ] | **WP6** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
-| [ ] | **WP7** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [ ] | **WP6** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、6.1.9 の下位ビット） | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
+| [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
 | [ ] | **WP10** | 段階 7: `immediateCache`（PSAMP 統合）・`permanentCache`・Options 等 + `--collector` の YANG `collectingProcess` マッピング（H1） | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
@@ -552,9 +552,9 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   - `set_*` 関数（`set_pkts_until_template`, `set_if_index`, `set_source_port`, `set_flow_lookup`, `set_datalink`）については、setter として `set_` 自体は Rust API Guidelines 上許容されるため、引数・責務が不自然なものがないかのみ点検し、getter 側の `get_` 接頭辞をすべて除去する。
 - **受け入れ条件**: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` が通ること。
 
-### 6.3 WP1: 段階 4i（改）— 旧経路の `src/compat/` 隔離と `--features softflowd_compat`
+### 6.3 WP1a: 段階 4i（改）— 旧経路の `src/compat/` 隔離と `--features softflowd_compat`
 
-- **状態**: 一部 / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `b563d91f3a8a021310201ed7e2d2382b72ae5358`
 - **対象**: `Cargo.toml`, `src/lib.rs`, `src/compat/mod.rs`（新規）, `src/flow.rs`, `src/expire.rs`, `src/exporter/export.rs`, `src/exporter/export_common.rs`, `src/exporter/export_fixed.rs`, `src/exporter/export_template.rs`, `src/capture.rs`, `src/bin/rsoftflowd.rs`。
 - **手順**:
   1. `Cargo.toml` `[features]` に `softflowd_compat = []` を追加（`default` には含めない）。
@@ -563,10 +563,64 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   4. `src/bin/rsoftflowd.rs` で feature 無効時に旧経路・旧一致テストを `#[cfg(feature = "softflowd_compat")]` で制御する。
 - **受け入れ条件**: `cargo test`（feature なし）と `cargo test --features softflowd_compat` の双方が警告ゼロで通ること。
 - **実施内容と残り**: 固定 Template の NetFlow v9 / IPFIX エクスポータを `src/compat/` に移した（バイナリは v9 / IPFIX を Cache Layout で出力するため到達しない）。固定フローテーブルと期限切れ処理は、NetFlow v1 / v5（既定）と ntopng がまだ使うため、既定ビルドに残す。これらを移すには、先に Layout 経路の v1 / v5 / ntopng 対応が必要である。
-- **残りの作業**: 固定フローテーブルの隔離は WP15〜WP18（6.17 節）で行う。
+- **残りの作業**: 固定フローテーブルの隔離は WP1b〜WP1f（6.4〜6.8 節）で行う。
 
+### 6.4 WP1b: Preset の Cache Layout を固定フローテーブルと同じ挙動にする
 
-### 6.4 WP2: RFC 6728 UML に従うディレクトリ分離
+- **状態**: `[ ]` / **Commit**: `_______`
+- **方針**:
+  - フローの追跡は、すべての出力形式で `LayoutFlowTable` と Preset の Cache Layout を使う。違いは Encoder だけにする。
+  - `LayoutRun` の Encoder を `enum`（`Template`: v9 / IPFIX、`Fixed`: v1 / v5、`Ntopng`）にする。`-M` の `LayoutExportWorker` も同じ `enum` を受け取る。
+  - v1 / v5 / ntopng は Template を持たないので、`LayoutFlow` のキーのバイト列と `first` から固定の構造体 `FlowRecord`（両側のアドレス、ポート、ToS、TCP フラグ、オクテット、パケット、プロトコル、VLAN、MAC、開始・最終時刻）を取り出す関数を 1 つ作り、両方の Encoder が使う。取り出す位置は Layout から起動時に 1 回だけ計算する。
+  - v1 / v5 / ntopng は Preset だけで使える。`--config` の `cacheLayout` と組み合わせた指定は、起動時にエラーにする。
+  - 新しいコードは `src/exporter/fixed.rs`、`src/exporter/record.rs`（`FlowRecord`）に置き、`ntopng.rs` は `FlowRecord` を受け取るように変える。WP2 の移動と衝突しないように、WP2 の後に着手する。
+- **WP1b 詳細**:
+  現在の v9 / IPFIX（Preset）にもある差なので、最初に直す。
+
+  | 項目 | 固定フローテーブル（C 版と同じ） | Preset の現状 | 対応 | 確認方法 |
+  | --- | --- | --- | --- | --- |
+  | MPLS ラベル | ラベルの段数と値がキー | キーでない（ラベルだけ違う 2 フローが 1 件になる） | 出力しない内部キーに追加（`ipVersion` の内部キーと同じ扱い） | 2026-12-28 に pcap で実行して確認（v5: 2 件、v9 / IPFIX: 1 件） |
+  | 大きいフロー | 片側が $2^{31}$ を超えたら、そのパケットを含めて期限切れ | 32 bit を超える直前に期限切れにし、次のフローを作る | Preset 専用のしきい値を追加。`--config` の挙動は変えない | コード |
+  | `-F hash` | スロット衝突で期限切れ | `-F` を無視 | WP1e の `flowLookup` で対応（WP1f の前提） | コード |
+  | `dump-flows` | アドレスとポートを整形して表示 | キーを 16 進で表示 | Preset では同じ書式にする | コード |
+
+- **受け入れ条件**: MPLS、$2^{31}$ 超、`dump-flows` について、固定フローテーブルと同じ結果になるテストが通る。`--config` の既存テストは変わらない。
+
+### 6.5 WP1c: Layout 経路の NetFlow v1 / v5 出力
+
+- **状態**: `[ ]` / **Commit**: `_______`
+- ヘッダは `export_build_flow_header()` を共用する（v5 の `flow_sequence` は `flows_exported`、sampling は `0x4000 | rate`）。
+- IPv6 のフローは出力しない。パケットのある方向ごとに 1 レコードとする。上限は v1 が 24、v5 が 30 レコード。
+- `nextHop`、AS、mask は 0。順方向は値の小さい側（`Orientation::LowerSide`）とする。
+- `records_sent`、`flows_exported`、`flows_dropped`、`packets_sent` の数え方は `export_fixed.rs` と同じにする。`-l` の宛先選択も同じにする。
+- **受け入れ条件**: `--features softflowd_compat` のテストで、v1 / v5 のメッセージが旧経路とバイト単位で一致する（時刻を固定し、`-T` の各レベル、`-H`、`-s`、VLAN、MPLS、ICMP、片方向、上限による分割を含む）。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。
+
+### 6.6 WP1d: Layout 経路の ntopng 出力
+
+- **状態**: `[ ]` / **Commit**: `_______`
+- TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
+- VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
+- **受け入れ条件**: 同じフローから作る TLV ペイロードが、旧経路とバイト単位で一致する（`--features ntopng,softflowd_compat`）。CI に `libzmq` のある構成を追加する。
+
+### 6.7 WP1e: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- **NetFlow v9 時刻 IE**: `--config` で `ipfixVersion: 9` と IE `150..=157` を組み合わせたときに起動エラーになることをテストで固定する（5.6 節）。
+- **`flow_lookup`**:
+  - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。
+  - `src/cache/layout/table.rs` の `LayoutFlowTable` に 3 モードを実装し、`src/config/apply.rs` の警告無視を解除する（5.7 節）。
+- **受け入れ条件**: `flow_lookup` の 3 モードがそれぞれ `--config` と preset の両方で動作し、`Hash` のスロット衝突時の Expire テストが通る。
+
+### 6.8 WP1f: 切り替えと固定フローテーブルの隔離
+
+- **状態**: `[ ]` / **Commit**: `_______`
+- 前提は WP1e、WP1b、WP1c、WP1d。
+- `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
+- `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。
+- 旧経路との比較テストは `softflowd_compat` に残す。
+- **受け入れ条件**: `cargo test` と `cargo test --features softflowd_compat` が警告なしで通る。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。メモリ使用量と処理時間を切り替え前後で比べ、結果を記録する。
+
+### 6.9 WP2: RFC 6728 UML に従うディレクトリ分離
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **手順**:
@@ -575,18 +629,18 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   3. `src/capture.rs` の pcap / offline 入力初期化部を `src/observation_point/` へ切り出す（段階 6 の複数入力への布石）。
 - **受け入れ条件**: `src/cache/layout/` から `crate::exporter` への直接依存が消滅し、全テストが通ること。
 
-### 6.5 WP3: IANA IE レジストリ更新（`2026-12-01` 版）
+### 6.10 WP3: IANA IE レジストリ更新（`2026-12-01` 版）
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `18e005044f10bcef328848f6bdc1b818aa2953be`
 - **手順**:
   1. `https://www.iana.org/assignments/ipfix/ipfix.xml`（最終更新 **2026-12-01**）を取得。
   2. `python3 scripts/gen_ie_table.py ipfix.xml` を実行し、`src/ie/table.rs` を再生成。
   3. 2019-07-25 版からの型・名前・status 変更差分を確認し、`cargo test`（件数・往復・`filterMatch` 39 件検査）を通す。
 - **受け入れ条件**: `src/ie/table.rs` 先頭の `updated` 日付が `2026-12-01` になり、全テストが通る。
 
-### 6.6 WP4: `ntopng` の YANG 拡張定義（`extendedVersion`）
+### 6.11 WP4: `ntopng` の YANG 拡張定義（`extendedVersion`）
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `a0606bea311e7e85a12dd7600b4e4d40ca790369`
 - **YANG 1.1 の制約（RFC 7950 §7.17）**: `grouping commonExporterParameters`（`ietf-ipfix-psamp.yang` L1032）自体は直接 `augment` のターゲットにできない。そのため、既存の `layoutExtension` と同じパターンで `grouping commonExporterExtension` を作り、`commonExporterParameters` を `uses` している **`udpExporter`, `tcpExporter`, `sctpExporter` の 3 コンテナ**に `augment` する。
 - **排他・併用制約の設計（`extendedVersion` と `ipfixVersion != 0`）**:
   - `ipfixVersion` は `ietf-ipfix-psamp.yang` 側に定義されているため、以下のいずれかを採用する（**案 A を推奨**）:
@@ -637,7 +691,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **`pyang-rust` の `when` 検査（検討）**: 現状の `validate()` は `when` を検査しないため、上記の `apply.rs` の検査が必要である。`pyang-rust` 側には、XPath 全体ではなく `../兄弟leaf = 定数` の形に限った `when` 検査の追加を検討する（兄弟 leaf の省略時は `default` 値で評価し、未対応の式はこれまでどおり「検査しない」一覧に出す）。
 - **受け入れ条件**: `generated.rs` がエラーなく生成される。`ipfixVersion: 0` で `extendedVersion` が省略または `"ntopng"` なら ntopng が選ばれ、`"unknown"` や `ipfixVersion` が 0 以外での明示指定がエラーになる単体テストが通る。
 
-### 6.7 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
+### 6.12 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **作業 1（未知 IE のログ出力: RFC 7011 §9, MUST）**:
@@ -645,35 +699,34 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **作業 2（`SO_RCVBUF` 拡大）**:
   - `-R` 受信ソケットの `SO_RCVBUF` を `collector` と同様に 4 MiB 目安へ引き上げ、上限 1428B・120 通連続送信で 90 件しか取り込めないバースト欠落を緩和・解消し、連続送信テストで検証する。
 
-### 6.8 WP6: `preset.rs` の YANG `default` 値化
+### 6.13 WP6: RFC 照合で判明した不適合の修正
+
+- **状態**: `[ ]` / **Commit**: `_______`
+- `compile.rs`: Reverse IE があり方向キー（`pairs.rs`）がキーに 1 つもない Layout をエラーにする。
+- `psamp.rs`: `observationTimeMicroseconds` の Fraction 下位 11bit を `0x7ff` で落としてから換算する（nanoseconds は変えない）。
+- `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットの扱い（C / C++ 版の出力との違いが出るため、実施前に判断する）。
+- **受け入れ条件**: それぞれの単体テストが通り、`unidirectional` / `bidirectional` の既存テストが変わらず通る。
+
+### 6.14 WP7: `preset.rs` の YANG `default` 値化
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **手順**: `src/cache/layout/preset.rs` 内のハードコード既定値を `generated.rs` の `*_or_default()` 呼び出しへ置き換える。不足する既定値は `yang/rsoftflowd.yang` に追加して `scripts/gen_config.sh` で生成する。
 - **受け入れ条件**: `preset.rs` の既定値が `generated.rs` の `*_or_default()` 経由になり、preset の出力が変更前とバイト単位で一致する。
 
-### 6.9 WP7: NetFlow v9 時刻 IE 拒否テスト & `flow_lookup` 実装
-
-- **状態**: `[ ]` / **Commit**: `_______`
-- **NetFlow v9 時刻 IE**: `--config` で `ipfixVersion: 9` と IE `150..=157` を組み合わせたときに起動エラーになることをテストで固定する（5.6 節）。
-- **`flow_lookup`**:
-  - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。
-  - `src/cache/layout/table.rs` の `LayoutFlowTable` に 3 モードを実装し、`src/config/apply.rs` の警告無視を解除する（5.7 節）。
-- **受け入れ条件**: `flow_lookup` の 3 モードがそれぞれ `--config` と preset の両方で動作し、`Hash` のスロット衝突時の Expire テストが通る。
-
-### 6.10 WP8: 段階 5（複数 Cache・複数 ExportingProcess: B4〜B7, E8）
+### 6.15 WP8: 段階 5（複数 Cache・複数 ExportingProcess: B4〜B7, E8）
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - `src/config/pipeline.rs` で複数 Cache・複数 ExportingProcess・複数 SelectionProcess→1 Cache を構築可能にする。
-- `observationDomainId` によるフロー分離（B7, MUST）、Cache 単位のテーブル・期限・統計・control-socket 表示、ExportingProcess 単位の宛先・Template・連番管理、`cache` なし/`exportingProcess` なしの破棄構成許容（B1 残）。
+- `observationDomainId` によるフロー分離（B7, MUST）、Cache 単位のテーブル・期限・統計・control-socket 表示、ExportingProcess 単位の宛先・Template・連番管理、ドア `cache` なし/`exportingProcess` なしの破棄構成許容（B1 残）。
 
-### 6.11 WP9: 段階 6（複数 ObservationPoint: B2, B3, C2）
+### 6.16 WP9: 段階 6（複数 ObservationPoint: B2, B3, C2）
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - 1 ObservationPoint → 複数 SelectionProcess の並列分配（B2）。
 - 複数 ObservationPoint → 1 SelectionProcess での Selector 状態（Selection Sequence）の観測点別分離（B3）。
 - 複数 `ifName` / 複数 ObservationPoint 同時キャプチャ（C2）。
 
-### 6.12 WP10: 段階 7 & `collectingProcess` マッピング（E1, E4, G5, G9〜G12, H1）
+### 6.17 WP10: 段階 7 & `collectingProcess` マッピング（E1, E4, G5, G9〜G12, H1）
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **`immediateCache`（E1）**: `rsoftflowd.yang` の `deviation` を外し、IE と Cache の組み合わせで PSAMP Packet Report を実現（`filterHash` の `digestOutput` も接続）。
@@ -681,7 +734,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
 - **`collectingProcess` マッピング（H1）**: `rsoftflowd.yang` の `deviation "/ipfix:ipfix/ipfix:collectingProcess"` を外し、`--collector` および `-R` の受信待受設定（アドレス・ポート・プロトコル・Observation Domain / Template 管理）を YANG 設定 `collectingProcess` に対応させる。
 
-### 6.13 WP11: 後回し（RFC 7011 トランスポート拡張）
+### 6.18 WP11: 後回し（RFC 7011 トランスポート拡張）
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **内容**:
@@ -690,7 +743,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   3. TLS 1.2+ / DTLS 1.2+（11.1、RFC 8996 準拠。DTLS は 4.5 節の `rtc-dtls` 評価結果を踏まえ、`unsafe` 監査と `rust-version = "1.89"` 引き上げを含め別パッチで検討）
   4. PR-SCTP（10.1、`#![forbid(unsafe_code)]` 維持手段の調査）
 
-### 6.14 WP12: 将来構想（IPFIX over QUIC: `draft-llg-opsawg-ipfix-over-quic`）
+### 6.19 WP12: 将来構想（IPFIX over QUIC: `draft-llg-opsawg-ipfix-over-quic`）
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **参照仕様**: `draft-llg-opsawg-ipfix-over-quic-04`（IPFIXoQUIC、2026-10-26）
@@ -702,62 +755,12 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   - **接続・運用**: `RESET_STREAM` されたストリームの Template ID 再利用禁止（新規 Template ID を新ストリームで再定義）。再接続はデフォルト 60 秒に 1 回以下に制限。anycast IP への QUIC 接続設定を禁止。
   - **YANG 拡張**: `ietf-ipfix-psamp.yang` には `quicExporter` / `quicCollector` が存在しないため、将来 `yang/rsoftflowd.yang` で `exportingProcess/destination/DestinationParameters`（および `collectingProcess`）を `augment` する。
 
-### 6.15 WP13: 将来構想・高速化: XDP (`aya`) によるパケット処理加速
+### 6.20 WP13: 将来構想・高速化: XDP (`aya`) によるパケット処理加速
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **Status**: `[ ]` / **Commit**: `_______`
 - **内容**:
   - 将来的な XDP (`aya`) を用いたカーネル内パケット処理加速を見据え、`filterMatch` の IE を BPF 式（libpcap フィルタコンパイル等）に頼らず直接取り出す仕組み（`matches_direct`）の構造を維持・考慮する。
   - 現状の `parse_packet` 依存のままで問題なく、無理に BPF の制約と動作を合わせる必要はない。
-
----
-
-### 6.16 WP14: RFC 照合で判明した不適合の修正
-
-- **状態**: [ ]
-- `compile.rs`: Reverse IE があり方向キー（`pairs.rs`）がキーに 1 つもない Layout をエラーにする。
-- `psamp.rs`: `observationTimeMicroseconds` の Fraction 下位 11bit を `0x7ff` で落としてから換算する（nanoseconds は変えない）。
-- `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットの扱い（C / C++ 版の出力との違いが出るため、実施前に判断する）。
-- **受け入れ条件**: それぞれの単体テストが通り、`unidirectional` / `bidirectional` の既存テストが変わらず通る。
-
-### 6.17 WP15〜WP18: Layout 経路の NetFlow v1 / v5 / ntopng 対応（設計）
-
-#### 方針
-
-- フローの追跡は、すべての出力形式で `LayoutFlowTable` と Preset の Cache Layout を使う。違いは Encoder だけにする。
-- `LayoutRun` の Encoder を `enum`（`Template`: v9 / IPFIX、`Fixed`: v1 / v5、`Ntopng`）にする。`-M` の `LayoutExportWorker` も同じ `enum` を受け取る。
-- v1 / v5 / ntopng は Template を持たないので、`LayoutFlow` のキーのバイト列と `first` から固定の構造体 `FlowRecord`（両側のアドレス、ポート、ToS、TCP フラグ、オクテット、パケット、プロトコル、VLAN、MAC、開始・最終時刻）を取り出す関数を 1 つ作り、両方の Encoder が使う。取り出す位置は Layout から起動時に 1 回だけ計算する。
-- v1 / v5 / ntopng は Preset だけで使える。`--config` の `cacheLayout` と組み合わせた指定は、起動時にエラーにする。
-- 新しいコードは `src/exporter/fixed.rs`、`src/exporter/record.rs`（`FlowRecord`）に置き、`ntopng.rs` は `FlowRecord` を受け取るように変える。WP2 の移動と衝突しないように、WP2 の後に着手する。
-
-#### WP15: Preset の挙動を固定フローテーブルに合わせる
-
-現在の v9 / IPFIX（Preset）にもある差なので、最初に直す。
-
-| 項目 | 固定フローテーブル（C 版と同じ） | Preset の現状 | 対応 | 確認方法 |
-| --- | --- | --- | --- | --- |
-| MPLS ラベル | ラベルの段数と値がキー | キーでない（ラベルだけ違う 2 フローが 1 件になる） | 出力しない内部キーに追加（`ipVersion` の内部キーと同じ扱い） | 2026-12-28 に pcap で実行して確認（v5: 2 件、v9 / IPFIX: 1 件） |
-| 大きいフロー | 片側が $2^{31}$ を超えたら、そのパケットを含めて期限切れ | 32 bit を超える直前に期限切れにし、次のフローを作る | Preset 専用のしきい値を追加。`--config` の挙動は変えない | コード |
-| `-F hash` | スロット衝突で期限切れ | `-F` を無視 | WP7 の `flowLookup` で対応（WP18 の前提） | コード |
-| `dump-flows` | アドレスとポートを整形して表示 | キーを 16 進で表示 | Preset では同じ書式にする | コード |
-
-- **受け入れ条件**: MPLS、$2^{31}$ 超、`dump-flows` について、固定フローテーブルと同じ結果になるテストが通る。`--config` の既存テストは変わらない。
-
-#### WP16: NetFlow v1 / v5
-
-- ヘッダは `export_build_flow_header()` を共用する（v5 の `flow_sequence` は `flows_exported`、sampling は `0x4000 | rate`）。
-- IPv6 のフローは出力しない。パケットのある方向ごとに 1 レコードとする。上限は v1 が 24、v5 が 30 レコード。
-- `nextHop`、AS、mask は 0。順方向は値の小さい側（`Orientation::LowerSide`）とする。
-- `records_sent`、`flows_exported`、`flows_dropped`、`packets_sent` の数え方は `export_fixed.rs` と同じにする。`-l` の宛先選択も同じにする。
-- **受け入れ条件**: `--features softflowd_compat` のテストで、v1 / v5 のメッセージが旧経路とバイト単位で一致する（時刻を固定し、`-T` の各レベル、`-H`、`-s`、VLAN、MPLS、ICMP、片方向、上限による分割を含む）。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。
-
-#### WP17: ntopng
-
-- TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
-- VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
-- **受け入れ条件**: 同じフローから作る TLV ペイロードが、旧経路とバイト単位で一致する（`--features ntopng,softflowd_compat`）。CI に `libzmq` のある構成を追加する。
-
-#### WP18: 切り替えと隔離
-
 - 前提は WP7、WP15、WP16、WP17。
 - `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
 - `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。

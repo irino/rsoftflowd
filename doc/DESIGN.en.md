@@ -232,13 +232,13 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | F5 | Non-key fields | Counters, timestamps, TCP flags, first-packet values | Done |
 | F6 | Dynamic Template / Data Record generation | IPFIX & NetFlow v9 (v9 timestamps restricted to IE 21/22, Section 5.6); move `cache/layout/export.rs` to `exporter/` | Done (move pending) |
 | F7 | Direction handling | `cacheLayout/direction` (`unidirectional` / `bidirectional`, default `bidirectional`) | Done |
-| F8 | Reverse IEs (PEN 29305) | Validated & exported; `isFlowKey` disallowed; `unidirectional` warns (0). Audit results in Section 5.8 (non-compliance: WP14) | Partial |
+| F8 | Reverse IEs (PEN 29305) | Validated & exported; `isFlowKey` disallowed; `unidirectional` warns (0). Audit results in Section 5.8 (non-compliance: WP6) | Partial |
 | F9 | `ipv4MapIPv6` | `cacheLayout` leaf (default `true`); stores IPv4 as `::ffff:a.b.c.d` with implicit trailing `ipVersion` key | Done |
 | F10a | `icmpTypeCodeAsDestinationTransportPort` | `cacheLayout` leaf (default `true`); stores `type * 256 + code` in `destinationTransportPort` and 0 in `sourceTransportPort` | Done |
 | F10b | `splitSharedInformationElements` | `exportingProcess` leaf (default `true`); splits into 4 Templates (IPv4/IPv6 × ICMP/non-ICMP) | Done |
 | F11 | Enterprise-specific IEs | Needs definition mechanism (except Reverse PEN 29305 and proprietary extensions) | Excluded |
 | 4h | Switch config-less path to preset Cache Layout | Completed in commit `9a82572` | Done |
-| 4i (rev) | Isolate legacy path into `src/compat/` | Retain behind `--features softflowd_compat` (WP1) | Todo |
+| 4i (rev) | Isolate legacy path into `src/compat/` | Retain behind `--features softflowd_compat` (WP1a) | Done |
 
 ### G. ExportingProcess
 
@@ -457,7 +457,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 - **Decision**: For `softflowd` compatibility, **restrict NetFlow v9 timestamp IEs to `21` (`flowEndSysUpTime`) and `22` (`flowStartSysUpTime`) even under `--config`**.
 - **Code alignment**:
   - `src/cache/layout/preset.rs` and `src/exporter/export_template.rs` already emit IE `21/22` only for `version == 9`.
-  - `src/cache/layout/export.rs` L36–42 sets `NETFLOW9_ALLOWED_ABOVE_LAST = [136, 139]`, rejecting `150..=157` in NetFlow v9. **Keep this restriction** and add an explicit rejection test for `--config` NetFlow v9 Layouts containing `150..=157` (WP7).
+  - `src/cache/layout/export.rs` L36–42 sets `NETFLOW9_ALLOWED_ABOVE_LAST = [136, 139]`, rejecting `150..=157` in NetFlow v9. **Keep this restriction** and add an explicit rejection test for `--config` NetFlow v9 Layouts containing `150..=157` (WP1e).
 
 ### 5.7 `flow_lookup` Current State and Specification (`tree` / `hash-tree` / `hash`)
 
@@ -466,7 +466,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
   - Current Layout path (`src/cache/layout/table.rs`): uses **`HashMap<Arc<[u8]>, LayoutFlow>` only**; `src/config/apply.rs` `check_layout()` (L148–153) warns and ignores `--flow-lookup`.
 - **Target specification**:
   - Allowed values: **`tree`**, **`hash-tree`** (default), **`hash`** (no `hash+tree` alias).
-  - Add `flowLookup` (`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`) to `yang/rsoftflowd.yang` (WP7).
+  - Add `flowLookup` (`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`) to `yang/rsoftflowd.yang` (WP1e).
   - Implement in `LayoutFlowTable`: `HashTree` (`HashMap`), `Tree` (`BTreeMap`), and `Hash` (`HashMap` + fixed `nbuckets` slot index evicting colliding resident flows to `pending`).
 
 ---
@@ -476,7 +476,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 | § | Requirement | Level | Verdict | Current state |
 | --- | --- | --- | --- | --- |
 | 4 | Source / destination directional keys define the Biflow direction | Definition | ○ | Six pairs in `pairs.rs`. The MAC pair is 56 / 57 (softflowd compatible); 80 / 81 are not supported |
-| 4 | No Reverse IE in a record without a directional key | MUST NOT | × | `compile.rs` accepts Reverse IEs with `protocolIdentifier` as the only key (run in both directions, WP14) |
+| 4 | No Reverse IE in a record without a directional key | MUST NOT | × | `compile.rs` accepts Reverse IEs with `protocolIdentifier` as the only key (run in both directions, WP6) |
 | 4 | The receiver drops and logs such illegal records | SHOULD | × | The collector does not check (code) |
 | 4 | Uniflows have no Reverse IE (counters only are allowed) | SHOULD | △ | In `unidirectional`, non-counter Reverse IEs also only warn and are 0 |
 | 5.1 | The initiator is the Source | SHOULD (when needed) | ○ | `bidirectional` uses the side of the first packet; after an active timeout, that of the next packet |
@@ -502,18 +502,18 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | 4a–4h | IE table, extraction, validation, Layout table, dynamic export, preset switch | `src/ie/`, `src/cache/layout/` | `9a82572` |
 | [x] | R1 | `-R` Template decoding, unknown skip, session isolation, sequence gaps | `src/collector.rs`, `src/capture.rs` | `65721ee`..`8f301be` |
 | [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
-| [ ] | **WP1** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
+| [x] | **WP1a** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
+| [ ] | **WP1b** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | |
+| [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
+| [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
+| [ ] | **WP1e** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [ ] | **WP1f** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
-| [ ] | **WP15** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | |
-| [ ] | **WP16** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
-| [ ] | **WP17** | ntopng export on the Layout path | `src/exporter/` | |
-| [ ] | **WP18** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
-| [ ] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
-| [ ] | **WP4** | Add `ntopng` YANG extension (`extendedVersion`) and `ipfixVersion == 0` wiring | `yang/rsoftflowd.yang`, `src/config/` | |
+| [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
+| [x] | **WP4** | Add `ntopng` YANG extension (`extendedVersion`) and `ipfixVersion == 0` wiring | `yang/rsoftflowd.yang`, `src/config/` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [ ] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
-| [ ] | **WP14** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits) | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
-| [ ] | **WP6** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
-| [ ] | **WP7** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [ ] | **WP6** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits) | `src/cache/layout/compile.rs`, `src/collector.rs`, `src/exporter/psamp.rs` | |
+| [ ] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
@@ -538,19 +538,71 @@ Common rules for every WP:
   - `src/capture.rs`: `get_interface_mac()` → `interface_mac()`
   - Audit `set_*` methods (`set_pkts_until_template`, `set_if_index`, `set_source_port`, `set_flow_lookup`, `set_datalink`) for consistency (setter `set_` prefixes are idiomatic in Rust, whereas `get_` on getters is not).
 
-### 6.3 WP1: Stage 4i (Revised) — Legacy Isolation in `src/compat/` (`--features softflowd_compat`)
+### 6.3 WP1a: Stage 4i (Revised) — Legacy Isolation in `src/compat/` (`--features softflowd_compat`)
 
-- **Status**: Partial / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `b563d91f3a8a021310201ed7e2d2382b72ae5358`
 - Add `softflowd_compat = []` to `Cargo.toml` `[features]` (not in `default`).
 - Move legacy fixed `Flow` / `FlowKey` / `expire.rs` / fixed-template export path into `src/compat/mod.rs` under `#[cfg(feature = "softflowd_compat")]`.
 - Keep shared primitives (`ExpiryKey`, `ExpiryReason`, `ExpireMode`, `FLOW_END_REASON_*`, `FlowTrackParameters`, `TimeVal`, `NetflowTarget`, `v9_sequence`, `ipfix_idle_templates`) outside `compat`.
 - Verify both `cargo test` and `cargo test --features softflowd_compat` pass with zero warnings.
 - **Target files**: `Cargo.toml`, `src/lib.rs`, `src/compat/mod.rs` (new), `src/flow.rs`, `src/expire.rs`, `src/exporter/export.rs`, `src/exporter/export_common.rs`, `src/exporter/export_fixed.rs`, `src/exporter/export_template.rs`, `src/capture.rs`, `src/bin/rsoftflowd.rs`. In `src/bin/rsoftflowd.rs`, gate the legacy paths and their parity tests with the feature.
 - **Done and remaining**: the fixed-Template NetFlow v9 / IPFIX exporter is now in `src/compat/` (the binary exports v9 / IPFIX from a Cache Layout, so it never reached it). The fixed flow table and its expiry stay in the default build, because NetFlow v1 / v5 (the default) and ntopng still use them. Moving them needs v1 / v5 / ntopng support in the Layout path first.
-- **Remaining work**: WP15–WP18 (Section 6.17) isolate the fixed flow table.
+- **Remaining work**: WP1b–WP1f (Sections 6.4–6.8) isolate the fixed flow table.
 
+### 6.4 WP1b: Make the Preset Cache Layout Behave as the Fixed Flow Table
 
-### 6.4 WP2: Directory Separation per RFC 6728 UML
+- **Status**: `[ ]` / **Commit**: `_______`
+- **Approach**:
+  - Every export format tracks flows with `LayoutFlowTable` and the preset Cache Layout. Only the encoder differs.
+  - The encoder of `LayoutRun` becomes an `enum` (`Template`: v9 / IPFIX, `Fixed`: v1 / v5, `Ntopng`). The `LayoutExportWorker` of `-M` takes the same `enum`.
+  - v1 / v5 / ntopng have no Template. One function turns the key bytes and `first` of a `LayoutFlow` into a fixed struct `FlowRecord` (addresses, ports, ToS, TCP flags, octets and packets of both sides, protocol, VLAN, MAC, start and last time), and both encoders use it. The places are computed once from the Layout at startup.
+  - v1 / v5 / ntopng work with the preset only. Combining them with a `cacheLayout` of `--config` is an error at startup.
+  - New code goes in `src/exporter/fixed.rs` and `src/exporter/record.rs` (`FlowRecord`); `ntopng.rs` is changed to take a `FlowRecord`. Start after WP2 to avoid conflicts with its moves.
+- **WP1b Details**:
+  These differences exist in today's v9 / IPFIX (preset) too, so fix them first.
+
+  | Item | Fixed flow table (as C) | Preset today | Change | How it was checked |
+  | --- | --- | --- | --- | --- |
+  | MPLS labels | Depth and values are part of the key | Not in the key (two flows that differ only in labels become one) | Add a hidden key that is not exported (as the hidden `ipVersion` key) | Run with a pcap on 2026-12-28 (v5: 2 flows, v9 / IPFIX: 1) |
+  | Large flows | Expired when a side exceeds $2^{31}$, including that packet | Expired just before 32 bits overflow; a new flow starts | A threshold for the preset only; `--config` is unchanged | Code |
+  | `-F hash` | Expiry on a slot collision | `-F` is ignored | `flowLookup` of WP1e (prerequisite of WP1f) | Code |
+  | `dump-flows` | Formatted addresses and ports | The key in hexadecimal | The same format with the preset | Code |
+
+- **Acceptance**: tests pass showing the same results as the fixed flow table for MPLS, over $2^{31}$ and `dump-flows`. The existing `--config` tests do not change.
+
+### 6.5 WP1c: NetFlow v1 / v5 on the Layout Path
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Share `export_build_flow_header()` for the header (`flow_sequence` of v5 is `flows_exported`, sampling is `0x4000 | rate`).
+- IPv6 flows are not exported. One record for each direction that has packets; at most 24 records for v1 and 30 for v5.
+- `nextHop`, AS and masks are 0. Forward is the side with the lower value (`Orientation::LowerSide`).
+- Count `records_sent`, `flows_exported`, `flows_dropped` and `packets_sent` as `export_fixed.rs` does, and choose destinations for `-l` the same way.
+- **Acceptance**: with `--features softflowd_compat`, tests show that v1 / v5 messages are byte-for-byte those of the old path (with a fixed clock; including each `-T` level, `-H`, `-s`, VLAN, MPLS, ICMP, one direction only and splitting at the record limit). The results of `tools/softflowd_test_parity.py` of the softflowd repository do not change.
+
+### 6.6 WP1d: ntopng on the Layout Path
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
+- VLAN and MAC are written only with `-T vlan` / `-T ether`.
+- **Acceptance**: the TLV payload of the same flows is byte-for-byte that of the old path (`--features ntopng,softflowd_compat`). Add a CI configuration with `libzmq`.
+
+### 6.7 WP1e: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Add test confirming `--config` NetFlow v9 Layouts with IE `150..=157` fail cleanly (only `21/22` permitted).
+- Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang`, implement all three modes in `LayoutFlowTable`, and remove the ignore warning in `apply.rs`.
+- **Acceptance**: each of the three `flow_lookup` modes works both with `--config` and with the preset, and the test of expiry on a `Hash` slot collision passes.
+
+### 6.8 WP1f: Switch Over and Isolate the Fixed Flow Table
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- Requires WP1e, WP1b, WP1c and WP1d.
+- `rsoftflowd` always creates a `LayoutRun`; remove `Option<LayoutRun>` and its `None` branches.
+- Separate `FlowTrackParameters` from `FlowTracker`, then move `FlowTracker`, the fixed-table parts of `expire.rs`, `export_fixed.rs` and `send_flows()` to `src/compat/`.
+- Keep the comparison tests under `softflowd_compat`.
+- **Acceptance**: `cargo test` and `cargo test --features softflowd_compat` pass without warnings, and the results of `tools/softflowd_test_parity.py` of the softflowd repository do not change. Compare memory use and time before and after, and record the results.
+
+### 6.9 WP2: Directory Separation per RFC 6728 UML
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Move `src/cache/layout/export.rs` → `src/exporter/layout.rs`.
@@ -558,15 +610,15 @@ Common rules for every WP:
 - Extract pcap/offline input initialization from `src/capture.rs` into `src/observation_point/`.
 - **Acceptance**: `src/cache/layout/` no longer depends directly on `crate::exporter`, and all tests pass.
 
-### 6.5 WP3: Update IANA IE Registry to `2026-12-01`
+### 6.10 WP3: Update IANA IE Registry to `2026-12-01`
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `18e005044f10bcef328848f6bdc1b818aa2953be`
 - Fetch `https://www.iana.org/assignments/ipfix/ipfix.xml` (`2026-12-01`), run `python3 scripts/gen_ie_table.py ipfix.xml`, inspect diffs against `2019-07-25`, and run `cargo test`.
 - **Acceptance**: the `updated` date at the top of `src/ie/table.rs` is `2026-12-01`, and all tests pass.
 
-### 6.6 WP4: `ntopng` YANG Extension (`extendedVersion`)
+### 6.11 WP4: `ntopng` YANG Extension (`extendedVersion`)
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `a0606bea311e7e85a12dd7600b4e4d40ca790369`
 - **YANG 1.1 constraint (RFC 7950 §7.17)**: `grouping commonExporterParameters` cannot be targeted directly by `augment`. Define `grouping commonExporterExtension` and `augment` all three containers that `use` it (`udpExporter`, `tcpExporter`, `sctpExporter`).
 - **Mutual exclusion with `ipfixVersion != 0`**:
   - **Option A (Recommended, preserves RFC 6728 schema paths)**: Augment `leaf extendedVersion` (`type string`, `default "ntopng"`) onto the 3 containers, enforce at runtime (and annotate with YANG `when "../ipfix:ipfixVersion = 0"`) that setting `extendedVersion` when `ipfixVersion != 0` is an error.
@@ -576,114 +628,60 @@ Common rules for every WP:
 - **`when` check in `pyang-rust` (to consider)**: `validate()` does not check `when` today, so the check in `apply.rs` above is needed. Consider adding to `pyang-rust` a `when` check limited to the form `../sibling-leaf = constant`, not the whole of XPath (an omitted sibling is evaluated with its `default`; unsupported expressions stay in the "not checked" list).
 - **Acceptance**: `generated.rs` is generated without errors. Unit tests pass showing that `ipfixVersion: 0` with `extendedVersion` omitted or `"ntopng"` selects ntopng, and that `"unknown"`, or an explicit value with a non-zero `ipfixVersion`, is an error.
 
-### 6.7 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
+### 6.12 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Log unknown/unused IEs received in `-R` Data Records (RFC 7011 §9, `MUST`, ×), avoiding log flooding.
 - Increase `-R` UDP socket `SO_RCVBUF` (e.g., 4 MiB matching `collector`) and verify 120-message burst ingestion without drops.
 
-### 6.8 WP6: Migrate `preset.rs` Defaults to YANG `default`
+### 6.13 WP6: Fix Non-compliance Found by the RFC Audits
+
+- **Status**: `[ ]` / **Commit**: `_______`
+- `compile.rs`: make it an error when a Layout has Reverse IEs and no directional key (`pairs.rs`).
+- `psamp.rs`: clear the bottom 11 Fraction bits (`0x7ff`) of `observationTimeMicroseconds` before conversion (nanoseconds unchanged).
+- `collector.rs`: drop and log Biflow records without a directional key; handling of the low bits of IE 154 / 155 (decide first, as the output would differ from C / C++).
+- **Acceptance**: unit tests for each pass, and the existing `unidirectional` / `bidirectional` tests still pass.
+
+### 6.14 WP7: Migrate `preset.rs` Defaults to YANG `default`
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Replace hardcoded literals in `src/cache/layout/preset.rs` with `*_or_default()` calls on `generated.rs` types, adding any missing defaults to `yang/rsoftflowd.yang`.
 - **Acceptance**: the defaults in `preset.rs` come from `*_or_default()` of `generated.rs`, and the preset output is byte-for-byte the same as before.
 
-### 6.9 WP7: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
-
-- **Status**: `[ ]` / **Commit**: `_______`
-- Add test confirming `--config` NetFlow v9 Layouts with IE `150..=157` fail cleanly (only `21/22` permitted).
-- Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang`, implement all three modes in `LayoutFlowTable`, and remove the ignore warning in `apply.rs`.
-- **Acceptance**: each of the three `flow_lookup` modes works both with `--config` and with the preset, and the test of expiry on a `Hash` slot collision passes.
-
-### 6.10 WP8: Stage 5 — Multiple Caches & ExportingProcesses (B4–B7, E8)
+### 6.15 WP8: Stage 5 — Multiple Caches & ExportingProcesses (B4–B7, E8)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Multi-branch graph resolution in `src/config/pipeline.rs`, per-`observationDomainId` flow separation (B7 `MUST`), per-Cache stats/expiry/control-socket views, per-ExportingProcess state, and allowing valid sink Configurations without `cache` or `exportingProcess` (B1).
 
-### 6.11 WP9: Stage 6 — Multiple ObservationPoints (B2, B3, C2)
+### 6.16 WP9: Stage 6 — Multiple ObservationPoints (B2, B3, C2)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Parallel dispatch to multiple SelectionProcesses, per-ObservationPoint Selector state (Selection Sequence), and multi-interface capture.
 
-### 6.12 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
+### 6.17 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Enable `immediateCache` (PSAMP Packet Reports via IE + Cache + `filterHash` `digestOutput`) and `permanentCache` / `exportInterval`.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
 
-### 6.13 WP11: Deferred — RFC 7011 Transport Extensions
+### 6.18 WP11: Deferred — RFC 7011 Transport Extensions
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - SCTP reconnection (10.2.4), PMTU discovery (10.3.3), TLS 1.2+ / DTLS 1.2+ (11.1; evaluate `rtc-dtls` per Section 4.5 including `unsafe` audit and `rust-version = "1.89"` bump), and PR-SCTP (10.1).
 
-### 6.14 WP12: Future Vision — IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`)
+### 6.19 WP12: Future Vision — IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - Reference: `draft-llg-opsawg-ipfix-over-quic-04` (IPFIXoQUIC, 2026-10-26).
 - Design points: Exporter = QUIC client, Collector = QUIC server, ALPN `"IPFIXoQ"` (`0x49 0x50 0x46 0x49 0x58 0x6f 0x51`), client-initiated unidirectional streams (`0x2`), binding each `(Transport Session, Observation Domain ID, Template ID)` to a single stream without cross-stream rebinding, per-`(Transport Session, Stream ID, Observation Domain ID)` Sequence Numbers, mandatory TLS 1.3+ client-certificate mutual authentication, **strict prohibition of 0-RTT Early Data (`MUST NOT`)**, no Template ID reuse after `RESET_STREAM`, minimum 60s default reconnect interval, no anycast targets, and future `yang/rsoftflowd.yang` augmentation for QUIC parameters.
 
-### 6.15 WP13: Future Vision & Acceleration: XDP (`aya`)
+### 6.20 WP13: Future Vision & Acceleration: XDP (`aya`)
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - **Details**:
 - To prepare for future in-kernel packet processing acceleration via XDP (`aya`), maintain the design principle of extracting `filterMatch` IEs directly without complex BPF filter compilation (`matches_direct`).
 - Current reliance on `parse_packet` is fully acceptable and need not be rigidly constrained by BPF bytecode limitations.
-
----
-
-### 6.16 WP14: Fix Non-compliance Found by the RFC Audits
-
-- **Status**: [ ]
-- `compile.rs`: make it an error when a Layout has Reverse IEs and no directional key (`pairs.rs`).
-- `psamp.rs`: clear the bottom 11 Fraction bits (`0x7ff`) of `observationTimeMicroseconds` before conversion (nanoseconds unchanged).
-- `collector.rs`: drop and log Biflow records without a directional key; handling of the low bits of IE 154 / 155 (decide first, as the output would differ from C / C++).
-- **Acceptance**: unit tests for each pass, and the existing `unidirectional` / `bidirectional` tests still pass.
-
-### 6.17 WP15–WP18: NetFlow v1 / v5 / ntopng on the Layout Path (Design)
-
-#### Approach
-
-- Every export format tracks flows with `LayoutFlowTable` and the preset Cache Layout. Only the encoder differs.
-- The encoder of `LayoutRun` becomes an `enum` (`Template`: v9 / IPFIX, `Fixed`: v1 / v5, `Ntopng`). The `LayoutExportWorker` of `-M` takes the same `enum`.
-- v1 / v5 / ntopng have no Template. One function turns the key bytes and `first` of a `LayoutFlow` into a fixed struct `FlowRecord` (addresses, ports, ToS, TCP flags, octets and packets of both sides, protocol, VLAN, MAC, start and last time), and both encoders use it. The places are computed once from the Layout at startup.
-- v1 / v5 / ntopng work with the preset only. Combining them with a `cacheLayout` of `--config` is an error at startup.
-- New code goes in `src/exporter/fixed.rs` and `src/exporter/record.rs` (`FlowRecord`); `ntopng.rs` is changed to take a `FlowRecord`. Start after WP2 to avoid conflicts with its moves.
-
-#### WP15: Make the Preset Behave as the Fixed Flow Table
-
-These differences exist in today's v9 / IPFIX (preset) too, so fix them first.
-
-| Item | Fixed flow table (as C) | Preset today | Change | How it was checked |
-| --- | --- | --- | --- | --- |
-| MPLS labels | Depth and values are part of the key | Not in the key (two flows that differ only in labels become one) | Add a hidden key that is not exported (as the hidden `ipVersion` key) | Run with a pcap on 2026-12-28 (v5: 2 flows, v9 / IPFIX: 1) |
-| Large flows | Expired when a side exceeds $2^{31}$, including that packet | Expired just before 32 bits overflow; a new flow starts | A threshold for the preset only; `--config` is unchanged | Code |
-| `-F hash` | Expiry on a slot collision | `-F` is ignored | `flowLookup` of WP7 (prerequisite of WP18) | Code |
-| `dump-flows` | Formatted addresses and ports | The key in hexadecimal | The same format with the preset | Code |
-
-- **Acceptance**: tests pass showing the same results as the fixed flow table for MPLS, over $2^{31}$ and `dump-flows`. The existing `--config` tests do not change.
-
-#### WP16: NetFlow v1 / v5
-
-- Share `export_build_flow_header()` for the header (`flow_sequence` of v5 is `flows_exported`, sampling is `0x4000 | rate`).
-- IPv6 flows are not exported. One record for each direction that has packets; at most 24 records for v1 and 30 for v5.
-- `nextHop`, AS and masks are 0. Forward is the side with the lower value (`Orientation::LowerSide`).
-- Count `records_sent`, `flows_exported`, `flows_dropped` and `packets_sent` as `export_fixed.rs` does, and choose destinations for `-l` the same way.
-- **Acceptance**: with `--features softflowd_compat`, tests show that v1 / v5 messages are byte-for-byte those of the old path (with a fixed clock; including each `-T` level, `-H`, `-s`, VLAN, MPLS, ICMP, one direction only and splitting at the record limit). The results of `tools/softflowd_test_parity.py` of the softflowd repository do not change.
-
-#### WP17: ntopng
-
-- Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
-- VLAN and MAC are written only with `-T vlan` / `-T ether`.
-- **Acceptance**: the TLV payload of the same flows is byte-for-byte that of the old path (`--features ntopng,softflowd_compat`). Add a CI configuration with `libzmq`.
-
-#### WP18: Switch Over and Isolate
-
-- Requires WP7, WP15, WP16 and WP17.
-- `rsoftflowd` always creates a `LayoutRun`; remove `Option<LayoutRun>` and its `None` branches.
-- Separate `FlowTrackParameters` from `FlowTracker`, then move `FlowTracker`, the fixed-table parts of `expire.rs`, `export_fixed.rs` and `send_flows()` to `src/compat/`.
-- Keep the comparison tests under `softflowd_compat`.
-- **Acceptance**: `cargo test` and `cargo test --features softflowd_compat` pass without warnings, and the results of `tools/softflowd_test_parity.py` of the softflowd repository do not change. Compare memory use and time before and after, and record the results.
 
 ## 7. Open Audits & Pre-Implementation Checks
 
