@@ -3,6 +3,9 @@
 
 //! Tests that the export output of the cache layout matches the legacy export path for presets.
 
+// These tests use the exporter of src/compat/.
+#![cfg(feature = "softflowd_compat")]
+
 use byteorder::{BigEndian, ByteOrder};
 use rsoftflowd::cache::layout::preset::{PresetOptions, preset_encoder};
 use rsoftflowd::cache::layout::table::LayoutFlowTable;

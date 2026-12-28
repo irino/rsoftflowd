@@ -43,6 +43,13 @@ jobs:
       - name: Tests
         run: cargo test
 
+      # The fixed-Template exporter of src/compat/ and its tests, which compare it
+      # with the Cache Layout export.
+      - name: Clippy and tests with softflowd_compat
+        run: |
+          cargo clippy --all-targets --features softflowd_compat -- -D warnings
+          cargo test --features softflowd_compat
+
       # The records of an IPv6 packet that carries the protocol 1 (an
       # unusual flow) must have the layout of the ordinary IPv6 template.
       - name: Check IPv6 IPFIX record layout

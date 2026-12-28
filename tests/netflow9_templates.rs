@@ -8,6 +8,9 @@
 //! out, so a test that needs them in the first packet cannot share a process
 //! with other tests that send flows.
 
+// These tests use the exporter of src/compat/.
+#![cfg(feature = "softflowd_compat")]
+
 mod common;
 
 use std::net::UdpSocket;

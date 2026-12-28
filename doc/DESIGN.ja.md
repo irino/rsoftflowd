@@ -550,7 +550,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.3 WP1: 段階 4i（改）— 旧経路の `src/compat/` 隔離と `--features softflowd_compat`
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: 一部 / **Commit**: `_______`
 - **対象**: `Cargo.toml`, `src/lib.rs`, `src/compat/mod.rs`（新規）, `src/flow.rs`, `src/expire.rs`, `src/exporter/export.rs`, `src/exporter/export_common.rs`, `src/exporter/export_fixed.rs`, `src/exporter/export_template.rs`, `src/capture.rs`, `src/bin/rsoftflowd.rs`。
 - **手順**:
   1. `Cargo.toml` `[features]` に `softflowd_compat = []` を追加（`default` には含めない）。
@@ -558,6 +558,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   3. 既定ビルド（feature なし）で共有されている定数・型（`ExpiryKey`, `ExpiryReason`, `ExpireMode`, `FLOW_END_REASON_*`, `FlowTrackParameters`, `TimeVal`, `NetflowTarget`, `v9_sequence` カウンタ、`ipfix_idle_templates` 等）は `src/common.rs`・`src/cache/queue.rs`・`src/exporter/` の共通モジュールに残す。
   4. `src/bin/rsoftflowd.rs` で feature 無効時に旧経路・旧一致テストを `#[cfg(feature = "softflowd_compat")]` で制御する。
 - **受け入れ条件**: `cargo test`（feature なし）と `cargo test --features softflowd_compat` の双方が警告ゼロで通ること。
+- **実施内容と残り**: 固定 Template の NetFlow v9 / IPFIX エクスポータを `src/compat/` に移した（バイナリは v9 / IPFIX を Cache Layout で出力するため到達しない）。固定フローテーブルと期限切れ処理は、NetFlow v1 / v5（既定）と ntopng がまだ使うため、既定ビルドに残す。これらを移すには、先に Layout 経路の v1 / v5 / ntopng 対応が必要である。
 
 ### 6.4 WP2: RFC 6728 UML に従うディレクトリ分離
 

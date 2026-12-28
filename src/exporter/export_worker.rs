@@ -18,7 +18,9 @@
 use crate::cache::layout::export::{LayoutClock, LayoutEncoder, send_layout_flows};
 use crate::cache::layout::table::LayoutFlow;
 use crate::common::{Flow, FlowTrackParameters, TimeVal};
-use crate::exporter::export_common::{ipfix_idle_templates, send_idle_templates};
+use crate::exporter::export_common::ipfix_idle_templates;
+#[cfg(feature = "softflowd_compat")]
+use crate::exporter::export_common::send_idle_templates;
 use crate::exporter::{Destination, NetflowTarget, SendParameter, send_flows};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
@@ -79,13 +81,17 @@ impl ExportWorker {
         };
         let handle = std::thread::spawn(move || {
             // What the last batch had, for templates that are sent without flows.
+            #[cfg(feature = "softflowd_compat")]
             let (mut ifidx, mut verbose) = (0, false);
             loop {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(Message::Batch(batch)) => {
                         param.system_boot_time = batch.system_boot_time;
                         param.last_packet_time = batch.last_packet_time;
-                        (ifidx, verbose) = (batch.ifidx, batch.verbose);
+                        #[cfg(feature = "softflowd_compat")]
+                        {
+                            (ifidx, verbose) = (batch.ifidx, batch.verbose);
+                        }
                         let flow_refs: Vec<&Flow> = batch.flows.iter().collect();
                         let sp = SendParameter {
                             flows: &flow_refs,
@@ -99,6 +105,8 @@ impl ExportWorker {
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {
+                        // NetFlow v1 and v5 have no Templates.
+                        #[cfg(feature = "softflowd_compat")]
                         send_idle_templates(&target, &mut param, ifidx, verbose);
                     }
                     Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,

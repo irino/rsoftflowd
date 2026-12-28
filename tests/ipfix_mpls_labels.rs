@@ -16,8 +16,11 @@ use std::time::Duration;
 use byteorder::{BigEndian, ByteOrder};
 
 use rsoftflowd::common::{FlowTrackParameters, TimeVal};
+#[cfg(feature = "softflowd_compat")]
 use rsoftflowd::exporter::export_common::set_pkts_until_template;
-use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
+use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::{SendParameter, send_flows};
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
 use rsoftflowd::cache::layout::run::LayoutRun;
@@ -31,6 +34,7 @@ fn shim(label: u32, exp: u32, bottom: u32, ttl: u32) -> u32 {
     (label << 12) | (exp << 9) | (bottom << 8) | ttl
 }
 
+#[cfg(feature = "softflowd_compat")]
 /// Sends one IPv4 flow with the label stack `labels`, `max_num_label` of them exported.
 fn export_flow_with_labels(labels: &[u32], max_num_label: u8) -> Vec<u8> {
     let recv_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind the receiver");
@@ -218,6 +222,7 @@ fn export_flow_with_labels_layout(labels: &[u32], max_num_label: u8) -> Vec<u8> 
     buf[..len].to_vec()
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_mpls_label_stack_sections_are_exported_without_the_ttl() {
     // Label 0x12345, Exp 5, not the bottom, TTL 64; then label 0x00678, Exp 0, the bottom, TTL 63.

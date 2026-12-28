@@ -536,12 +536,13 @@ Common rules for every WP:
 
 ### 6.3 WP1: Stage 4i (Revised) — Legacy Isolation in `src/compat/` (`--features softflowd_compat`)
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: Partial / **Commit**: `_______`
 - Add `softflowd_compat = []` to `Cargo.toml` `[features]` (not in `default`).
 - Move legacy fixed `Flow` / `FlowKey` / `expire.rs` / fixed-template export path into `src/compat/mod.rs` under `#[cfg(feature = "softflowd_compat")]`.
 - Keep shared primitives (`ExpiryKey`, `ExpiryReason`, `ExpireMode`, `FLOW_END_REASON_*`, `FlowTrackParameters`, `TimeVal`, `NetflowTarget`, `v9_sequence`, `ipfix_idle_templates`) outside `compat`.
 - Verify both `cargo test` and `cargo test --features softflowd_compat` pass with zero warnings.
 - **Target files**: `Cargo.toml`, `src/lib.rs`, `src/compat/mod.rs` (new), `src/flow.rs`, `src/expire.rs`, `src/exporter/export.rs`, `src/exporter/export_common.rs`, `src/exporter/export_fixed.rs`, `src/exporter/export_template.rs`, `src/capture.rs`, `src/bin/rsoftflowd.rs`. In `src/bin/rsoftflowd.rs`, gate the legacy paths and their parity tests with the feature.
+- **Done and remaining**: the fixed-Template NetFlow v9 / IPFIX exporter is now in `src/compat/` (the binary exports v9 / IPFIX from a Cache Layout, so it never reached it). The fixed flow table and its expiry stay in the default build, because NetFlow v1 / v5 (the default) and ntopng still use them. Moving them needs v1 / v5 / ntopng support in the Layout path first.
 
 ### 6.4 WP2: Directory Separation per RFC 6728 UML
 

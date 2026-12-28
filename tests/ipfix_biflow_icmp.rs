@@ -19,8 +19,11 @@ use std::time::Duration;
 use byteorder::{BigEndian, ByteOrder};
 
 use rsoftflowd::common::{FlowTrackParameters, TimeVal};
+#[cfg(feature = "softflowd_compat")]
 use rsoftflowd::exporter::export_common::set_pkts_until_template;
-use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
+use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::{SendParameter, send_flows};
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
 use rsoftflowd::cache::layout::run::LayoutRun;
@@ -83,6 +86,7 @@ fn data_set_length(packet: &[u8], wanted: u16) -> usize {
 }
 
 // Sends one ICMP flow that has octets in both directions, with -b.
+#[cfg(feature = "softflowd_compat")]
 fn export_icmp_biflow() -> Vec<u8> {
     let recv_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind the receiver");
     let recv_addr = recv_socket.local_addr().unwrap();
@@ -240,6 +244,7 @@ fn export_icmp_biflow_layout() -> Vec<u8> {
     buf[..len].to_vec()
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_icmp_has_no_biflow_template_and_one_record_for_each_direction() {
     let packet = export_icmp_biflow();

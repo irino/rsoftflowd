@@ -251,6 +251,7 @@ fn test_exporter_netflow_v5() {
     assert!(count > 0);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_exporter_netflow_v9() {
     let packet = test_exporter_version(9);
@@ -259,6 +260,7 @@ fn test_exporter_netflow_v9() {
     assert_eq!(version, 9);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_exporter_ipfix() {
     let packet = test_exporter_version(10);
@@ -267,6 +269,7 @@ fn test_exporter_ipfix() {
     assert_eq!(version, 10);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_exporter_ipfix_biflow() {
     let recv_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind UDP receiver socket");
@@ -1180,6 +1183,7 @@ fn test_d27_gauge_clock_threaded() {
     let _ = std::fs::remove_file(pcap_path);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_d32_option_record_exporter_address() {
     // IPv4 address
@@ -1213,6 +1217,7 @@ fn test_d32_option_record_exporter_address() {
 
 // C: a name for -e can resolve to IPv4 and IPv6 addresses; each address field of the option record
 // takes the first address of its family.
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_option_record_takes_the_first_exporter_address_of_each_family() {
     let addrs: Vec<std::net::SocketAddr> = ["2001:db8::2", "192.0.2.2", "192.0.2.3", "2001:db8::3"]
@@ -1235,10 +1240,12 @@ fn test_option_record_takes_the_first_exporter_address_of_each_family() {
     );
 }
 
+#[cfg(feature = "softflowd_compat")]
 fn run_export_with_exporter_ip(exporter_ip: std::net::IpAddr) -> Vec<u8> {
     run_export_with_exporter_addrs(vec![std::net::SocketAddr::new(exporter_ip, 0)])
 }
 
+#[cfg(feature = "softflowd_compat")]
 fn run_export_with_exporter_addrs(exporter_addrs: Vec<std::net::SocketAddr>) -> Vec<u8> {
     let recv_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind UDP receiver socket");
     let recv_addr = recv_socket

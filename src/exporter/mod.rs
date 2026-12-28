@@ -10,13 +10,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod export;
 pub mod export_common;
 pub mod export_fixed;
-pub mod export_template;
 pub mod export_worker;
 #[cfg(feature = "ntopng")]
 pub mod ntopng;
 pub mod psamp;
 
 pub use export_common::ipfix_resend_template as resend_template;
+#[cfg(feature = "softflowd_compat")]
 pub use export_common::{send_ipfix, send_ipfix_bi, send_netflow_v9};
 pub use export_fixed::{send_netflow_v1, send_netflow_v5};
 #[cfg(feature = "ntopng")]
@@ -183,7 +183,10 @@ pub fn send_flows(mut sp: SendParameter) -> i32 {
     let r = match sp.target.version {
         1 => send_netflow_v1(&mut sp),
         5 => send_netflow_v5(&mut sp),
+        // The daemon exports NetFlow v9 and IPFIX from a Cache Layout.
+        #[cfg(feature = "softflowd_compat")]
         9 => send_netflow_v9(&mut sp),
+        #[cfg(feature = "softflowd_compat")]
         10 => {
             if sp.param.bidirection {
                 send_ipfix_bi(&mut sp)

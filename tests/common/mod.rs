@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use rsoftflowd::common::{ExpiryReason, FLOW_END_REASON_END_OF_FLOW, Flow, FlowKey, TimeVal};
 
+#[allow(dead_code)] // used only with softflowd_compat
 /// A TCP flow from 192.168.1.100:12345 to 192.168.1.200:80.
 pub fn make_dummy_flow() -> Flow {
     let key = FlowKey {

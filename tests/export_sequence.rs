@@ -14,9 +14,13 @@ use std::time::Duration;
 use byteorder::{BigEndian, ByteOrder};
 
 use rsoftflowd::common::FlowTrackParameters;
+#[cfg(feature = "softflowd_compat")]
 use rsoftflowd::exporter::export_common::set_pkts_until_template;
-use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
+use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::{SendParameter, send_flows};
 
+#[cfg(feature = "softflowd_compat")]
 /// Sends one flow with one direction twice and returns the two datagrams.
 fn two_messages(version: u32) -> [Vec<u8>; 2] {
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -124,6 +128,7 @@ fn two_layout_messages(version: u32) -> [Vec<u8>; 2] {
     })
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn the_sequence_number_and_the_count_follow_the_rfcs() {
     let [first, second] = two_messages(10);

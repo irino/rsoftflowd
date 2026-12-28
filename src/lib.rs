@@ -11,6 +11,8 @@ pub mod cli_errors;
 pub mod collector;
 pub mod collector_cli;
 pub mod common;
+#[cfg(feature = "softflowd_compat")]
+pub mod compat;
 pub mod config;
 pub mod control;
 pub mod daemon_setup;

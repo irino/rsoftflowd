@@ -27,6 +27,8 @@
 - Format: `cargo fmt`
 - Lint: `cargo clippy --all-targets -- -D warnings`
 - Test: `cargo test`
+- A change to the export code is also linted and tested with `--features softflowd_compat`
+  (`src/compat/`).
 - **Quality & Validation**: After making code changes, always run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and verify that there are no errors or warnings before completing the task (exception: validation checks can be skipped if changes are limited to Markdown files only).
 - Toolchain: the version pinned in `rust-toolchain.toml` (rustup installs it) and `libpcap-dev`.
   The minimum is Rust 1.88 (`rust-version`; the code uses let chains).

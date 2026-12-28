@@ -19,6 +19,8 @@ path = "src/bin/rsoftflowd_collector.rs"
 
 [features]
 default = []
+# The fixed-Template NetFlow v9 / IPFIX exporter that follows softflowd (src/compat/).
+softflowd_compat = []
 ntopng = ["dep:zmq"]
 
 [dependencies]

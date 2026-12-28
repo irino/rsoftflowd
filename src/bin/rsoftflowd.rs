@@ -28,8 +28,10 @@ use rsoftflowd::exporter::NetflowTarget;
 use rsoftflowd::exporter::export_common::IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE;
 use rsoftflowd::exporter::export_common::ipfix_set_template_initial_count;
 use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::export_common::send_idle_templates;
 use rsoftflowd::exporter::export_common::{
-    IPFIX_DEFAULT_TEMPLATE_TIMEOUT, ipfix_set_idle_templates, send_idle_templates,
+    IPFIX_DEFAULT_TEMPLATE_TIMEOUT, ipfix_set_idle_templates,
 };
 use rsoftflowd::exporter::psamp::send_psamp_idle_template;
 use rsoftflowd::format::format_ethermac;
@@ -587,7 +589,10 @@ fn run_main_loop(
             send_psamp_idle_template(&targets, &tracker.param);
         } else if let Some(layout) = layout_run.as_mut() {
             layout.send_idle_template(&targets, &mut tracker.param);
-        } else if !tracker.param.use_thread {
+        }
+        // Without a Layout the export is NetFlow v1, v5 or ntopng, which have no Templates.
+        #[cfg(feature = "softflowd_compat")]
+        if !tracker.param.is_psamp && layout_run.is_none() && !tracker.param.use_thread {
             send_idle_templates(&targets, &mut tracker.param, if_index, false);
         }
 

@@ -5,6 +5,9 @@
 //!
 //! This is a test binary of its own because the templates depend on a process-wide counter.
 
+// These tests use the exporter of src/compat/.
+#![cfg(feature = "softflowd_compat")]
+
 mod common;
 
 use std::net::UdpSocket;

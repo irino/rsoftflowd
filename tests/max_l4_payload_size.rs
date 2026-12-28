@@ -12,13 +12,20 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use rsoftflowd::common::{FlowTrackParameters, TimeVal};
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::export_common::set_pkts_until_template;
+#[cfg(feature = "softflowd_compat")]
 use rsoftflowd::exporter::export_common::{
-    IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE, IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE,
-    IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE, ipfix_get_max_l4_payload_size,
-    ipfix_set_max_l4_payload_size, set_pkts_until_template,
+    IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE, ipfix_get_max_l4_payload_size,
+};
+use rsoftflowd::exporter::export_common::{
+    IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE, IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE,
+    ipfix_set_max_l4_payload_size,
 };
 use rsoftflowd::exporter::psamp::{psamp_datalinkframe_size, reset_psamp_state, send_psamp};
-use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
+use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::{SendParameter, send_flows};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -67,6 +74,7 @@ fn param() -> FlowTrackParameters {
     }
 }
 
+#[cfg(feature = "softflowd_compat")]
 /// Exports 60 flows and returns the datagrams.
 fn export_flows(version: u32) -> Vec<Vec<u8>> {
     let (target, recv_socket) = local_target(version);
@@ -91,6 +99,7 @@ fn export_flows(version: u32) -> Vec<Vec<u8>> {
     receive_all(&recv_socket)
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_the_default_is_1428_and_the_limits_are_those_of_c() {
     let _guard = TEST_LOCK.lock().unwrap();
@@ -100,6 +109,7 @@ fn test_the_default_is_1428_and_the_limits_are_those_of_c() {
     assert_eq!(IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE, 65507);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_ipfix_and_netflow_v9_packets_follow_the_size() {
     let _guard = TEST_LOCK.lock().unwrap();
@@ -129,6 +139,7 @@ fn test_ipfix_and_netflow_v9_packets_follow_the_size() {
     ipfix_set_max_l4_payload_size(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_templates_are_split_at_the_smallest_size() {
     let _guard = TEST_LOCK.lock().unwrap();
