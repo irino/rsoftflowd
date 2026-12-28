@@ -253,7 +253,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G7 | `ifName` / `ifIndex` (egress) | `-S` (UDP only) | Parts |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Applied for UDP (default 16 packets / 600s); idle resend implemented | Done |
 | G9 | `sendBufferSize` | Excluded via `deviation` | Todo |
-| G10 | `maxPacketSize` | Needs conversion from `--max-l4-payload-size` | Parts |
+| G10 | `maxPacketSize` | Convert `--max-l4-payload-size` by adding IP (v4/v6) + UDP header sizes; used by Layout v1/v5 export | Parts |
 | G11 | `rateLimit` | Excluded via `deviation` | Todo |
 | G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
 | G13 | `fileWriter` (RFC 5655) | Excluded via `deviation` | Excluded |
@@ -507,7 +507,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [x] | **WP1a** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
 | [x] | **WP1b1** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
-| [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | |
+| [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1e** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
@@ -596,7 +596,7 @@ Run `cargo test`, `cargo test --features softflowd_compat` and `cargo clippy --a
 
 #### WP1b2: `u64` Counters and Expiry by Watermark
 
-- **Status**: `[x]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `85ba1a3be5d99f8c86fd720260f769b975878bef`
 - Done before WP1c. The checks are specified in Section 5.5.
 - Add `leaf counterWatermark` (`uint8`, range 1 to 100, units percent, `default 99`) to the Cache in `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh`. The preset uses the same default through `*_or_default()`.
 - Update the row of large flows in "Differences from the C version" of `README.md` / `README.ja.md`.
@@ -608,7 +608,7 @@ Run `cargo test`, `cargo test --features softflowd_compat` and `cargo clippy --a
 - **Status**: `[ ]` / **Commit**: `_______`
 - Share `export_build_flow_header()` for the header (`flow_sequence` of v5 is `flows_exported`, sampling is `0x4000 | rate`).
 - IPv6 flows are not exported. One record for each direction that has packets. `nextHop`, AS and masks are 0.
-- **Record limit**: the standard 24 (v1) and 30 (v5) are the default with the preset (30 v5 records are 1464 octets, above the IPFIX default payload of 1428, which does not apply to v1 / v5 by default). Only when `--max-l4-payload-size` is given is the limit cut to `min(standard, floor((size - header) / 48))`, at least 1. The header is 16 octets for v1 and 24 for v5.
+- **Record limit**: use `maxPacketSize` of YANG `udpExporterParameters` (maximum IP packet size, RFC 6728). Because CLI `--max-l4-payload-size` specifies the L4 payload size, convert it to `maxPacketSize` by adding the IP header size (20 octets for IPv4, 40 for IPv6) and the UDP header size (8 octets) for compatibility. The standard 24 (v1) and 30 (v5) are the default when `maxPacketSize` is unset or 0 (30 v5 records are 1464 octets, above the IPFIX default payload of 1428, which does not apply to v1 / v5 by default). When `maxPacketSize` is too small for the standard record count, reduce the limit to `min(standard, floor((max_l4_payload - header) / 48))`, at least 1, where `max_l4_payload = maxPacketSize - (ip_header + udp_header)`. The NetFlow header is 16 octets for v1 and 24 for v5.
 - Byte-for-byte equality with the old path is not required: a collector must get the same flow information.
 - Count `records_sent`, `flows_exported`, `flows_dropped` and `packets_sent`; choose destinations for `-l` as `export_fixed.rs` does.
 
@@ -627,7 +627,7 @@ An integration test with `--features softflowd_compat` feeds the same pcap (made
 | c3 | Each `-T` level, VLAN, MPLS, `-H` | Equal (with MPLS, the record counts too) |
 | c4 | IPv4 and IPv6 mixed | IPv6 is not exported; IPv4 is equal |
 | c5 | 70 flows | At most 24 (v1) or 30 (v5) per datagram; the totals are equal |
-| c6 | `--max-l4-payload-size 512` | At most 10 per datagram for both ((512 - header) / 48); the totals are equal |
+| c6 | `--max-l4-payload-size 512` (or equivalent `maxPacketSize`) | At most 10 per datagram for both ((512 - header) / 48); the totals are equal |
 | c7 | `-s 10` (v5) | The sampling field is `0x400a` |
 | c8 | Two exports | `flow_sequence` of the second is the number of flows exported before |
 | c9 | `-l` with two destinations | Every record arrives once |
