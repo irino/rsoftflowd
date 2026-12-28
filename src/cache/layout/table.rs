@@ -5,6 +5,7 @@
 //! in `Uni` and `Bi` tables, the counters that must not overflow, and the expiry of a flow
 //! (`doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.2.1, 4.7 and 4.7.1).
 
+use crate::flow::FlowKey;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -52,6 +53,16 @@ pub struct LayoutFlow {
     pub expiry_key: Option<ExpiryKey>,
     pub expiry_reason: ExpiryReason,
     pub flow_end_reason: u8,
+    /// What `dump-flows` shows of the flow: only with `Layout::softflowd_keys`.
+    pub endpoints: Option<Box<Endpoints>>,
+}
+
+/// The ends of a flow of the preset, in the order and with the fields of the fixed flow table.
+#[derive(Clone, Debug)]
+pub struct Endpoints {
+    pub key: FlowKey,
+    /// The IPv6 flow label of the packet that made the flow, on its side.
+    pub flow_label: [u32; 2],
 }
 
 /// What happened to a packet.
@@ -99,6 +110,7 @@ struct Plan {
     octet_limit: u128,
     packet_limit: u128,
     zero_missing_keys: bool,
+    softflowd_keys: bool,
 }
 
 /// The largest value of an unsigned integer of `length` octets.
@@ -195,6 +207,7 @@ impl Plan {
             octet_limit,
             packet_limit,
             zero_missing_keys: layout.zero_missing_keys,
+            softflowd_keys: layout.softflowd_keys,
         }
     }
 }
@@ -302,6 +315,14 @@ impl LayoutFlowTable {
         for value in &values {
             value.write(&mut bytes);
         }
+        // After the keys of the Layout, where the export does not read.
+        if self.plan.softflowd_keys {
+            let labels = &packet.mpls_labels[..packet.mpls_labels.len().min(10)];
+            bytes.push(labels.len() as u8);
+            for label in labels {
+                bytes.extend_from_slice(&label.to_be_bytes());
+            }
+        }
 
         // A counter must not overflow its field: the flow is expired as it is, and this packet
         // starts a new one.
@@ -343,6 +364,25 @@ impl LayoutFlowTable {
                     format_mac(&packet.dst_mac),
                 );
                 let key: Arc<[u8]> = Arc::from(bytes);
+                let endpoints = self.plan.softflowd_keys.then(|| {
+                    let (key, ndx) = FlowKey::canonical(
+                        packet.af,
+                        packet.protocol,
+                        packet.src_ip,
+                        packet.dst_ip,
+                        packet.src_port,
+                        packet.dst_port,
+                        packet.vlan_id,
+                        0, // outbound vlan
+                        packet.src_mac,
+                        packet.dst_mac,
+                        &packet.mpls_labels,
+                        param.track_level,
+                    );
+                    let mut flow_label = [0, 0];
+                    flow_label[ndx] = packet.ip6_flowlabel;
+                    Box::new(Endpoints { key, flow_label })
+                });
                 self.flows.insert(
                     Arc::clone(&key),
                     LayoutFlow {
@@ -361,6 +401,7 @@ impl LayoutFlowTable {
                         expiry_key: None,
                         expiry_reason: ExpiryReason::General,
                         flow_end_reason: FLOW_END_REASON_IDLE_TIMEOUT,
+                        endpoints,
                     },
                 );
                 self.next_flow_seq += 1;
@@ -546,6 +587,8 @@ impl LayoutFlowTable {
 mod tests {
     use super::*;
     use crate::cache::layout::compile::{FieldSpec, REVERSE_ENTERPRISE_NUMBER, compile};
+    use crate::cache::layout::preset::{PresetOptions, preset_layout};
+    use crate::common::TrackLevel;
 
     const AF_INET: u16 = 2;
     const AF_INET6: u16 = 10;
@@ -930,6 +973,65 @@ mod tests {
         );
         assert!(t.pending.is_empty());
         assert_eq!(only_flow(&t).octets, [100, 0]);
+    }
+
+    fn preset_table(track_level: TrackLevel) -> (LayoutFlowTable, FlowTrackParameters) {
+        let layout = preset_layout(&PresetOptions {
+            version: 10,
+            track_level,
+            ..PresetOptions::default()
+        })
+        .unwrap();
+        let param = FlowTrackParameters {
+            track_level,
+            ..param()
+        };
+        (LayoutFlowTable::new(&layout), param)
+    }
+
+    fn labelled(mut packet: ParsedPacket, labels: &[u32]) -> ParsedPacket {
+        packet.mpls_labels = labels.to_vec();
+        packet
+    }
+
+    #[test]
+    fn the_mpls_label_stack_is_a_part_of_the_key_of_the_preset() {
+        let (mut t, p) = preset_table(TrackLevel::Full);
+        for labels in [&[][..], &[0x640], &[0xc80], &[0x640, 0xc80]] {
+            t.process(&labelled(tcp(A, B, 0, 1), labels), 1, &p);
+        }
+        assert_eq!(t.flows.len(), 4);
+        // The other direction with the same labels is the same flow.
+        t.process(&labelled(tcp(B, A, 0, 2), &[0x640]), 1, &p);
+        assert_eq!(t.flows.len(), 4);
+        assert!(t.flows.values().any(|f| f.packets == [1, 1]));
+    }
+
+    #[test]
+    fn a_layout_that_is_not_the_preset_does_not_key_on_mpls() {
+        let mut t = table(&uni_specs());
+        t.process(&labelled(tcp(A, B, 0, 1), &[0x640]), 1, &param());
+        t.process(&labelled(tcp(A, B, 0, 2), &[0xc80]), 1, &param());
+        assert_eq!(t.flows.len(), 1);
+        assert!(only_flow(&t).endpoints.is_none());
+    }
+
+    #[test]
+    fn a_flow_of_the_preset_expires_only_above_the_limit_of_its_counter() {
+        let (mut t, p) = preset_table(TrackLevel::Full);
+        t.process(&tcp(A, B, 0, 1), 1, &p);
+        let key = Arc::clone(&only_flow(&t).key);
+        // Above 2^31, where the fixed flow table expires a flow.
+        t.flows.get_mut(&*key).unwrap().octets[0] = 1 << 31;
+        t.process(&tcp(A, B, 0, 2), 1, &p);
+        assert!(t.pending.is_empty());
+        t.flows.get_mut(&*key).unwrap().octets[0] = largest(4) - 1;
+        t.process(&tcp(A, B, 0, 3), 1, &p);
+        assert!(t.pending.is_empty());
+        assert_eq!(only_flow(&t).octets[0], largest(4));
+        t.process(&tcp(A, B, 0, 4), 1, &p);
+        assert_eq!(t.pending.len(), 1);
+        assert_eq!(only_flow(&t).octets[0], 1);
     }
 
     #[test]

@@ -89,6 +89,7 @@ git config core.hooksPath .githooks
 | `-v ntopng-json` (D60) | `./configure --enable-ntopng-json` (`--enable-ntopng` と併用): ntopng 5.x 以前向けの古い JSON エクスポート。C にだけ残る。 | なし: バージョンを拒否する。`-v ntopng` は `cargo build --features ntopng` でビルドする。 |
 | `--config FILE` (D61) | このオプションはない。 | goflowd の設定ファイルを読み込んで検査する。Selection Process に従ってパケットを選ぶ (観測点からエクスポート先への経路は1つだけ対応)。観測点、キャッシュ、宛先の設定はオプションより優先する。ほかはまだ使わない。`--c`、`--co`、`--con` (C では `--control-socket` の短縮形) はこれとあいまいになるので拒否する。`--cont` 以上の長さは通る。 |
 | `--mpls-octets include\|exclude` (D65) | このオプションはない。octet 数に MPLS ラベルスタック (ラベル1個につき 4 バイト) が含まれる。 | `include` (既定) は C と同じ。`exclude` は IP パケットだけを数える。`--mpls` は `--mpls-labels` と `--mpls-octets` にあてはまるのであいまいになり、拒否する。`--mpls-l` 以上の長さは通る。 |
+| NetFlow v9 / IPFIX の大きいフロー | 片方向が 2^31 オクテットを超えると期限切れ | カウンタの上限(4 オクテットなら 2^32 − 1)を超える直前に期限切れにし、次のフローを始める |
 
 `doc/` にあるほかの文書: 見つけた差分とその修正・許容の記録(更新終了)
 ([DIFFERENCES-FROM-C.ja.md](doc/deprecated/DIFFERENCES-FROM-C.ja.md))、C のソースの各関数の

@@ -139,7 +139,9 @@ pub fn preset_layout(options: &PresetOptions) -> Result<Layout, Vec<String>> {
         icmp_type_code_as_destination_transport_port: true,
         zero_missing_keys: true,
     };
-    compile(&preset_specs(options), settings)
+    let mut layout = compile(&preset_specs(options), settings)?;
+    layout.softflowd_keys = true;
+    Ok(layout)
 }
 
 /// Builds the preset [`Layout`] and [`LayoutEncoder`] for `options`.

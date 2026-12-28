@@ -5,7 +5,8 @@
 //! The text of a time and of a flow, for the control socket and the debug log.
 //!
 //! Original: `format.c`.
-use crate::common::Flow;
+use crate::common::{Flow, TimeVal};
+use crate::flow::FlowKey;
 
 pub(crate) fn format_time(t: i64) -> String {
     let datetime = chrono::DateTime::from_timestamp(t, 0).unwrap_or_default();
@@ -20,10 +21,35 @@ pub fn format_ethermac(mac: &[u8; 6]) -> String {
 }
 
 pub fn format_flow(flow: &Flow) -> String {
+    format_flow_fields(&FlowText {
+        flow_seq: flow.flow_seq,
+        key: &flow.key,
+        octets: flow.octets.map(u128::from),
+        packets: flow.packets.map(u128::from),
+        start: flow.flow_start,
+        last: flow.flow_last,
+        tcp_flags: flow.tcp_flags.map(u16::from),
+        flow_label: flow.ip6_flowlabel,
+    })
+}
+
+/// What the text of a flow shows, of either flow table.
+pub(crate) struct FlowText<'a> {
+    pub flow_seq: u64,
+    pub key: &'a FlowKey,
+    pub octets: [u128; 2],
+    pub packets: [u128; 2],
+    pub start: TimeVal,
+    pub last: TimeVal,
+    pub tcp_flags: [u16; 2],
+    pub flow_label: [u32; 2],
+}
+
+pub(crate) fn format_flow_fields(flow: &FlowText) -> String {
     let addr1 = flow.key.addr[0].to_string();
     let addr2 = flow.key.addr[1].to_string();
-    let start_time = format_time(flow.flow_start.tv_sec);
-    let fin_time = format_time(flow.flow_last.tv_sec);
+    let start_time = format_time(flow.start.tv_sec);
+    let fin_time = format_time(flow.last.tv_sec);
 
     format!(
         "seq:{} [{}]:{} <> [{}]:{} proto:{} \
@@ -42,13 +68,13 @@ pub fn format_flow(flow: &Flow) -> String {
         flow.octets[1],
         flow.packets[1],
         start_time,
-        (flow.flow_start.tv_usec + 500) / 1000,
+        (flow.start.tv_usec + 500) / 1000,
         fin_time,
-        (flow.flow_last.tv_usec + 500) / 1000,
+        (flow.last.tv_usec + 500) / 1000,
         flow.tcp_flags[0],
         flow.tcp_flags[1],
-        flow.ip6_flowlabel[0],
-        flow.ip6_flowlabel[1],
+        flow.flow_label[0],
+        flow.flow_label[1],
         flow.key.vlanid[0],
         flow.key.vlanid[1],
         format_ethermac(&flow.key.ethermac[0]),

@@ -134,6 +134,9 @@ pub struct Layout {
     pub icmp_type_code_as_destination_transport_port: bool,
     /// Whether missing key values are treated as 0.
     pub zero_missing_keys: bool,
+    /// Only for the preset: the MPLS label stack is a part of the flow key, and the flows keep
+    /// what `dump-flows` shows, as the fixed flow table does.
+    pub softflowd_keys: bool,
     /// What is accepted and is not as it should be, for the log at the start.
     pub warnings: Vec<String>,
 }
@@ -305,6 +308,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             icmp_type_code_as_destination_transport_port: settings
                 .icmp_type_code_as_destination_transport_port,
             zero_missing_keys: settings.zero_missing_keys,
+            softflowd_keys: false,
             warnings,
         })
     } else {

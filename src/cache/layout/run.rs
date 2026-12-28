@@ -11,11 +11,12 @@
 use crate::cache::layout::compile::Layout;
 use crate::cache::layout::export::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
 use crate::cache::layout::preset::{PresetOptions, preset_encoder};
-use crate::cache::layout::table::{LayoutFlow, LayoutFlowTable, Outcome, current_sec};
+use crate::cache::layout::table::{Endpoints, LayoutFlow, LayoutFlowTable, Outcome, current_sec};
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::ipfix_idle_templates;
+use crate::format::{FlowText, format_flow_fields};
 use crate::packet_parser::ParsedPacket;
 
 /// The first Template ID of the data of a Layout of a configuration file.  RFC 7011 keeps the IDs
@@ -178,8 +179,16 @@ impl LayoutRun {
             .chain(self.table.pending.iter())
             .collect();
         flows.sort_by_key(|f| (f.expiry_key.map(|k| (k.expires_at, k.flow_seq)), f.flow_seq));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         let mut out = String::new();
         for f in flows {
+            if let Some(ends) = &f.endpoints {
+                dump_preset_flow(&mut out, f, ends, now);
+                continue;
+            }
             let key: String = f.key.iter().map(|b| format!("{b:02x}")).collect();
             out.push_str(&format!(
                 "ACTIVE seq:{} start:{}.{:06} last:{}.{:06} octets:{}/{} packets:{}/{} key:{}\n",
@@ -204,6 +213,37 @@ impl LayoutRun {
             }
         }
         out
+    }
+}
+
+/// A flow of the preset, as `render_dump_flows()` writes a flow of the fixed flow table.
+fn dump_preset_flow(out: &mut String, f: &LayoutFlow, ends: &Endpoints, now: i64) {
+    let text = format_flow_fields(&FlowText {
+        flow_seq: f.flow_seq,
+        key: &ends.key,
+        octets: f.octets,
+        packets: f.packets,
+        start: f.flow_start,
+        last: f.flow_last,
+        tcp_flags: f.tcp_flags,
+        flow_label: ends.flow_label,
+    });
+    out.push_str(&format!("ACTIVE {text}\n"));
+    if let Some(k) = f.expiry_key {
+        let expires_in = k.expires_at as i64 - now;
+        if expires_in < 0 {
+            let forced = if k.expires_at == 0 { " (FORCED)" } else { "" };
+            out.push_str(&format!(
+                "EXPIRY EVENT for flow {} now{forced}\n",
+                f.flow_seq
+            ));
+        } else {
+            out.push_str(&format!(
+                "EXPIRY EVENT for flow {} in {expires_in} seconds\n",
+                f.flow_seq
+            ));
+        }
+        out.push('\n');
     }
 }
 
