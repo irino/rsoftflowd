@@ -445,7 +445,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 
 - The widest IANA/IPFIX counter is `uint64` (8 octets). `octets` / `packets` of `LayoutFlow` are **`[u64; 2]`**.
 - The `limit` of a counter comes from the smallest field length of the non-key IE `1` / `2` of the Layout ($2^{8n}-1$ for length `n`).
-- The watermark is `floor((limit + 1) × counterWatermark / 100)`, computed once at startup in `u128`; comparisons at run time are in `u64`.
+- The watermark is `floor((limit + 1) × counterWatermark / 100)`, computed once at startup in `u64` integer arithmetic (the fraction is cut off, and the result is not above `limit`); comparisons at run time are in `u64` too.
 - The order of checks:
   1. A single packet larger than `limit` is `Outcome::TooLarge`.
   2. If adding would exceed `limit`, expire the flow first and start a new one with this packet (needed for short fields, where 1% is less than a packet).

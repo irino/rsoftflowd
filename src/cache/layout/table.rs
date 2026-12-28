@@ -133,8 +133,14 @@ fn counter_limit(length: u16) -> u64 {
 /// `percent` of the number of values of a counter whose largest value is `limit`, but not more
 /// than `limit`.
 fn watermark(limit: u64, percent: u8) -> u64 {
-    let mark = (u128::from(limit) + 1) * u128::from(percent) / 100;
-    u64::try_from(mark).map_or(limit, |mark| mark.min(limit))
+    // floor((limit + 1) * percent / 100) in u64, the fraction cut off.  limit + 1 is split into
+    // hundreds * 100 + rest so that nothing overflows below 100 percent; at 100 percent of an
+    // 8-octet counter the sum saturates and is then cut to the limit.
+    let percent = u64::from(percent);
+    let (hundreds, rest) = (limit / 100, limit % 100 + 1);
+    (hundreds * percent)
+        .saturating_add(rest * percent / 100)
+        .min(limit)
 }
 
 /// The time that the expiry is judged by: the time of the last packet with `-a` (adjust_time),
@@ -1120,6 +1126,22 @@ mod tests {
         consistent(&t);
         assert_eq!(t.pending[0].octets[0], 200);
         assert_eq!(only_flow(&t).octets[0], 100);
+    }
+
+    #[test]
+    fn the_watermark_is_the_percentage_with_the_fraction_cut_off() {
+        for length in 1..=8 {
+            let limit = counter_limit(length);
+            for percent in 1..=100u8 {
+                let exact = (u128::from(limit) + 1) * u128::from(percent) / 100;
+                let expected = exact.min(u128::from(limit));
+                assert_eq!(
+                    u128::from(watermark(limit, percent)),
+                    expected,
+                    "length {length}, {percent}%"
+                );
+            }
+        }
     }
 
     #[test]
