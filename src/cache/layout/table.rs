@@ -882,6 +882,57 @@ mod tests {
     }
 
     #[test]
+    fn every_reduced_size_of_the_octets_expires_the_flow_just_above_its_limit() {
+        for length in 1..=8u16 {
+            let mut specs = uni_specs();
+            specs[5] = sized(field("octets", "octetDeltaCount", false), length);
+            let mut t = table(&specs);
+            t.process(&tcp(A, B, 0, 1), 1, &param());
+            let key = Arc::clone(&only_flow(&t).key);
+            t.flows.get_mut(&*key).unwrap().octets[0] = largest(length) - 5;
+            t.process(&tcp(A, B, 0, 2), 5, &param());
+            assert!(t.pending.is_empty(), "length {length}");
+            assert_eq!(only_flow(&t).octets[0], largest(length));
+            t.process(&tcp(A, B, 0, 3), 1, &param());
+            assert_eq!(t.pending.len(), 1, "length {length}");
+            assert_eq!(t.pending[0].octets[0], largest(length));
+            assert_eq!(only_flow(&t).octets[0], 1);
+        }
+    }
+
+    #[test]
+    fn the_counter_of_the_second_side_of_a_bi_table_expires_the_flow_too() {
+        let mut specs = bi_specs();
+        let octets = specs.iter().position(|s| s.name == "octets").unwrap();
+        specs[octets] = sized(field("octets", "octetDeltaCount", false), 1);
+        let mut t = table(&specs);
+        t.process(&tcp(A, B, 0, 1), 1, &param());
+        // The reply is on side 1.
+        t.process(&tcp(B, A, 0, 2), 255, &param());
+        assert!(t.pending.is_empty());
+        t.process(&tcp(B, A, 0, 3), 1, &param());
+        consistent(&t);
+        assert_eq!(t.pending.len(), 1);
+        assert_eq!(t.pending[0].octets, [1, 255]);
+        let new = only_flow(&t);
+        assert_eq!((new.octets, new.initiator), ([0, 1], 1));
+    }
+
+    #[test]
+    fn a_packet_that_cannot_be_held_leaves_the_flow_of_its_key_as_it_is() {
+        let mut specs = uni_specs();
+        specs[5] = sized(field("octets", "octetDeltaCount", false), 1);
+        let mut t = table(&specs);
+        t.process(&tcp(A, B, 0, 1), 100, &param());
+        assert_eq!(
+            t.process(&tcp(A, B, 0, 2), 256, &param()),
+            Outcome::TooLarge
+        );
+        assert!(t.pending.is_empty());
+        assert_eq!(only_flow(&t).octets, [100, 0]);
+    }
+
+    #[test]
     fn the_end_of_a_tcp_connection_in_a_uni_table() {
         let mut t = table(&uni_specs());
         t.process(&tcp(A, B, 0x10, 100), 60, &param());
