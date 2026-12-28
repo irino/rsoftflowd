@@ -16,6 +16,8 @@ pub enum IeType {
     Unsigned16,
     Unsigned32,
     Unsigned64,
+    /// Added by RFC 9740.
+    Unsigned256,
     Signed8,
     Signed16,
     Signed32,
@@ -48,6 +50,7 @@ impl IeType {
             Unsigned64 | Signed64 | Float64 | DateTimeMilliseconds | DateTimeMicroseconds
             | DateTimeNanoseconds => Some(8),
             MacAddress => Some(6),
+            Unsigned256 => Some(32),
             Ipv6Address => Some(16),
             String | OctetArray | BasicList | SubTemplateList | SubTemplateMultiList => None,
         }
@@ -60,7 +63,7 @@ impl IeType {
     pub fn allows_length(self, length: u16) -> bool {
         use IeType::*;
         match self {
-            Unsigned16 | Unsigned32 | Unsigned64 | Signed16 | Signed32 | Signed64 => {
+            Unsigned16 | Unsigned32 | Unsigned64 | Unsigned256 | Signed16 | Signed32 | Signed64 => {
                 (1..=self.standard_length().unwrap_or(0)).contains(&length)
             }
             Float64 => length == 4 || length == 8,
@@ -209,6 +212,10 @@ mod tests {
         assert!(!IeType::Unsigned64.allows_length(9));
         assert!(IeType::Signed32.allows_length(1));
         assert!(!IeType::Unsigned8.allows_length(2));
+        assert_eq!(IeType::Unsigned256.standard_length(), Some(32));
+        assert!(IeType::Unsigned256.allows_length(1));
+        assert!(IeType::Unsigned256.allows_length(32));
+        assert!(!IeType::Unsigned256.allows_length(33));
         // A float64 can be a float32; the other types keep their length.
         assert!(IeType::Float64.allows_length(4));
         assert!(!IeType::Float64.allows_length(6));

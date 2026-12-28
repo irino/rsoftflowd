@@ -20,6 +20,7 @@ TYPES = {
     "unsigned16": "Unsigned16",
     "unsigned32": "Unsigned32",
     "unsigned64": "Unsigned64",
+    "unsigned256": "Unsigned256",
     "signed8": "Signed8",
     "signed16": "Signed16",
     "signed32": "Signed32",
