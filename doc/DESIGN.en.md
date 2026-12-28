@@ -504,6 +504,10 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP0** | **High priority**: refresh stale `src/config/mod.rs` docs & `get_*` / `set_*` naming cleanup | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [ ] | **WP1** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
+| [ ] | **WP15** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | |
+| [ ] | **WP16** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
+| [ ] | **WP17** | ntopng export on the Layout path | `src/exporter/` | |
+| [ ] | **WP18** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
 | [ ] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
 | [ ] | **WP4** | Add `ntopng` YANG extension (`extendedVersion`) and `ipfixVersion == 0` wiring | `yang/rsoftflowd.yang`, `src/config/` | |
 | [ ] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
@@ -543,6 +547,8 @@ Common rules for every WP:
 - Verify both `cargo test` and `cargo test --features softflowd_compat` pass with zero warnings.
 - **Target files**: `Cargo.toml`, `src/lib.rs`, `src/compat/mod.rs` (new), `src/flow.rs`, `src/expire.rs`, `src/exporter/export.rs`, `src/exporter/export_common.rs`, `src/exporter/export_fixed.rs`, `src/exporter/export_template.rs`, `src/capture.rs`, `src/bin/rsoftflowd.rs`. In `src/bin/rsoftflowd.rs`, gate the legacy paths and their parity tests with the feature.
 - **Done and remaining**: the fixed-Template NetFlow v9 / IPFIX exporter is now in `src/compat/` (the binary exports v9 / IPFIX from a Cache Layout, so it never reached it). The fixed flow table and its expiry stay in the default build, because NetFlow v1 / v5 (the default) and ntopng still use them. Moving them needs v1 / v5 / ntopng support in the Layout path first.
+- **Remaining work**: WP15–WP18 (Section 6.17) isolate the fixed flow table.
+
 
 ### 6.4 WP2: Directory Separation per RFC 6728 UML
 
@@ -633,6 +639,51 @@ Common rules for every WP:
 - `psamp.rs`: clear the bottom 11 Fraction bits (`0x7ff`) of `observationTimeMicroseconds` before conversion (nanoseconds unchanged).
 - `collector.rs`: drop and log Biflow records without a directional key; handling of the low bits of IE 154 / 155 (decide first, as the output would differ from C / C++).
 - **Acceptance**: unit tests for each pass, and the existing `unidirectional` / `bidirectional` tests still pass.
+
+### 6.17 WP15–WP18: NetFlow v1 / v5 / ntopng on the Layout Path (Design)
+
+#### Approach
+
+- Every export format tracks flows with `LayoutFlowTable` and the preset Cache Layout. Only the encoder differs.
+- The encoder of `LayoutRun` becomes an `enum` (`Template`: v9 / IPFIX, `Fixed`: v1 / v5, `Ntopng`). The `LayoutExportWorker` of `-M` takes the same `enum`.
+- v1 / v5 / ntopng have no Template. One function turns the key bytes and `first` of a `LayoutFlow` into a fixed struct `FlowRecord` (addresses, ports, ToS, TCP flags, octets and packets of both sides, protocol, VLAN, MAC, start and last time), and both encoders use it. The places are computed once from the Layout at startup.
+- v1 / v5 / ntopng work with the preset only. Combining them with a `cacheLayout` of `--config` is an error at startup.
+- New code goes in `src/exporter/fixed.rs` and `src/exporter/record.rs` (`FlowRecord`); `ntopng.rs` is changed to take a `FlowRecord`. Start after WP2 to avoid conflicts with its moves.
+
+#### WP15: Make the Preset Behave as the Fixed Flow Table
+
+These differences exist in today's v9 / IPFIX (preset) too, so fix them first.
+
+| Item | Fixed flow table (as C) | Preset today | Change | How it was checked |
+| --- | --- | --- | --- | --- |
+| MPLS labels | Depth and values are part of the key | Not in the key (two flows that differ only in labels become one) | Add a hidden key that is not exported (as the hidden `ipVersion` key) | Run with a pcap on 2026-12-28 (v5: 2 flows, v9 / IPFIX: 1) |
+| Large flows | Expired when a side exceeds $2^{31}$, including that packet | Expired just before 32 bits overflow; a new flow starts | A threshold for the preset only; `--config` is unchanged | Code |
+| `-F hash` | Expiry on a slot collision | `-F` is ignored | `flowLookup` of WP7 (prerequisite of WP18) | Code |
+| `dump-flows` | Formatted addresses and ports | The key in hexadecimal | The same format with the preset | Code |
+
+- **Acceptance**: tests pass showing the same results as the fixed flow table for MPLS, over $2^{31}$ and `dump-flows`. The existing `--config` tests do not change.
+
+#### WP16: NetFlow v1 / v5
+
+- Share `export_build_flow_header()` for the header (`flow_sequence` of v5 is `flows_exported`, sampling is `0x4000 | rate`).
+- IPv6 flows are not exported. One record for each direction that has packets; at most 24 records for v1 and 30 for v5.
+- `nextHop`, AS and masks are 0. Forward is the side with the lower value (`Orientation::LowerSide`).
+- Count `records_sent`, `flows_exported`, `flows_dropped` and `packets_sent` as `export_fixed.rs` does, and choose destinations for `-l` the same way.
+- **Acceptance**: with `--features softflowd_compat`, tests show that v1 / v5 messages are byte-for-byte those of the old path (with a fixed clock; including each `-T` level, `-H`, `-s`, VLAN, MPLS, ICMP, one direction only and splitting at the record limit). The results of `tools/softflowd_test_parity.py` of the softflowd repository do not change.
+
+#### WP17: ntopng
+
+- Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
+- VLAN and MAC are written only with `-T vlan` / `-T ether`.
+- **Acceptance**: the TLV payload of the same flows is byte-for-byte that of the old path (`--features ntopng,softflowd_compat`). Add a CI configuration with `libzmq`.
+
+#### WP18: Switch Over and Isolate
+
+- Requires WP7, WP15, WP16 and WP17.
+- `rsoftflowd` always creates a `LayoutRun`; remove `Option<LayoutRun>` and its `None` branches.
+- Separate `FlowTrackParameters` from `FlowTracker`, then move `FlowTracker`, the fixed-table parts of `expire.rs`, `export_fixed.rs` and `send_flows()` to `src/compat/`.
+- Keep the comparison tests under `softflowd_compat`.
+- **Acceptance**: `cargo test` and `cargo test --features softflowd_compat` pass without warnings, and the results of `tools/softflowd_test_parity.py` of the softflowd repository do not change. Compare memory use and time before and after, and record the results.
 
 ## 7. Open Audits & Pre-Implementation Checks
 

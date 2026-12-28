@@ -515,6 +515,10 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP0** | **高優先**: `src/config/mod.rs` 古い doc comment 更新、既存 `get_*` / `set_*` 命名整理 | `src/config/mod.rs`, `src/exporter/`, `src/capture.rs` | `f76197c` |
 | [ ] | **WP1** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
+| [ ] | **WP15** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | |
+| [ ] | **WP16** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
+| [ ] | **WP17** | Layout 経路の ntopng 出力 | `src/exporter/` | |
+| [ ] | **WP18** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
 | [ ] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | |
 | [ ] | **WP4** | `ntopng` の YANG 拡張定義（`extendedVersion`）と `ipfixVersion == 0` 接続 | `yang/rsoftflowd.yang`, `src/config/` | |
 | [ ] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
@@ -559,6 +563,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   4. `src/bin/rsoftflowd.rs` で feature 無効時に旧経路・旧一致テストを `#[cfg(feature = "softflowd_compat")]` で制御する。
 - **受け入れ条件**: `cargo test`（feature なし）と `cargo test --features softflowd_compat` の双方が警告ゼロで通ること。
 - **実施内容と残り**: 固定 Template の NetFlow v9 / IPFIX エクスポータを `src/compat/` に移した（バイナリは v9 / IPFIX を Cache Layout で出力するため到達しない）。固定フローテーブルと期限切れ処理は、NetFlow v1 / v5（既定）と ntopng がまだ使うため、既定ビルドに残す。これらを移すには、先に Layout 経路の v1 / v5 / ntopng 対応が必要である。
+- **残りの作業**: 固定フローテーブルの隔離は WP15〜WP18（6.17 節）で行う。
+
 
 ### 6.4 WP2: RFC 6728 UML に従うディレクトリ分離
 
@@ -712,6 +718,51 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - `psamp.rs`: `observationTimeMicroseconds` の Fraction 下位 11bit を `0x7ff` で落としてから換算する（nanoseconds は変えない）。
 - `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットの扱い（C / C++ 版の出力との違いが出るため、実施前に判断する）。
 - **受け入れ条件**: それぞれの単体テストが通り、`unidirectional` / `bidirectional` の既存テストが変わらず通る。
+
+### 6.17 WP15〜WP18: Layout 経路の NetFlow v1 / v5 / ntopng 対応（設計）
+
+#### 方針
+
+- フローの追跡は、すべての出力形式で `LayoutFlowTable` と Preset の Cache Layout を使う。違いは Encoder だけにする。
+- `LayoutRun` の Encoder を `enum`（`Template`: v9 / IPFIX、`Fixed`: v1 / v5、`Ntopng`）にする。`-M` の `LayoutExportWorker` も同じ `enum` を受け取る。
+- v1 / v5 / ntopng は Template を持たないので、`LayoutFlow` のキーのバイト列と `first` から固定の構造体 `FlowRecord`（両側のアドレス、ポート、ToS、TCP フラグ、オクテット、パケット、プロトコル、VLAN、MAC、開始・最終時刻）を取り出す関数を 1 つ作り、両方の Encoder が使う。取り出す位置は Layout から起動時に 1 回だけ計算する。
+- v1 / v5 / ntopng は Preset だけで使える。`--config` の `cacheLayout` と組み合わせた指定は、起動時にエラーにする。
+- 新しいコードは `src/exporter/fixed.rs`、`src/exporter/record.rs`（`FlowRecord`）に置き、`ntopng.rs` は `FlowRecord` を受け取るように変える。WP2 の移動と衝突しないように、WP2 の後に着手する。
+
+#### WP15: Preset の挙動を固定フローテーブルに合わせる
+
+現在の v9 / IPFIX（Preset）にもある差なので、最初に直す。
+
+| 項目 | 固定フローテーブル（C 版と同じ） | Preset の現状 | 対応 | 確認方法 |
+| --- | --- | --- | --- | --- |
+| MPLS ラベル | ラベルの段数と値がキー | キーでない（ラベルだけ違う 2 フローが 1 件になる） | 出力しない内部キーに追加（`ipVersion` の内部キーと同じ扱い） | 2026-12-28 に pcap で実行して確認（v5: 2 件、v9 / IPFIX: 1 件） |
+| 大きいフロー | 片側が $2^{31}$ を超えたら、そのパケットを含めて期限切れ | 32 bit を超える直前に期限切れにし、次のフローを作る | Preset 専用のしきい値を追加。`--config` の挙動は変えない | コード |
+| `-F hash` | スロット衝突で期限切れ | `-F` を無視 | WP7 の `flowLookup` で対応（WP18 の前提） | コード |
+| `dump-flows` | アドレスとポートを整形して表示 | キーを 16 進で表示 | Preset では同じ書式にする | コード |
+
+- **受け入れ条件**: MPLS、$2^{31}$ 超、`dump-flows` について、固定フローテーブルと同じ結果になるテストが通る。`--config` の既存テストは変わらない。
+
+#### WP16: NetFlow v1 / v5
+
+- ヘッダは `export_build_flow_header()` を共用する（v5 の `flow_sequence` は `flows_exported`、sampling は `0x4000 | rate`）。
+- IPv6 のフローは出力しない。パケットのある方向ごとに 1 レコードとする。上限は v1 が 24、v5 が 30 レコード。
+- `nextHop`、AS、mask は 0。順方向は値の小さい側（`Orientation::LowerSide`）とする。
+- `records_sent`、`flows_exported`、`flows_dropped`、`packets_sent` の数え方は `export_fixed.rs` と同じにする。`-l` の宛先選択も同じにする。
+- **受け入れ条件**: `--features softflowd_compat` のテストで、v1 / v5 のメッセージが旧経路とバイト単位で一致する（時刻を固定し、`-T` の各レベル、`-H`、`-s`、VLAN、MPLS、ICMP、片方向、上限による分割を含む）。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。
+
+#### WP17: ntopng
+
+- TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
+- VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
+- **受け入れ条件**: 同じフローから作る TLV ペイロードが、旧経路とバイト単位で一致する（`--features ntopng,softflowd_compat`）。CI に `libzmq` のある構成を追加する。
+
+#### WP18: 切り替えと隔離
+
+- 前提は WP7、WP15、WP16、WP17。
+- `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
+- `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。
+- 旧経路との比較テストは `softflowd_compat` に残す。
+- **受け入れ条件**: `cargo test` と `cargo test --features softflowd_compat` が警告なしで通る。softflowd リポジトリの `tools/softflowd_test_parity.py` の結果が変わらない。メモリ使用量と処理時間を切り替え前後で比べ、結果を記録する。
 
 ## 7. 未確認・着手前に確認すべき事項
 
