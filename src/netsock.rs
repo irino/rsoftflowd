@@ -27,29 +27,24 @@ pub fn setup_export_targets(
             if is_ntopng {
                 #[cfg(feature = "ntopng")]
                 {
-                    match zmq::Context::new() {
-                        context => match context.socket(zmq::PUB) {
-                            Ok(socket) => {
-                                let connect_str = format!("tcp://{}", addr_str);
-                                log::info!("Connecting ZMQ socket '{}'", connect_str);
-                                if let Err(e) = socket.connect(&connect_str) {
-                                    log::error!(
-                                        "Failed to connect ZMQ socket {}: {}",
-                                        connect_str,
-                                        e
-                                    );
-                                    std::process::exit(1);
-                                }
-                                targets.destinations.push(Destination {
-                                    socket: ExportSocket::Zmq { context, socket },
-                                    arg: addr_str.to_string(),
-                                });
-                            }
-                            Err(e) => {
-                                log::error!("Failed to create ZMQ socket: {}", e);
+                    let context = zmq::Context::new();
+                    match context.socket(zmq::PUB) {
+                        Ok(socket) => {
+                            let connect_str = format!("tcp://{}", addr_str);
+                            log::info!("Connecting ZMQ socket '{}'", connect_str);
+                            if let Err(e) = socket.connect(&connect_str) {
+                                log::error!("Failed to connect ZMQ socket {}: {}", connect_str, e);
                                 std::process::exit(1);
                             }
-                        },
+                            targets.destinations.push(Destination {
+                                socket: ExportSocket::Zmq { context, socket },
+                                arg: addr_str.to_string(),
+                            });
+                        }
+                        Err(e) => {
+                            log::error!("Failed to create ZMQ socket: {}", e);
+                            std::process::exit(1);
+                        }
                     }
                 }
                 #[cfg(not(feature = "ntopng"))]

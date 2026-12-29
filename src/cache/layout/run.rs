@@ -33,6 +33,9 @@ const TEMPLATE_ID: u16 = 512;
 pub enum LayoutRunEncoder {
     Template(LayoutEncoder),
     Fixed(FixedEncoder),
+    /// ntopng TLV over ZeroMQ.
+    #[cfg(feature = "ntopng")]
+    Ntopng,
 }
 
 /// The numbers that the text of the statistics shows for a Layout.
@@ -50,6 +53,23 @@ pub struct LayoutRun {
 }
 
 impl LayoutRun {
+    /// The preset Layout with the ntopng export.  It has the fields of the preset of IPFIX.
+    #[cfg(feature = "ntopng")]
+    pub fn ntopng(options: &PresetOptions) -> Result<Self, String> {
+        let options = PresetOptions {
+            version: 10,
+            bi_flag: false,
+            time_format: 0,
+            ..*options
+        };
+        let layout = preset_layout(&options).map_err(|errs| errs.join("; "))?;
+        Ok(LayoutRun {
+            table: LayoutFlowTable::new(&layout),
+            encoder: LayoutRunEncoder::Ntopng,
+            clock: LayoutClock::new(),
+        })
+    }
+
     pub fn preset(options: &PresetOptions) -> Result<Self, String> {
         if options.version == 1 || options.version == 5 {
             let layout = preset_layout(options).map_err(|errs| errs.join("; "))?;
@@ -112,6 +132,8 @@ impl LayoutRun {
         match &mut self.encoder {
             LayoutRunEncoder::Template(encoder) => encoder.if_index = u32::from(if_index),
             LayoutRunEncoder::Fixed(encoder) => encoder.if_index = u32::from(if_index),
+            #[cfg(feature = "ntopng")]
+            LayoutRunEncoder::Ntopng => {}
         }
     }
 
@@ -223,6 +245,10 @@ impl LayoutRun {
                     send_layout_flows(encoder, &refs, targets, param, &mut self.clock)
                 }
                 LayoutRunEncoder::Fixed(encoder) => encoder.build_and_send(&refs, targets, param),
+                #[cfg(feature = "ntopng")]
+                LayoutRunEncoder::Ntopng => {
+                    crate::exporter::ntopng::send_layout_ntopng(&refs, targets, param)
+                }
             };
             if res < 0 {
                 log::error!("Failed to export {} flows", len);

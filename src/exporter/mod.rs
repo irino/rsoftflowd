@@ -48,8 +48,7 @@ impl ExportSocket {
                 Ok(buf.len())
             }
             #[cfg(feature = "ntopng")]
-            ExportSocket::Zmq { .. } => Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            ExportSocket::Zmq { .. } => Err(std::io::Error::other(
                 "Zmq socket does not support standard send",
             )),
         }

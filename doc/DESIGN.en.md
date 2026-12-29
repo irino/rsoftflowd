@@ -510,7 +510,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [x] | **WP1c1** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | `b4b2b24`, `e8c2dd7` |
 | [x] | **WP1c2** | Comparison tests with the old path (Section 6.5, c1 to c8) | `tests/` || `6329c17` |
-| [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
+| [x] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
 | [ ] | **WP1f** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
@@ -649,9 +649,11 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.6 WP1d: ntopng on the Layout Path
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `_______`
 - Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
 - VLAN and MAC are written only with `-T vlan` / `-T ether`.
+- **Implementation**: `LayoutRun::ntopng()` uses a Layout with the fields of the IPFIX preset. Its counters have 4 octets and expire by the watermark of Section 5.5. The comparison test is `tests/layout_ntopng_match.rs`.
+- **Known difference**: with `-T vlan` / `-T ether` the fixed flow table has the VLAN of each direction in its key, so the two directions are two flows. The Layout path makes one flow, and `DST_VLAN` (59) is 0.
 
 #### Test Method
 

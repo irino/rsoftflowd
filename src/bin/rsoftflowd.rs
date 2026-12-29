@@ -740,7 +740,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         None => {
-            if version == 1 || version == 5 || version == 9 || version == 10 {
+            if !is_psamp {
                 let time_format = match args.time_format.as_deref() {
                     Some("sec") => b's',
                     Some("milli") => b'm',
@@ -757,7 +757,15 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     version: version as u16,
                     if_index: u32::from(if_index),
                 };
-                match LayoutRun::preset(&opts) {
+                #[cfg(feature = "ntopng")]
+                let run = if is_ntopng {
+                    LayoutRun::ntopng(&opts)
+                } else {
+                    LayoutRun::preset(&opts)
+                };
+                #[cfg(not(feature = "ntopng"))]
+                let run = LayoutRun::preset(&opts);
+                match run {
                     Ok(run) => Some(run),
                     Err(e) => {
                         eprintln!("rsoftflowd: cannot initialize preset layout: {e}");

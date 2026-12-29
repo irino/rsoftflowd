@@ -515,7 +515,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [x] | **WP1c1** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | `b4b2b24`, `e8c2dd7` |
 | [x] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` || `6329c17` |
-| [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
+| [x] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
 | [ ] | **WP1f** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
@@ -659,9 +659,11 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.6 WP1d: Layout 経路の ntopng 出力
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `_______`
 - TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
 - VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
+- **実装**: `LayoutRun::ntopng()` は IPFIX の Preset の項目を持つ Layout を使う。カウンタは 4 オクテットで、5.5 節の水準値で Expire する。比較テストは `tests/layout_ntopng_match.rs`。
+- **既知の差**: `-T vlan` / `-T ether` で、固定フローテーブルは方向ごとの VLAN をキーにするため 2 方向が別のフローになる。Layout 経路は 1 フローにまとめ、`DST_VLAN`（59）は 0 になる。
 
 #### テスト方法
 

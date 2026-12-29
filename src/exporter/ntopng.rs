@@ -2,10 +2,10 @@
 // Copyright 2018 Alastair D'Silva <alastair@d-silva.org>
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-#![cfg(feature = "ntopng")]
-
-use crate::common::{Flow, TrackLevel};
-use crate::exporter::{ExportSocket, SendParameter};
+use crate::cache::layout::table::LayoutFlow;
+use crate::common::{Flow, FlowTrackParameters, TrackLevel};
+use crate::exporter::record::FlowRecord;
+use crate::exporter::{ExportSocket, NetflowTarget, SendParameter};
 use std::net::IpAddr;
 
 const NTOPNG_MSG_VERSION: u8 = 4;
@@ -82,26 +82,26 @@ fn tlv_end_record(buf: &mut Vec<u8>, max_size: usize) -> Result<(), ()> {
 }
 
 fn add_tlv_flow(
-    sp: &SendParameter,
-    flow: &Flow,
+    track_level: TrackLevel,
+    flow: &FlowRecord,
     buf: &mut Vec<u8>,
     max_size: usize,
 ) -> Result<(), ()> {
-    tlv_put_uint(buf, max_size, 7, flow.key.port[0] as u64)?; // NTOPNG_L4_SRC_PORT
-    tlv_put_uint(buf, max_size, 11, flow.key.port[1] as u64)?; // NTOPNG_L4_DST_PORT
-    tlv_put_uint(buf, max_size, 1, flow.octets[0] as u64)?; // NTOPNG_IN_BYTES
-    tlv_put_uint(buf, max_size, 2, flow.packets[0] as u64)?; // NTOPNG_IN_PKTS
-    tlv_put_uint(buf, max_size, 23, flow.octets[1] as u64)?; // NTOPNG_OUT_BYTES
-    tlv_put_uint(buf, max_size, 24, flow.packets[1] as u64)?; // NTOPNG_OUT_PKTS
+    tlv_put_uint(buf, max_size, 7, flow.port[0] as u64)?; // NTOPNG_L4_SRC_PORT
+    tlv_put_uint(buf, max_size, 11, flow.port[1] as u64)?; // NTOPNG_L4_DST_PORT
+    tlv_put_uint(buf, max_size, 1, flow.octets[0])?; // NTOPNG_IN_BYTES
+    tlv_put_uint(buf, max_size, 2, flow.packets[0])?; // NTOPNG_IN_PKTS
+    tlv_put_uint(buf, max_size, 23, flow.octets[1])?; // NTOPNG_OUT_BYTES
+    tlv_put_uint(buf, max_size, 24, flow.packets[1])?; // NTOPNG_OUT_PKTS
     tlv_put_uint(buf, max_size, 22, flow.flow_start.tv_sec as u64)?; // NTOPNG_FIRST_SWITCHED
     tlv_put_uint(buf, max_size, 21, flow.flow_last.tv_sec as u64)?; // NTOPNG_LAST_SWITCHED
     tlv_put_uint(buf, max_size, 6, flow.tcp_flags[0] as u64)?; // NTOPNG_TCP_FLAGS
-    tlv_put_uint(buf, max_size, 4, flow.key.protocol as u64)?; // NTOPNG_PROTOCOL
+    tlv_put_uint(buf, max_size, 4, flow.protocol as u64)?; // NTOPNG_PROTOCOL
 
-    match flow.key.addr[0] {
+    match flow.addr[0] {
         IpAddr::V4(v4) => {
             tlv_put_string(buf, max_size, 8, &v4.to_string())?; // NTOPNG_IPV4_SRC_ADDR
-            match flow.key.addr[1] {
+            match flow.addr[1] {
                 IpAddr::V4(v4_dst) => {
                     tlv_put_string(buf, max_size, 12, &v4_dst.to_string())?; // NTOPNG_IPV4_DST_ADDR
                 }
@@ -110,7 +110,7 @@ fn add_tlv_flow(
         }
         IpAddr::V6(v6) => {
             tlv_put_string(buf, max_size, 27, &v6.to_string())?; // NTOPNG_IPV6_SRC_ADDR
-            match flow.key.addr[1] {
+            match flow.addr[1] {
                 IpAddr::V6(v6_dst) => {
                     tlv_put_string(buf, max_size, 28, &v6_dst.to_string())?; // NTOPNG_IPV6_DST_ADDR
                 }
@@ -119,29 +119,29 @@ fn add_tlv_flow(
         }
     }
 
-    if sp.param.track_level >= TrackLevel::FullVlan {
-        tlv_put_uint(buf, max_size, 58, flow.key.vlanid[0] as u64)?; // NTOPNG_SRC_VLAN
-        tlv_put_uint(buf, max_size, 59, flow.key.vlanid[1] as u64)?; // NTOPNG_DST_VLAN
+    if track_level >= TrackLevel::FullVlan {
+        tlv_put_uint(buf, max_size, 58, flow.vlan_id[0] as u64)?; // NTOPNG_SRC_VLAN
+        tlv_put_uint(buf, max_size, 59, flow.vlan_id[1] as u64)?; // NTOPNG_DST_VLAN
     }
 
-    if sp.param.track_level >= TrackLevel::FullVlanEther {
+    if track_level >= TrackLevel::FullVlanEther {
         let mac0 = format!(
             "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-            flow.key.ethermac[0][0],
-            flow.key.ethermac[0][1],
-            flow.key.ethermac[0][2],
-            flow.key.ethermac[0][3],
-            flow.key.ethermac[0][4],
-            flow.key.ethermac[0][5]
+            flow.ethermac[0][0],
+            flow.ethermac[0][1],
+            flow.ethermac[0][2],
+            flow.ethermac[0][3],
+            flow.ethermac[0][4],
+            flow.ethermac[0][5]
         );
         let mac1 = format!(
             "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-            flow.key.ethermac[1][0],
-            flow.key.ethermac[1][1],
-            flow.key.ethermac[1][2],
-            flow.key.ethermac[1][3],
-            flow.key.ethermac[1][4],
-            flow.key.ethermac[1][5]
+            flow.ethermac[1][0],
+            flow.ethermac[1][1],
+            flow.ethermac[1][2],
+            flow.ethermac[1][3],
+            flow.ethermac[1][4],
+            flow.ethermac[1][5]
         );
         tlv_put_string(buf, max_size, 56, &mac0)?; // NTOPNG_IN_SRC_MAC
         tlv_put_string(buf, max_size, 57, &mac1)?; // NTOPNG_OUT_DST_MAC
@@ -150,7 +150,12 @@ fn add_tlv_flow(
     tlv_end_record(buf, max_size)
 }
 
-fn send_ntopng_message(sp: &SendParameter, start_at_flow: usize) -> usize {
+fn send_ntopng_message(
+    track_level: TrackLevel,
+    flows: &[FlowRecord],
+    target: &NetflowTarget,
+    start_at_flow: usize,
+) -> usize {
     static MSG_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let mut payload = Vec::with_capacity(NTOPNG_MAX_TLV_SIZE);
     payload.push(TLV_VERSION);
@@ -159,10 +164,9 @@ fn send_ntopng_message(sp: &SendParameter, start_at_flow: usize) -> usize {
     let mut flow = start_at_flow;
     let mut added = 0;
 
-    while flow < sp.flows.len() {
+    while flow < flows.len() {
         let mark = payload.len();
-        let f = sp.flows[flow];
-        if add_tlv_flow(sp, f, &mut payload, NTOPNG_MAX_TLV_SIZE).is_err() {
+        if add_tlv_flow(track_level, &flows[flow], &mut payload, NTOPNG_MAX_TLV_SIZE).is_err() {
             payload.truncate(mark);
             if added > 0 {
                 break;
@@ -189,7 +193,7 @@ fn send_ntopng_message(sp: &SendParameter, start_at_flow: usize) -> usize {
     header[28..32].copy_from_slice(&msg_id.to_be_bytes());
     header[32..36].copy_from_slice(&0u32.to_ne_bytes());
 
-    for dest in &sp.target.destinations {
+    for dest in &target.destinations {
         if let ExportSocket::Zmq { ref socket, .. } = dest.socket {
             if let Err(e) = socket.send(&header[..], zmq::SNDMORE) {
                 log::warn!("ntopng: zmq_send failed: {}", e);
@@ -203,17 +207,61 @@ fn send_ntopng_message(sp: &SendParameter, start_at_flow: usize) -> usize {
     flow
 }
 
-pub fn send_ntopng(sp: &mut SendParameter) -> i32 {
+/// The record of a flow of the fixed flow table.
+fn record(flow: &Flow) -> FlowRecord {
+    FlowRecord {
+        af: flow.key.af,
+        protocol: flow.key.protocol,
+        addr: flow.key.addr,
+        port: flow.key.port,
+        tos: flow.tos,
+        tcp_flags: flow.tcp_flags.map(u16::from),
+        octets: flow.octets.map(|n| n as u64),
+        packets: flow.packets.map(|n| n as u64),
+        vlan_id: flow.key.vlanid,
+        ethermac: flow.key.ethermac,
+        flow_start: flow.flow_start,
+        flow_last: flow.flow_last,
+    }
+}
+
+/// Sends the records, one TLV record per flow, and counts them.
+fn send_records(
+    track_level: TrackLevel,
+    flows: &[FlowRecord],
+    target: &NetflowTarget,
+    param: &mut FlowTrackParameters,
+) -> i32 {
     let mut flow_idx = 0;
     let mut packets = 0;
 
-    while flow_idx < sp.flows.len() {
-        flow_idx = send_ntopng_message(sp, flow_idx);
+    while flow_idx < flows.len() {
+        flow_idx = send_ntopng_message(track_level, flows, target, flow_idx);
         packets += 1;
     }
 
-    sp.param.records_sent += flow_idx as u64;
-    sp.param.packets_sent += packets as u64;
+    param.records_sent += flow_idx as u64;
+    param.packets_sent += packets as u64;
 
     packets
+}
+
+/// Exports the flows of a Layout.
+pub fn send_layout_ntopng(
+    flows: &[&LayoutFlow],
+    target: &NetflowTarget,
+    param: &mut FlowTrackParameters,
+) -> i32 {
+    let records: Vec<FlowRecord> = flows
+        .iter()
+        .map(|flow| FlowRecord::from_layout_flow(flow, &[], None))
+        .collect();
+    let packets = send_records(param.track_level, &records, target, param);
+    param.flows_exported += records.len() as u64;
+    packets
+}
+
+pub fn send_ntopng(sp: &mut SendParameter) -> i32 {
+    let records: Vec<FlowRecord> = sp.flows.iter().map(|flow| record(flow)).collect();
+    send_records(sp.param.track_level, &records, sp.target, sp.param)
 }

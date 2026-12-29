@@ -912,6 +912,10 @@ fn test_ntopng_exporter() {
     let send_context = zmq::Context::new();
     let send_socket = send_context.socket(zmq::PUB).unwrap();
     send_socket.connect(&endpoint).unwrap();
+    // The subscriber sends its subscription when it takes up the connection; wait for it.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let _ = sub_socket.recv_bytes(zmq::DONTWAIT);
+    std::thread::sleep(std::time::Duration::from_millis(200));
 
     let target = NetflowTarget {
         destinations: vec![Destination {
@@ -936,7 +940,7 @@ fn test_ntopng_exporter() {
         verbose: false,
     };
 
-    let count = rsoftflowd::exporter::export::send_flows(sp);
+    let count = rsoftflowd::exporter::send_flows(sp);
     assert!(count > 0);
 
     let mut msg_header = zmq::Message::new();

@@ -261,6 +261,12 @@ impl LayoutExportWorker {
                             LayoutRunEncoder::Fixed(enc) => {
                                 enc.build_and_send(&flow_refs, &target, &mut param)
                             }
+                            #[cfg(feature = "ntopng")]
+                            LayoutRunEncoder::Ntopng => {
+                                crate::exporter::ntopng::send_layout_ntopng(
+                                    &flow_refs, &target, &mut param,
+                                )
+                            }
                         };
                         if res < 0 {
                             param.flows_dropped += batch.flows.len() as u64 * 2;
