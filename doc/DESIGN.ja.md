@@ -255,7 +255,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G7 | `ifName` / `ifIndex`（送信） | `-S`（UDP のみ） | 部品あり |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | UDP 反映済み。既定 16 パケット / 600 秒。無データ時再送も実装済み | 済 |
 | G9 | `sendBufferSize` | `deviation` で除外中 | 未 |
-| G10 | `maxPacketSize` | `--max-l4-payload-size` に IP（v4/v6）+ UDP ヘッダ長を加算して換算。Layout 経路の v1/v5 出力で使用 | 部品あり |
+| G10 | `maxPacketSize` | `--max-l4-payload-size` に IP（v4/v6）+ UDP ヘッダ長を加算して換算。Layout 経路の v1/v5 出力で使用 | v1 / v5 対応済み（WP1c1）|
 | G11 | `rateLimit` | `deviation` で除外中 | 未 |
 | G12 | `options` / `optionsTemplate*` | softflowd 固定の Options のみ | 未 |
 | G13 | `fileWriter`（RFC 5655） | `deviation` で除外中 | 対象外 |
@@ -513,7 +513,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1a** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
 | [x] | **WP1b1** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
-| [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
+| [x] | **WP1c1** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | `b4b2b24` |
+| [ ] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
@@ -521,7 +522,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
-| [ ] | **WP4b** | `--config` の `ipfixVersion` / `extendedVersion` で v1 / v5 / ntopng を指定可能にする | `src/config/` | |
+| [x] | **WP4b1** | `--config` の `ipfixVersion` 1 / 5（`cacheLayout` あり・なし） | `src/config/`, `src/exporter/` | |
+| [ ] | **WP4b2** | `--config` の `extendedVersion`（ntopng） | `src/config/` | |
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
@@ -618,7 +620,10 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.5 WP1c: Layout 経路の NetFlow v1 / v5 出力
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: WP1c1 `[x]`, WP1c2 `[ ]` / **Commit**: `b4b2b24`
+- **実装（WP1c1）**: `maxPacketSize` と `--max-l4-payload-size` は `FixedEncoder` に直接渡し、`maxPacketSize` を優先する。0 は未指定と同じ。
+- **カウンタ**: v1 / v5 では、オクテット・パケットの上限 `limit` を `u32::MAX` 以下にし、水準値も同じ `limit` から求める（5.5 節）。32bit を超える前に Expire する。
+- **項目**: `cacheLayout` にある項目（キー・非キー）を出力し、ないものは 0 にする。
 - ヘッダは `export_build_flow_header()` を共用する（v5 の `flow_sequence` は `flows_exported`、sampling は `0x4000 | rate`）。
 - IPv6 のフローは出力しない。パケットのある方向ごとに 1 レコードとする。`nextHop`、AS、mask は 0。
 - **レコード数の上限**: YANG の `udpExporterParameters` にある `maxPacketSize`（最大 IP パケット長、RFC 6728）を使う。コマンドラインの `--max-l4-payload-size` は L4 ペイロード長で意味が異なるため、既存オプションとの互換性のために IP ヘッダ長（IPv4: 20、IPv6: 40）と UDP ヘッダ長（8）を加算して `maxPacketSize` に読み替える。`maxPacketSize` が未指定または 0 のときの規定値は v1 が 24、v5 が 30（v5 の 30 件は 1464 オクテットで、IPFIX の既定のペイロード長 1428 を超えるが、v1 / v5 の既定には適用しない）。`maxPacketSize` が規定値のサイズを満たさない場合は、`max_l4_payload = maxPacketSize - (IPヘッダ長 + UDPヘッダ長)` として `min(規定値, floor((max_l4_payload - ヘッダ長) / 48))`（最小 1）に内包する Flow Record 数を減らす。NetFlow のヘッダ長は v1 が 16、v5 が 24。
@@ -768,7 +773,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 #### WP4b: `--config` で v1 / v5 / ntopng を指定する
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[ ]` / **Commit**: `_______`
 - 前提は WP1c、WP1d。
 - `ipfixVersion` が 1 / 5 なら NetFlow v1 / v5、0 で `extendedVersion` が `"ntopng"`（省略時を含む）なら ntopng を出力する。9 / 10 は現状どおり。
 - `ipfixVersion` が 0 で `extendedVersion` が未知の値、宛先間で値が異なる場合、`ntopng` feature のないビルドで ntopng を指定した場合は起動エラーにする。
