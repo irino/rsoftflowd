@@ -391,7 +391,7 @@ Checked by reading the source against the RFC text (nothing was run).
 | --- | --- | --- | --- | --- |
 | 6.1.6 receive | Detect and ignore ill-formed UTF-8 string values | SHOULD | ― | The collector never decodes a string IE as text (number or hex output); `-R` uses no string IE. A check is needed if text output is added |
 | 6.1.9 receive `-R` | Ignore the low 11 fraction bits of dateTimeMicroseconds | MUST | ○ | `psamp.rs` masks them for `observationTimeMicroseconds` (324) before the conversion (WP6a) |
-| 6.1.9 receive collector | Same | MUST | △ | IE 154 / 155 are not converted to a time; the raw value, including those bits, is shown in column `x` |
+| 6.1.9 receive collector | Same | MUST | ○ | `collector` masks the low 11 bits of IE 154 / 155 and the other dateTimeMicroseconds elements (WP6b) |
 | 11.1 | Secure IEs that carry end-user payload | SHOULD | △ | PSAMP sends frames in clear text; a dedicated network is needed |
 | 11.2 / 11.3 | TLS / DTLS, mutual authentication, certificate verification | MUST (when used) | ― | Not implemented (WP11). Mutual authentication, DNS-ID and verification against authorized certificates are required; no SSL, and TLS 1.2 or later (RFC 8996) |
 | 11.4 | State and rate limits in the collector | MAY | ― | No limit on stored Templates. A limit, if added, SHOULD be configurable |
@@ -480,7 +480,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 | --- | --- | --- | --- | --- |
 | 4 | Source / destination directional keys define the Biflow direction | Definition | ○ | Six pairs in `pairs.rs`. The MAC pair is 56 / 57 (softflowd compatible); 80 / 81 are not supported |
 | 4 | No Reverse IE in a record without a directional key | MUST NOT | ○ | `compile.rs` rejects a Reverse IE without a directional key (WP6a) |
-| 4 | The receiver drops and logs such illegal records | SHOULD | × | The collector does not check (code) |
+| 4 | The receiver drops and logs such illegal records | SHOULD | ○ | `collector` drops and logs a Biflow record without a source or destination element (WP6b) |
 | 4 | Uniflows have no Reverse IE (counters only are allowed) | SHOULD | △ | In `unidirectional`, non-counter Reverse IEs also only warn and are 0 |
 | 5.1 | The initiator is the Source | SHOULD (when needed) | ○ | `bidirectional` uses the side of the first packet; after an active timeout, that of the next packet |
 | 5.2 | The endpoint outside the perimeter is the Source | SHOULD (at a perimeter) | ― | No way to configure it |
@@ -518,7 +518,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [ ] | **WP4b** | Select v1 / v5 / ntopng by `ipfixVersion` / `extendedVersion` of `--config` | `src/config/` | |
 | [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
 | [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` | |
-| [ ] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` | |
+| [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` | |
 | [ ] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
@@ -726,10 +726,10 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.13 WP6: Fix Non-compliance Found by the RFC Audits
 
-- **Status**: WP6a (`compile.rs`, `psamp.rs`) `[x]`, WP6b (`collector.rs`) `[ ]` / **Commit**: `_______`
+- **Status**: WP6a (`compile.rs`, `psamp.rs`) `[x]`, WP6b (`collector.rs`) `[x]` / **Commit**: `_______`
 - `compile.rs`: make it an error when a Layout has Reverse IEs and no directional key (`pairs.rs`).
 - `psamp.rs`: clear the bottom 11 Fraction bits (`0x7ff`) of `observationTimeMicroseconds` before conversion (nanoseconds unchanged).
-- `collector.rs`: drop and log Biflow records without a directional key; handling of the low bits of IE 154 / 155 (decide first, as the output would differ from C / C++).
+- `collector.rs`: drop and log Biflow records without a directional key; mask the low bits of IE 154 / 155 (RFC conformance is preferred over identical output with C / C++).
 - **Acceptance**: unit tests for each pass, and the existing `unidirectional` / `bidirectional` tests still pass.
 
 ### 6.14 WP7: Migrate `preset.rs` Defaults to YANG `default`

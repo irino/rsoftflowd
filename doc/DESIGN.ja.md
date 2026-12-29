@@ -391,7 +391,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | --- | --- | --- | --- | --- |
 | 6.1.6 受信 | 不正な UTF-8 の string 値を検出して無視 | SHOULD | ― | `collector` は string IE を文字列として解釈せず、数値か 16 進で出力する。`-R` は string IE を使わない。文字列として表示する機能を追加する場合は検査が必要 |
 | 6.1.9 受信 `-R` | dateTimeMicroseconds の Fraction 下位 11bit を無視 | MUST | ○ | `psamp.rs` は `observationTimeMicroseconds`（324）の下位 11bit を落として換算する（WP6a） |
-| 6.1.9 受信 `collector` | 同上 | MUST | △ | IE 154 / 155 は時刻に換算せず、生の値を `x` 列に出す（下位ビットを含む） |
+| 6.1.9 受信 `collector` | 同上 | MUST | ○ | `collector` は IE 154 / 155 などの下位 11bit を落として出す（WP6b） |
 | 11.1 | エンドユーザのペイロードを含む IE は盗聴を防ぐ手段で送る | SHOULD | △ | PSAMP はフレームを平文の UDP などで送る。専用ネットワークでの運用が必要 |
 | 11.2 / 11.3 | TLS / DTLS、相互認証、証明書の検証 | MUST（使用時） | ― | 未実装（WP11）。実装時は相互認証、DNS-ID、許可した証明書との照合が必須。SSL と TLS 1.1 未満は禁止（RFC 8996 により 1.2 以上とする） |
 | 11.4 | Collector の状態量・レート制限 | MAY | ― | Template の保持数に上限はない。制限を設ける場合は設定可能にする（SHOULD） |
@@ -485,7 +485,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | --- | --- | --- | --- | --- |
 | 4 | source / destination の方向キーで Biflow の向きを定める | 定義 | ○ | `pairs.rs` の 6 対。MAC の対は 56 / 57（softflowd 互換）で、80 / 81 は未対応 |
 | 4 | 方向キーを持たないレコードに Reverse IE を含めない | MUST NOT | ○ | `compile.rs` は方向キーのない Reverse IE をエラーにする（WP6a） |
-| 4 | そのような不正レコードを受信側で破棄・記録 | SHOULD | × | `collector` は検査しない（コードで確認） |
+| 4 | そのような不正レコードを受信側で破棄・記録 | SHOULD | ○ | `collector` は source / destination の IE がない Biflow レコードを破棄し、ログに出す（WP6b） |
 | 4 | 単方向では Reverse IE を含めない（カウンタのみは可） | SHOULD | △ | `unidirectional` ではカウンタ以外の Reverse IE も警告のみで値 0 になる |
 | 5.1 | 開始側を Source とする | SHOULD（必要な場合） | ○ | `bidirectional` は最初のパケットの側。Active timeout 後は次のパケットの側になる |
 | 5.2 | 境界（Perimeter）の外側を Source とする | SHOULD（境界配置の場合） | ― | 指定する手段がない |
@@ -523,7 +523,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [ ] | **WP4b** | `--config` の `ipfixVersion` / `extendedVersion` で v1 / v5 / ntopng を指定可能にする | `src/config/` | |
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` | |
-| [ ] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` | |
+| [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` | |
 | [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
@@ -783,10 +783,10 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.13 WP6: RFC 照合で判明した不適合の修正
 
-- **状態**: WP6a（`compile.rs`、`psamp.rs`）`[x]`、WP6b（`collector.rs`）`[ ]` / **Commit**: `_______`
+- **状態**: WP6a（`compile.rs`、`psamp.rs`）`[x]`、WP6b（`collector.rs`）`[x]` / **Commit**: `_______`
 - `compile.rs`: Reverse IE があり方向キー（`pairs.rs`）がキーに 1 つもない Layout をエラーにする。
 - `psamp.rs`: `observationTimeMicroseconds` の Fraction 下位 11bit を `0x7ff` で落としてから換算する（nanoseconds は変えない）。
-- `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットの扱い（C / C++ 版の出力との違いが出るため、実施前に判断する）。
+- `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットを落とす（RFC に従い、C / C++ 版の出力との違いは許容する）。
 - **受け入れ条件**: それぞれの単体テストが通り、`unidirectional` / `bidirectional` の既存テストが変わらず通る。
 
 ### 6.14 WP7: `preset.rs` の YANG `default` 値化

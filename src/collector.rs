@@ -9,6 +9,7 @@
 //! the C collector `softflowd_collector.c`, and needs no Python or Perl.
 //!
 //! Original: `softflowd_collector.c`.
+use crate::ie::{self, IeType};
 use chrono::{Local, TimeZone};
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
@@ -245,6 +246,8 @@ pub struct CollectorDecoder {
     source_port: u16,
     /// The IPFIX data records of the last datagram, if they are wanted.
     kept: Option<Vec<CollectorRecord>>,
+    /// The Biflow records of the last datagram that had no direction key.
+    dropped_biflows: u32,
 }
 
 /// Exporter address and source port, observation domain and version of a sequence.
@@ -587,6 +590,10 @@ impl CollectorDecoder {
 
     /// The reasons why a datagram or a data set of the last datagram was dropped, in the order in
     /// which they came up.
+    pub fn dropped_biflows(&self) -> u32 {
+        self.dropped_biflows
+    }
+
     pub fn notes(&self) -> &[String] {
         &self.notes
     }
@@ -630,6 +637,7 @@ impl CollectorDecoder {
         }
         self.records = 0;
         self.records_unknown = false;
+        self.dropped_biflows = 0;
         if data.len() < 16 {
             // Shorter than the header of any version.
             self.notes
@@ -742,6 +750,19 @@ impl CollectorDecoder {
         for field in rec {
             let (t, v) = (field.field_type, field.value);
             let len = v.len();
+            // RFC 7011 section 6.1.9: the low 11 bits of a dateTimeMicroseconds value are
+            // ignored.  The reverse of an element (RFC 5103) has the same type.
+            let masked;
+            let v = if !tc.is_v9
+                && (field.pen == 0 || field.pen == PEN_REVERSE)
+                && ie::by_id(t).is_some_and(|ie| ie.ty == IeType::DateTimeMicroseconds)
+                && len == 8
+            {
+                masked = (be64(v, 0) & !0x7ff).to_be_bytes();
+                &masked[..]
+            } else {
+                v
+            };
             // An enterprise element is not the IANA one with the same number.
             if field.pen != 0 {
                 f.extra.insert(enterprise_key(field.pen, t), raw_value(v));
@@ -839,7 +860,11 @@ impl CollectorDecoder {
         out: &mut Vec<CollectorFlow>,
         // The count of records, and, with the export time of the message, the list that
         // wants them.
-        (records, mut kept): (&mut u32, Option<(u32, &mut Vec<CollectorRecord>)>),
+        (records, dropped, mut kept): (
+            &mut u32,
+            &mut u32,
+            Option<(u32, &mut Vec<CollectorRecord>)>,
+        ),
     ) -> Result<(), Stop> {
         let blen = body.len();
         // Each variable length field takes at least one octet of a record.
@@ -850,6 +875,16 @@ impl CollectorDecoder {
             .filter(|s| s.len != VARIABLE_LEN)
             .map(|s| usize::from(s.len))
             .sum();
+        // RFC 5103 section 4: without a source or destination element the directions of a
+        // Biflow record cannot be told apart, and the record is not used.
+        let no_direction = tmpl.fields.iter().any(|s| s.pen == PEN_REVERSE)
+            && !tmpl.fields.iter().any(|s| {
+                s.pen == 0
+                    && ie::by_id(s.field_type).is_some_and(|ie| {
+                        let name = ie.name.to_ascii_lowercase();
+                        name.contains("source") || name.contains("destination")
+                    })
+            });
         let mut tc = set.tc;
         let mut off = 0usize;
         let mut rec: Vec<RawField> = Vec::with_capacity(tmpl.fields.len());
@@ -885,6 +920,10 @@ impl CollectorDecoder {
                 off += flen;
             }
             *records += 1;
+            if !is_options && no_direction {
+                *dropped += 1;
+                continue;
+            }
             if !is_options && let Some((export_time, list)) = kept.as_mut() {
                 list.push(CollectorRecord {
                     export_time: *export_time,
@@ -1032,7 +1071,7 @@ impl CollectorDecoder {
                             false,
                             &set,
                             out,
-                            (&mut self.records, None),
+                            (&mut self.records, &mut self.dropped_biflows, None),
                         )?;
                     }
                     Some(_) => {}
@@ -1158,6 +1197,7 @@ impl CollectorDecoder {
                             out,
                             (
                                 &mut self.records,
+                                &mut self.dropped_biflows,
                                 self.kept.as_mut().map(|list| (be32(data, 4), list)),
                             ),
                         )?;
@@ -1167,5 +1207,56 @@ impl CollectorDecoder {
             off += slen;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An IPFIX message with a Template of `fields` (enterprise number, id, length) and one
+    /// record of it, `record`.
+    fn message(fields: &[(u32, u16, u16)], record: &[u8]) -> Vec<u8> {
+        let mut template = vec![1, 0, 0, fields.len() as u8];
+        for &(pen, id, length) in fields {
+            let bit = if pen == 0 { 0 } else { 0x8000 };
+            template.extend_from_slice(&(id | bit).to_be_bytes());
+            template.extend_from_slice(&length.to_be_bytes());
+            if pen != 0 {
+                template.extend_from_slice(&pen.to_be_bytes());
+            }
+        }
+        let mut m = vec![0; 16];
+        m[1] = 10;
+        for (set, body) in [(2u16, &template[..]), (256, record)] {
+            m.extend_from_slice(&set.to_be_bytes());
+            m.extend_from_slice(&(body.len() as u16 + 4).to_be_bytes());
+            m.extend_from_slice(body);
+        }
+        let length = m.len() as u16;
+        m[2..4].copy_from_slice(&length.to_be_bytes());
+        m
+    }
+
+    #[test]
+    fn a_biflow_record_without_a_direction_key_is_dropped() {
+        let mut decoder = CollectorDecoder::new();
+        let fields = [(0, 4, 1), (PEN_REVERSE, 1, 4)];
+        assert!(
+            decoder
+                .feed(&message(&fields, &[17, 0, 0, 0, 1]), "a")
+                .is_empty()
+        );
+        assert_eq!(decoder.dropped_biflows(), 1);
+        let fields = [(0, 7, 2), (PEN_REVERSE, 1, 4)];
+        let flows = decoder.feed(&message(&fields, &[0, 53, 0, 0, 0, 1]), "a");
+        assert_eq!((flows.len(), decoder.dropped_biflows()), (1, 0));
+    }
+
+    #[test]
+    fn the_low_bits_of_a_time_in_microseconds_are_ignored() {
+        let mut decoder = CollectorDecoder::new();
+        let flows = decoder.feed(&message(&[(0, 154, 8)], &0x1fffu64.to_be_bytes()), "a");
+        assert_eq!(flows[0].extra["t154"], raw_value(&0x1800u64.to_be_bytes()));
     }
 }

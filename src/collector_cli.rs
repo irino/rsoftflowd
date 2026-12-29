@@ -138,6 +138,14 @@ pub fn run(argv: impl IntoIterator<Item = std::ffi::OsString>) {
                 .and_then(|()| text.out.iter().try_for_each(|l| writeln!(out, "{l}")))
         } else {
             let flows = decoder.feed(data, &exporter);
+            if decoder.dropped_biflows() > 0 {
+                let _ = writeln!(
+                    err,
+                    "{} {} Biflow records without a source or destination element are dropped",
+                    text_timestamp(),
+                    decoder.dropped_biflows()
+                );
+            }
             // Say why a datagram was discarded (RFC 7011 section 9.1).
             if decoder.header().is_none() {
                 for note in decoder.notes() {
