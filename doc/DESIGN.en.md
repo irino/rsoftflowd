@@ -509,7 +509,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1b1** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [x] | **WP1c1** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | `b4b2b24` |
-| [ ] | **WP1c2** | Comparison tests with the old path (Section 6.5, c1 to c8) | `tests/` | |
+| [x] | **WP1c2** | Comparison tests with the old path (Section 6.5, c1 to c8) | `tests/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
@@ -610,7 +610,7 @@ Run `cargo test`, `cargo test --features softflowd_compat` and `cargo clippy --a
 
 ### 6.5 WP1c: NetFlow v1 / v5 on the Layout Path
 
-- **Status**: WP1c1 `[x]`, WP1c2 `[ ]` / **Commit**: `b4b2b24`
+- **Status**: WP1c1 `[x]`, WP1c2 `[x]` / **Commit**: `b4b2b24`
 - **Implementation (WP1c1)**: `maxPacketSize` and `--max-l4-payload-size` go to `FixedEncoder`; `maxPacketSize` wins, and 0 is the same as not given.
 - **Counters**: for v1 / v5 the limit of the octet and packet counters is at most `u32::MAX`, and the watermarks come from the same limit (Section 5.5), so a flow expires before 32 bits overflow.
 - **Items**: the items that the `cacheLayout` has (key or non-key) are exported; the others are 0.
@@ -638,6 +638,9 @@ An integration test with `--features softflowd_compat` feeds the same pcap (made
 | c6 | `--max-l4-payload-size 512` (or equivalent `maxPacketSize`) | At most 10 per datagram for both ((512 - header) / 48); the totals are equal |
 | c7 | `-s 10` (v5) | The sampling field is `0x400a` |
 | c8 | Two exports | `flow_sequence` of the second is the number of flows exported before |
+
+- **Implementation (WP1c2)**: `tests/layout_fixed_match.rs`. The 48-octet records are sorted and compared as they are, instead of being normalized through the decoder; they hold every compared item.
+- **Known difference**: the fixed flow table keeps the ToS of the first packet only, so the record of the other direction has 0; the Layout path writes the ToS of that direction. A test pins this.
 | c9 | `-l` with two destinations | Every record arrives once |
 
 Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (and `-v 5`), and check the counts and values it shows.

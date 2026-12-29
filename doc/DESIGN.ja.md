@@ -514,7 +514,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1b1** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [x] | **WP1c1** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | `b4b2b24` |
-| [ ] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` | |
+| [x] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
@@ -620,7 +620,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.5 WP1c: Layout 経路の NetFlow v1 / v5 出力
 
-- **状態**: WP1c1 `[x]`, WP1c2 `[ ]` / **Commit**: `b4b2b24`
+- **状態**: WP1c1 `[x]`, WP1c2 `[x]` / **Commit**: `b4b2b24`
 - **実装（WP1c1）**: `maxPacketSize` と `--max-l4-payload-size` は `FixedEncoder` に直接渡し、`maxPacketSize` を優先する。0 は未指定と同じ。
 - **カウンタ**: v1 / v5 では、オクテット・パケットの上限 `limit` を `u32::MAX` 以下にし、水準値も同じ `limit` から求める（5.5 節）。32bit を超える前に Expire する。
 - **項目**: `cacheLayout` にある項目（キー・非キー）を出力し、ないものは 0 にする。
@@ -648,6 +648,9 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | c6 | `--max-l4-payload-size 512`（または相当する `maxPacketSize`） | v1 / v5 とも 10 件以下（(512 - ヘッダ長) / 48）で、合計が一致する |
 | c7 | `-s 10`（v5） | ヘッダの sampling が `0x400a` |
 | c8 | 2 回に分けた送出 | 2 通目の `flow_sequence` が、それまでの送出フロー数になる |
+
+- **実装（WP1c2）**: `tests/layout_fixed_match.rs`。デコーダで正規化する代わりに、48 オクテットのレコードを並べ替えてそのまま比べる（上の比較項目をすべて含む）。
+- **既知の差**: 固定フローテーブルは最初のパケットの ToS だけを持ち、逆方向のレコードは 0 になる。Layout 経路はその方向の ToS を出す。テストで固定する。
 | c9 | `-l` で 2 宛先 | 全レコードが欠けも重複もなく届く |
 
 手動確認: `rsoftflowd-collector` を起動し、`rsoftflowd -r sample.pcap -v 1`（および `-v 5`）の出力を表示して、件数と値を確認する。
