@@ -513,7 +513,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
-| [ ] | **WP1f** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
+| [x] | **WP1f1** | The binary always uses a `LayoutRun` | `src/bin/` | |
+| [ ] | **WP1f2** | Move the fixed flow table to `src/compat/` | `src/compat/` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
@@ -680,7 +681,8 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Acceptance**: e1–e4 pass.
 ### 6.8 WP1f: Switch Over and Isolate the Fixed Flow Table
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: WP1f1 `[x]`, WP1f2 `[ ]` / **Commit**: `_______`
+- **WP1f1**: `Option<LayoutRun>` is gone. PSAMP exports the packets themselves, so its table stays empty. `FlowTracker` remains for its parameters and statistics (WP1f2 separates them).
 - Requires WP1b–WP1e.
 - `rsoftflowd` always creates a `LayoutRun`; remove `Option<LayoutRun>` and its `None` branches.
 - Separate `FlowTrackParameters` from `FlowTracker`, then move `FlowTracker`, the fixed-table parts of `expire.rs`, `export_fixed.rs` and `send_flows()` to `src/compat/`.

@@ -518,7 +518,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
-| [ ] | **WP1f** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
+| [x] | **WP1f1** | 本体は常に `LayoutRun` を使う | `src/bin/` | |
+| [ ] | **WP1f2** | 固定フローテーブルを `src/compat/` に隔離 | `src/compat/` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
@@ -690,7 +691,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **受け入れ条件**: e1〜e4 が通る。
 ### 6.8 WP1f: 切り替えと固定フローテーブルの隔離
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: WP1f1 `[x]`, WP1f2 `[ ]` / **Commit**: `_______`
+- **WP1f1**: `Option<LayoutRun>` をなくした。PSAMP はパケットをそのまま出力するので、表は空のままになる。`FlowTracker` はパラメータと統計のために残っている（WP1f2 で分離する）。
 - 前提は WP1b〜WP1e。
 - `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
 - `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。

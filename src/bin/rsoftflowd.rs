@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use rsoftflowd::cache::layout::run::LayoutRun;
 use rsoftflowd::capture::{
-    CaptureStart, FileSource, PacketEvent, RawPacket, flow_cb, interface_mac, layout_cb,
-    process_raw_packet, select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
+    CaptureStart, FileSource, PacketEvent, RawPacket, interface_mac, layout_cb,
+    select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
 };
 use rsoftflowd::cli_errors::{load_config_or_exit, parse_daemon_args_or_exit, validate_options};
 use rsoftflowd::common::{FlowLookupMode, FlowTracker, TimeVal, TrackLevel, cpu_clock};
@@ -28,8 +28,6 @@ use rsoftflowd::exporter::NetflowTarget;
 use rsoftflowd::exporter::export_common::IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE;
 use rsoftflowd::exporter::export_common::ipfix_set_template_initial_count;
 use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
-#[cfg(feature = "softflowd_compat")]
-use rsoftflowd::exporter::export_common::send_idle_templates;
 use rsoftflowd::exporter::export_common::{
     IPFIX_DEFAULT_TEMPLATE_TIMEOUT, ipfix_set_idle_templates,
 };
@@ -41,8 +39,7 @@ use rsoftflowd::opts::{
 };
 use rsoftflowd::packet_parser::ParsedPacket;
 use rsoftflowd::stats::{
-    load_protocol_names, render_dump_flows, render_statistics_body_of, render_statistics_of,
-    render_timeouts,
+    load_protocol_names, render_statistics_body_of, render_statistics_of, render_timeouts,
 };
 use rsoftflowd::usage::die_usage;
 
@@ -285,11 +282,10 @@ fn run_main_loop(
     packet_rx: std::sync::mpsc::Receiver<PacketEvent>,
     pidfile_path: Option<String>,
     boottime: libc::clock_t,
-    if_index: u16,
     cmd_rx: std::sync::mpsc::Receiver<ControlCommand>,
     mut file_source: Option<FileSource>,
     mut selection_processes: Vec<rsoftflowd::selector::SelectionProcess>,
-    mut layout_run: Option<LayoutRun>,
+    mut layout_run: LayoutRun,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut stop_gather = false;
     // The parsed packet that every packet is written into, as C passes one flow structure.
@@ -307,18 +303,11 @@ fn run_main_loop(
                 ControlCommand::Statistics { resp } => {
                     let st = *pcap_stats.lock().unwrap();
                     rsoftflowd::exporter::export_worker::merge_counters(&mut tracker.param);
-                    let stats_str = render_statistics_of(
-                        &tracker,
-                        st,
-                        layout_run.as_ref().map(|c| c.summary()),
-                    );
+                    let stats_str = render_statistics_of(&tracker, st, Some(layout_run.summary()));
                     let _ = resp.send(format!("{}{}", prefix, stats_str));
                 }
                 ControlCommand::DumpFlows { resp } => {
-                    let dump_str = match &layout_run {
-                        Some(layout) => layout.dump(),
-                        None => render_dump_flows(&tracker),
-                    };
+                    let dump_str = layout_run.dump();
                     let _ = resp.send(format!("{}Dumping flow data:\n{}", prefix, dump_str));
                 }
                 ControlCommand::Shutdown { resp } => {
@@ -329,29 +318,12 @@ fn run_main_loop(
                     let _ = resp.send(format!("{}Shutting down gracefully...\n", prefix));
                 }
                 ControlCommand::ExpireAll { resp } => {
-                    let count = match layout_run.as_mut() {
-                        Some(layout) => {
-                            layout.expire(ExpireMode::All, &targets, &mut tracker.param)
-                        }
-                        None => expire_all_flows(&mut tracker, &targets, if_index),
-                    };
+                    let count = layout_run.expire(ExpireMode::All, &targets, &mut tracker.param);
                     let _ = resp.send(format!("{}Expired {} flows.\n", prefix, count));
                 }
                 ControlCommand::DeleteAll { resp } => {
-                    let count = match layout_run.as_mut() {
-                        Some(layout) => {
-                            let count = layout.summary().active_flows;
-                            layout.table.clear();
-                            count
-                        }
-                        None => {
-                            let count = tracker.flows.len();
-                            tracker.flows.clear();
-                            tracker.expiries.clear();
-                            tracker.flow_slots.clear();
-                            count
-                        }
-                    };
+                    let count = layout_run.summary().active_flows;
+                    layout_run.table.clear();
                     let _ = resp.send(format!("{}Deleted {} flows.\n", prefix, count));
                 }
                 ControlCommand::Exit { resp } => {
@@ -406,9 +378,7 @@ fn run_main_loop(
         if USR1_RECEIVED.swap(false, Ordering::SeqCst) {
             log::info!(
                 "stats: tracked={} total_packets={}",
-                layout_run
-                    .as_ref()
-                    .map_or(tracker.flows.len(), |c| c.summary().active_flows),
+                layout_run.summary().active_flows,
                 tracker.param.total_packets
             );
         }
@@ -441,24 +411,14 @@ fn run_main_loop(
                             };
                             if select_observed_packet(&mut tracker, &mut selection_processes, &raw)
                             {
-                                match layout_run.as_mut() {
-                                    Some(layout) => layout_cb(
-                                        &mut tracker,
-                                        layout,
-                                        &mut scratch,
-                                        &raw,
-                                        want_v6,
-                                        &targets,
-                                    ),
-                                    None => flow_cb(
-                                        &mut tracker,
-                                        &mut scratch,
-                                        &raw,
-                                        want_v6,
-                                        &targets,
-                                        if_index,
-                                    ),
-                                }
+                                layout_cb(
+                                    &mut tracker,
+                                    &mut layout_run,
+                                    &mut scratch,
+                                    &raw,
+                                    want_v6,
+                                    &targets,
+                                );
                             }
                         }
                         packets_processed_this_loop += 1;
@@ -512,24 +472,14 @@ fn run_main_loop(
                             timestamp: raw_event.timestamp,
                         };
                         if select_observed_packet(&mut tracker, &mut selection_processes, &raw) {
-                            match layout_run.as_mut() {
-                                Some(layout) => layout_cb(
-                                    &mut tracker,
-                                    layout,
-                                    &mut scratch,
-                                    &raw,
-                                    want_v6,
-                                    &targets,
-                                ),
-                                None => process_raw_packet(
-                                    &mut tracker,
-                                    &mut scratch,
-                                    raw_event,
-                                    want_v6,
-                                    &targets,
-                                    if_index,
-                                ),
-                            }
+                            layout_cb(
+                                &mut tracker,
+                                &mut layout_run,
+                                &mut scratch,
+                                &raw,
+                                want_v6,
+                                &targets,
+                            );
                         }
                     }
                     packets_processed_this_loop += 1;
@@ -553,10 +503,8 @@ fn run_main_loop(
         // came or the timeout that next_expire() gave has passed.
         let timed_out = expiry_wakeup.is_some_and(|w| Instant::now() >= w);
         // After a read error C leaves the loop at once: no expiry follows.
-        let (flows_held, flow_is_due) = match &layout_run {
-            Some(layout) => (layout.table.flows.len(), layout.due(&tracker.param)),
-            None => (tracker.flows.len(), next_expire_is_now(&tracker)),
-        };
+        let (flows_held, flow_is_due) =
+            (layout_run.table.flows.len(), layout_run.due(&tracker.param));
         if read_error.is_none()
             && (flows_held > tracker.param.max_flows as usize
                 || ((packets_processed_this_loop > 0 || timed_out) && flow_is_due))
@@ -566,20 +514,12 @@ fn run_main_loop(
             } else {
                 ExpireMode::Normal
             };
-            match layout_run.as_mut() {
-                Some(layout) => {
-                    layout.expire_over_limit(mode, &targets, &mut tracker.param);
-                }
-                None => expire_over_limit(&mut tracker, &targets, mode, if_index),
-            }
+            layout_run.expire_over_limit(mode, &targets, &mut tracker.param);
         }
 
         // The next timeout of poll(), computed again after every round (C).
         if packets_processed_this_loop > 0 || timed_out || expiry_wakeup.is_none() {
-            let wait = match &layout_run {
-                Some(layout) => layout.next_expire(&tracker.param),
-                None => next_expire(&tracker),
-            };
+            let wait = layout_run.next_expire(&tracker.param);
             expiry_wakeup = wait.map(|ms| Instant::now() + Duration::from_millis(ms));
         }
 
@@ -587,13 +527,8 @@ fn run_main_loop(
         // does it.
         if tracker.param.is_psamp {
             send_psamp_idle_template(&targets, &tracker.param);
-        } else if let Some(layout) = layout_run.as_mut() {
-            layout.send_idle_template(&targets, &mut tracker.param);
-        }
-        // Without a Layout the export is NetFlow v1, v5 or ntopng, which have no Templates.
-        #[cfg(feature = "softflowd_compat")]
-        if !tracker.param.is_psamp && layout_run.is_none() && !tracker.param.use_thread {
-            send_idle_templates(&targets, &mut tracker.param, if_index, false);
+        } else {
+            layout_run.send_idle_template(&targets, &mut tracker.param);
         }
 
         // Small sleep to yield CPU in live mode, unless we processed packets
@@ -613,12 +548,7 @@ fn run_main_loop(
                 exit_status = 1;
             } else {
                 log::warn!("Shutting down on user request");
-                match layout_run.as_mut() {
-                    Some(layout) => {
-                        layout.expire(ExpireMode::All, &targets, &mut tracker.param);
-                    }
-                    None => flush_all_flows(&mut tracker, &targets, if_index),
-                }
+                layout_run.expire(ExpireMode::All, &targets, &mut tracker.param);
             }
             // -M: everything that was handed over is sent before the counters are read.
             rsoftflowd::exporter::export_worker::finish(&mut tracker.param);
@@ -626,11 +556,8 @@ fn run_main_loop(
             // not at the end of a live capture.
             if pcap_file_mode {
                 let st = *pcap_stats.lock().unwrap();
-                let final_stats = render_statistics_body_of(
-                    &tracker,
-                    st,
-                    layout_run.as_ref().map(|c| c.summary()),
-                );
+                let final_stats =
+                    render_statistics_body_of(&tracker, st, Some(layout_run.summary()));
                 print!("{}", final_stats);
             }
             break;
@@ -732,7 +659,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some((layout, split)) => match LayoutRun::new(&layout, version as u16, split) {
             Ok(mut run) => {
                 run.set_if_index(if_index);
-                Some(run)
+                run
             }
             Err(e) => {
                 eprintln!("rsoftflowd: cannot use the configuration file: {e}");
@@ -740,53 +667,48 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         None => {
-            if !is_psamp {
-                let time_format = match args.time_format.as_deref() {
-                    Some("sec") => b's',
-                    Some("milli") => b'm',
-                    Some("micro") => b'M',
-                    Some("nano") => b'n',
-                    _ => 0,
-                };
-                let max_num_label = args.max_num_label.unwrap_or(0) as u8;
-                let opts = rsoftflowd::cache::layout::preset::PresetOptions {
-                    track_level,
-                    bi_flag: args.bidirection,
-                    time_format,
-                    max_num_label,
-                    version: version as u16,
-                    if_index: u32::from(if_index),
-                };
-                #[cfg(feature = "ntopng")]
-                let run = if is_ntopng {
-                    LayoutRun::ntopng(&opts)
-                } else {
-                    LayoutRun::preset(&opts)
-                };
-                #[cfg(not(feature = "ntopng"))]
-                let run = LayoutRun::preset(&opts);
-                match run {
-                    Ok(run) => Some(run),
-                    Err(e) => {
-                        eprintln!("rsoftflowd: cannot initialize preset layout: {e}");
-                        std::process::exit(1);
-                    }
-                }
+            let time_format = match args.time_format.as_deref() {
+                Some("sec") => b's',
+                Some("milli") => b'm',
+                Some("micro") => b'M',
+                Some("nano") => b'n',
+                _ => 0,
+            };
+            let max_num_label = args.max_num_label.unwrap_or(0) as u8;
+            let opts = rsoftflowd::cache::layout::preset::PresetOptions {
+                track_level,
+                bi_flag: args.bidirection,
+                time_format,
+                max_num_label,
+                // PSAMP exports the packets themselves: its table stays empty.
+                version: if is_psamp { 10 } else { version as u16 },
+                if_index: u32::from(if_index),
+            };
+            #[cfg(feature = "ntopng")]
+            let run = if is_ntopng {
+                LayoutRun::ntopng(&opts)
             } else {
-                None
+                LayoutRun::preset(&opts)
+            };
+            #[cfg(not(feature = "ntopng"))]
+            let run = LayoutRun::preset(&opts);
+            match run {
+                Ok(run) => run,
+                Err(e) => {
+                    eprintln!("rsoftflowd: cannot initialize preset layout: {e}");
+                    std::process::exit(1);
+                }
             }
         }
     };
 
     // -F, or flowLookup of the configuration file, which the tracker has taken.
-    let layout_run = layout_run.map(|mut run| {
-        run.set_flow_lookup(tracker.flow_lookup);
-        run.set_packet_limits(
-            args.max_packet_size,
-            args.max_l4_payload_size.map(|size| size as usize),
-        );
-        run
-    });
+    let mut layout_run = layout_run;
+    layout_run.set_flow_lookup(tracker.flow_lookup);
+    layout_run.set_packet_limits(
+        args.max_packet_size,
+        args.max_l4_payload_size.map(|size| size as usize),
+    );
 
     let mut targets = NetflowTarget {
         destinations: Vec::new(),
@@ -971,11 +893,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The threads are started here, after the fork of the daemonization.  With -M the export
     // thread takes the sockets (PSAMP sends from the packet path, so it has none).
     if tracker.param.use_thread && !is_psamp {
-        if let Some(ref layout) = layout_run {
-            rsoftflowd::exporter::export_worker::start_layout(layout, &mut targets, &tracker.param);
-        } else {
-            rsoftflowd::exporter::export_worker::start(&mut targets, &tracker.param);
-        }
+        rsoftflowd::exporter::export_worker::start_layout(
+            &layout_run,
+            &mut targets,
+            &tracker.param,
+        );
     }
     start_capture();
     if let Some(ref listener) = control_listener
@@ -996,7 +918,6 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         packet_rx,
         pidfile_path,
         boottime,
-        if_index,
         cmd_rx,
         file_source,
         selection_processes,
