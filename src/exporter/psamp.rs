@@ -9,6 +9,7 @@ use crate::exporter::export_common::{
     template_refresh_packets, template_refresh_seconds,
 };
 use byteorder::{BigEndian, WriteBytesExt};
+use std::collections::HashSet;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -261,6 +262,9 @@ pub struct PsampInput {
     pub discarded: Option<String>,
     /// A gap in the sequence numbers before the message.
     pub gap: Option<String>,
+    /// Information Elements (enterprise number, identifier) that are not used and are seen
+    /// for the first time.
+    pub ignored: Vec<(u32, u16)>,
 }
 
 /// The IPFIX Information Elements that `-R` reads from a record.
@@ -271,6 +275,20 @@ const IE_OBSERVATION_TIME_MILLISECONDS: u16 = 323;
 const IE_OBSERVATION_TIME_MICROSECONDS: u16 = 324;
 const IE_OBSERVATION_TIME_NANOSECONDS: u16 = 325;
 const IE_SECTION_EXPORTED_OCTETS: u16 = 410;
+
+/// The most elements that are remembered as reported, so that a sender cannot make the set
+/// grow without limit.
+const MAX_IGNORED_ELEMENTS: usize = 256;
+
+/// Whether `psamp_frame()` reads the element.
+fn is_used(pen: u32, id: u16) -> bool {
+    pen == 0
+        && matches!(
+            id,
+            IE_DATA_LINK_FRAME_SIZE | IE_DATA_LINK_FRAME_SECTION | IE_OBSERVATION_TIME_SECONDS
+                ..=IE_OBSERVATION_TIME_NANOSECONDS | IE_SECTION_EXPORTED_OCTETS
+        )
+}
 
 /// The frame of a record, if it has a dataLinkFrameSection; it is taken to be Ethernet.
 fn psamp_frame(record: &CollectorRecord) -> Option<PsampFrame> {
@@ -349,6 +367,8 @@ fn psamp_frame(record: &CollectorRecord) -> Option<PsampFrame> {
 pub struct PsampReceiver {
     decoder: CollectorDecoder,
     sequences: SequenceTracker,
+    /// The unused elements that have been reported.
+    ignored: HashSet<(u32, u16)>,
 }
 
 impl Default for PsampReceiver {
@@ -364,6 +384,7 @@ impl PsampReceiver {
         Self {
             decoder,
             sequences: SequenceTracker::default(),
+            ignored: HashSet::new(),
         }
     }
 
@@ -377,15 +398,23 @@ impl PsampReceiver {
                 frames: Vec::new(),
                 discarded: Some(why.unwrap_or_else(|| "Malformed packet".to_string())),
                 gap: None,
+                ignored: Vec::new(),
             };
         }
+        let records = self.decoder.take_records();
+        let mut ignored = Vec::new();
+        for field in records.iter().flat_map(|r| &r.fields) {
+            let element = (field.pen, field.field_type);
+            if !is_used(element.0, element.1)
+                && self.ignored.len() < MAX_IGNORED_ELEMENTS
+                && self.ignored.insert(element)
+            {
+                ignored.push(element);
+            }
+        }
         PsampInput {
-            frames: self
-                .decoder
-                .take_records()
-                .iter()
-                .filter_map(psamp_frame)
-                .collect(),
+            ignored,
+            frames: records.iter().filter_map(psamp_frame).collect(),
             discarded: None,
             // RFC 7011 section 9: note lost or reordered messages.
             gap: self.sequences.check(&self.decoder, data, from),
@@ -465,6 +494,16 @@ mod tests {
         let datagram = data(1_700_000_000, 4295, 8);
         let frames = receiver.receive(&datagram, from(1000)).frames;
         assert_eq!(frames[0].timestamp.tv_usec, 0);
+    }
+
+    #[test]
+    fn an_unused_element_is_reported_once() {
+        let mut receiver = PsampReceiver::new();
+        receiver.receive(&template(), from(1000));
+        let datagram = data(1_700_000_000, 0, 8);
+        // selectionSequenceId (301) is the element of the template that -R does not read.
+        assert_eq!(receiver.receive(&datagram, from(1000)).ignored, [(0, 301)]);
+        assert!(receiver.receive(&datagram, from(1000)).ignored.is_empty());
     }
 
     #[test]

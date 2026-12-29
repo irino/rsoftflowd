@@ -313,6 +313,13 @@ pub fn spawn_psamp_receiver(
                     if let Some(gap) = input.gap {
                         log::warn!("recv_psamp: {gap}");
                     }
+                    // RFC 7011 section 9: note the elements that are not understood.
+                    for (pen, id) in input.ignored {
+                        log::warn!(
+                            "recv_psamp: from {from}: Information Element {id} (enterprise \
+                             {pen}) is ignored"
+                        );
+                    }
                     for frame in input.frames {
                         let raw_event = RawPacketEvent {
                             linktype: 1, // LINKTYPE_ETHERNET

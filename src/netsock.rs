@@ -4,7 +4,7 @@
 
 use crate::exporter::{Destination, ExportSocket, NetflowTarget};
 use crate::opts::RsoftflowdArgs;
-use socket2::{Domain, Protocol, Socket, Type};
+use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 
 /// Create the export targets and sockets.
@@ -190,7 +190,11 @@ fn connsock(
 /// Original: netsock.c (`recvsock()`)
 pub fn recvsock(port: u16) -> UdpSocket {
     match UdpSocket::bind(("0.0.0.0", port)) {
-        Ok(socket) => socket,
+        Ok(socket) => {
+            // Room for a burst, as for --collector; the kernel limits it to net.core.rmem_max.
+            let _ = SockRef::from(&socket).set_recv_buffer_size(4 << 20);
+            socket
+        }
         Err(e) => {
             // The text of errno, without "(os error N)".
             let text = e.to_string();
@@ -281,5 +285,25 @@ mod tests {
             Ok(socket) => assert!(matches!(socket, ExportSocket::Udp(_))),
             Err(message) => assert!(message.starts_with("socket() error: "), "{message}"),
         }
+    }
+
+    #[test]
+    fn the_psamp_socket_holds_a_burst() {
+        let receiver = recvsock(0);
+        let to = (
+            std::net::Ipv4Addr::LOCALHOST,
+            receiver.local_addr().unwrap().port(),
+        );
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for _ in 0..120 {
+            sender.send_to(&[0; 1428], to).unwrap();
+        }
+        receiver.set_nonblocking(true).unwrap();
+        let mut buf = [0; 1500];
+        let mut received = 0;
+        while receiver.recv(&mut buf).is_ok() {
+            received += 1;
+        }
+        assert_eq!(received, 120);
     }
 }

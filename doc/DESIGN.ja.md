@@ -521,7 +521,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [ ] | **WP4b** | `--config` の `ipfixVersion` / `extendedVersion` で v1 / v5 / ntopng を指定可能にする | `src/config/` | |
-| [ ] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
+| [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` | |
 | [ ] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` | |
 | [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
@@ -775,7 +775,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.12 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `_______`
 - **作業 1（未知 IE のログ出力: RFC 7011 §9, MUST）**:
   - `-R` で受信した Data Record 内に、PSAMP 展開で使わない／理解できない IE が含まれていた場合、現在は黙ってスキップしているため、ログ（重複抑止または Template 受信単位/初回ログなど過度に出過ぎない配慮を含め）に記録する。
 - **作業 2（`SO_RCVBUF` 拡大）**:
