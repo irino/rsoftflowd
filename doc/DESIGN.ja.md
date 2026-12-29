@@ -473,7 +473,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 - **現状の確認結果**:
   - **従来経路（`src/flow.rs` / `src/capture.rs` / `src/expire.rs`）**: `FlowLookupMode`（`Tree`, `HashTree`, `Hash`）を実装済み。CLI `-F` / `--flow-lookup` の文字列は **`"tree"`, `"hash-tree"`, `"hash"`**（既定は `"hash-tree"`）。`Hash` は `flow_slots: HashMap<u32, FlowKey, FlowBuildHasher>` で衝突時に先行フローを強制 expire する。
-  - **今の Layout 実装（`src/cache/layout/table.rs`）**: `flows: HashMap<Arc<[u8]>, LayoutFlow>` **のみ** で実装されており、`FlowLookupMode` は未対応。`src/config/apply.rs` の `check_layout()`（L148〜153）で `--flow-lookup` は警告を出して無視されている。
+  - **Layout 実装（`src/cache/layout/table.rs`）**: `-F` または Cache の `flowLookup` に従う（WP1e2）。表は `HashMap` で、`hash` だけがスロット表を持つ。
 - **今後の仕様**:
   - 選択肢は **`tree`**, **`hash-tree`**（default）, **`hash`** のみとする（`hash+tree` のエイリアスは不要）。
   - YANG モデル: `yang/rsoftflowd.yang` に `flowLookup`（`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`）を追加する（WP1e）。
@@ -515,7 +515,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
-| [ ] | **WP1e** | NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` | |
+| [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` | |
 | [ ] | **WP1f** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
@@ -586,7 +587,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | MPLS ラベル | ラベルの段数と値をキーにする（固定フローテーブル・C 版と同じ） | Preset はキーにしていない。出力しない内部キーを Preset にだけ追加する。`--config` は Layout のキー指定に従う |
 | 大きいフロー | WP1b2 で水準値による Expire にする（5.5 節） | WP1b1 の時点では、上限を超えるときだけ Expire する |
 | `dump-flows` | 固定フローテーブルと同じ書式（アドレス、ポート、TCP フラグ、flow label、VLAN、MAC） | Preset はキーを 16 進で表示している。Preset では同じ書式にする |
-| `-F hash` | WP1e で対応する | ― |
+| `-F hash` | 対応済み（WP1e2） | ― |
 
 #### テスト方法
 
@@ -661,9 +662,9 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - 実行: `cargo test --features ntopng,softflowd_compat`。CI に `libzmq` のある構成を追加する。
 - **受け入れ条件**: d1、d2 が通る。
 
-### 6.7 WP1e: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
+### 6.7 WP1e1 / WP1e2: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `_______`
 - **NetFlow v9 時刻 IE**: `--config` で `ipfixVersion: 9` と IE `150..=157` を組み合わせたときに起動エラーになることをテストで固定する（5.6 節）。
 - **`flow_lookup`**:
   - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。

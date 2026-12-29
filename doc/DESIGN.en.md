@@ -468,7 +468,7 @@ A Cache holds a sequence of Layouts; each packet enters the first Layout for whi
 
 - **Current state**:
   - Legacy path (`src/flow.rs`, `src/capture.rs`, `src/expire.rs`): implements `FlowLookupMode` (`Tree`, `HashTree`, `Hash`) via `-F` / `--flow-lookup` strings **`"tree"`, `"hash-tree"` (default), `"hash"`**. `Hash` evicts resident flows on `flow_slots` hash collisions.
-  - Current Layout path (`src/cache/layout/table.rs`): uses **`HashMap<Arc<[u8]>, LayoutFlow>` only**; `src/config/apply.rs` `check_layout()` (L148–153) warns and ignores `--flow-lookup`.
+  - Layout path (`src/cache/layout/table.rs`): follows `-F` or `flowLookup` of the Cache (WP1e2). The table is a `HashMap`; only `hash` has a slot table.
 - **Target specification**:
   - Allowed values: **`tree`**, **`hash-tree`** (default), **`hash`** (no `hash+tree` alias).
   - Add `flowLookup` (`enumeration { enum tree; enum hash-tree; enum hash; }`, `default hash-tree;`) to `yang/rsoftflowd.yang` (WP1e).
@@ -510,7 +510,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
-| [ ] | **WP1e** | NetFlow v9 timestamp rejection test & `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/table.rs`, `src/exporter/`, `src/config/` | |
+| [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` | |
+| [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` | |
 | [ ] | **WP1f** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
@@ -576,7 +577,7 @@ Common rules for every WP:
 | MPLS labels | Depth and values are part of the key (as the fixed flow table and C) | Not in the preset key. Add hidden keys to the preset only; `--config` follows the keys of its Layout |
 | Large flows | WP1b2 changes this to expiry by watermark (Section 5.5) | As of WP1b1, expired only when the limit would be exceeded |
 | `dump-flows` | The format of the fixed flow table (addresses, ports, TCP flags, flow label, VLAN, MAC) | The preset prints the key in hexadecimal. Use the same format with the preset |
-| `-F hash` | Done in WP1e | ― |
+| `-F hash` | Done (WP1e2) | ― |
 
 #### Test Method
 
@@ -651,9 +652,9 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - Run `cargo test --features ntopng,softflowd_compat`. Add a CI configuration with `libzmq`.
 - **Acceptance**: d1 and d2 pass.
 
-### 6.7 WP1e: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
+### 6.7 WP1e1 / WP1e2: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `_______`
 - Fix with a test that `--config` with `ipfixVersion: 9` and IE `150..=157` is an error at startup (Section 5.6).
 - **`flow_lookup`**:
   - Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh` (no `hash+tree` alias).
