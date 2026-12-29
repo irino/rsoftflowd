@@ -267,7 +267,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | 項目 | 現状と詳細 | 状態 |
 | --- | --- | --- | --- |
-| H1 | `collectingProcess` | 現在は `deviation` で除外中。`--collector` および `-R` を YANG 設定 `collectingProcess` にマッピングするタスクを積む（WP10） | 未（将来対応） |
+| H1 | `collectingProcess` | `-R` の `udpCollector`（`localPort`、`receiveBufferSize`）は対応済み（WP10a）。`--collector` などは除外中（WP10） | 一部 |
 | H2 | 状態データ（`config false`）公開 | NETCONF 等の管理インタフェースが必要 | 対象外 |
 | H3 | SIGHUP 再読み込み | ログ出力のみ | 対象外 |
 
@@ -344,7 +344,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | 8.4 | 同一 ID の異なる Template は置換 | MUST | ○ | ○ | コード | |
 | 8.4 | Template 有効期限 | MAY | ― | ― | コード | |
 | 9 | Exporter 待ち受け | MUST | ○ | ○ | 実行 | UDP のみ |
-| 9 | 理解できない IE の記録 | MUST | ○ | **×** | 実行 | collector は `x` 列に出し enterprise IE を IANA IE と区別（`-b` 逆方向は `rpkt`, `rbyt` 等）。**`-R` は使わない IE を記録しない** |
+| 9 | 理解できない IE の記録 | MUST | ○ | ○ | 実行 | `collector` は `x` 列に出し、`-R` は使わない IE を初回だけ警告する（`3703b2c`） |
 | 9 | パディング受付 | MUST | ○ | ○ | 実行 | |
 | 9 / 10.3.2 | 連番飛び・順序乱れ記録 | SHOULD | △ | ○ | 実行 | collector は `--log-sequence-gaps`（既定無効）。`-R` は常にログに出す（`b5d7816`） |
 | 9.1 | 壊れたメッセージの破棄 | MUST | ○ | ○ | 実行 | 長さが矛盾するメッセージは全体を破棄 |
@@ -359,7 +359,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 ### 4.4 次の候補・残課題・未確認・既知問題（RFC 7011 関連）
 
 - **小さく済む次の候補**:
-  1. **`-R` が使わない（未知の）IE をログに出す**（RFC 7011 §9、MUST、×）。
+  1. **`-R` が使わない（未知の）IE をログに出す**（RFC 7011 §9、MUST、`3703b2c` で対応済み）。
   2. **`-R` の受信バッファ（`SO_RCVBUF`）を拡大し、連続受信の取りこぼしを減らす**（`collector` は 4 MiB に設定済み）。
   3. **SCTP の切断後に再接続する**（RFC 7011 §10.2.4、SHOULD、×、Rust と C）。※後回し枠だが小サイズ候補として記録。
 - **既知問題（変更前から存在）**:
@@ -521,12 +521,13 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [ ] | **WP4b** | `--config` の `ipfixVersion` / `extendedVersion` で v1 / v5 / ntopng を指定可能にする | `src/config/` | |
-| [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/collector.rs`, `src/capture.rs` | |
-| [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` | |
-| [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` | |
+| [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
+| [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
+| [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
 | [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
+| [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` | |
 | [ ] | **WP10** | 段階 7: `immediateCache`（PSAMP 統合）・`permanentCache`・Options 等 + `--collector` の YANG `collectingProcess` マッピング（H1） | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | 後回し: RFC 7011 トランスポート拡張（SCTP 再接続 / PMTU / TLS・DTLS (`rtc-dtls`) / PR-SCTP） | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
 | [ ] | **WP12** | 将来構想: IPFIX over QUIC（`draft-llg-opsawg-ipfix-over-quic`）サポート | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
@@ -775,7 +776,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.12 WP5: `-R` 小改善（未知 IE ログ出力 & `SO_RCVBUF` 拡大）
 
-- **状態**: `[x]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `3703b2c`
 - **作業 1（未知 IE のログ出力: RFC 7011 §9, MUST）**:
   - `-R` で受信した Data Record 内に、PSAMP 展開で使わない／理解できない IE が含まれていた場合、現在は黙ってスキップしているため、ログ（重複抑止または Template 受信単位/初回ログなど過度に出過ぎない配慮を含め）に記録する。
 - **作業 2（`SO_RCVBUF` 拡大）**:
@@ -783,7 +784,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.13 WP6: RFC 照合で判明した不適合の修正
 
-- **状態**: WP6a（`compile.rs`、`psamp.rs`）`[x]`、WP6b（`collector.rs`）`[x]` / **Commit**: `_______`
+- **状態**: WP6a（`compile.rs`、`psamp.rs`）`[x]`、WP6b（`collector.rs`）`[x]` / **Commit**: `7c55c94`, `c936264`, `882b458`
 - `compile.rs`: Reverse IE があり方向キー（`pairs.rs`）がキーに 1 つもない Layout をエラーにする。
 - `psamp.rs`: `observationTimeMicroseconds` の Fraction 下位 11bit を `0x7ff` で落としてから換算する（nanoseconds は変えない）。
 - `collector.rs`: 方向キーを持たない Biflow レコードの破棄とログ、IE 154 / 155 の下位ビットを落とす（RFC に従い、C / C++ 版の出力との違いは許容する）。
@@ -811,6 +812,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 ### 6.17 WP10: 段階 7 & `collectingProcess` マッピング（E1, E4, G5, G9〜G12, H1）
 
 - **状態**: `[ ]` / **Commit**: `_______`
+- **WP10a `[x]`**: `udpCollector` を 1 つ持つ `collectingProcess` を `-R` の入力にする（`localPort`、既定 4739。拡張 leaf `receiveBufferSize`、既定 4 MiB）。`observationPoint` の `ifName` / `offlineFile` とは併用できない。残り（`--collector`、アドレス、Template 管理など）はこの WP10 で扱う。
 - **`immediateCache`（E1）**: `rsoftflowd.yang` の `deviation` を外し、IE と Cache の組み合わせで PSAMP Packet Report を実現（`filterHash` の `digestOutput` も接続）。
 - **`permanentCache` / `exportInterval`（E4）**: 満杯時は新フロー破棄＋初回ログ＋破棄数統計。
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。

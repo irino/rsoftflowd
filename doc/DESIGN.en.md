@@ -26,7 +26,7 @@ The goal of `rsoftflowd` is to **implement the RFC 6728 IPFIX/PSAMP Configuratio
 ### 1.2 Current Status (as of 2026-12-27 / `8f301be`)
 
 1. **Cache Layout (Stage 4)**: Stages 4a through **4h** (switching the config-less preset path to Cache Layout, `9a82572`) are complete.
-2. **RFC 7011 Compliance**: Mandatory exporter fixes, Template management, collector baseline requirements, and **`-R` Template decoding, transport-session/domain separation, malformed packet discarding/logging, sequence-gap logging, and padding acceptance** (`65721ee`, `b5d7816`, `8f301be`) are complete. However, `-R` still does not log unknown/unused IEs (`MUST`, marked ×).
+2. **RFC 7011 Compliance**: Mandatory exporter fixes, Template management, collector baseline requirements, and **`-R` Template decoding, transport-session/domain separation, malformed packet discarding/logging, sequence-gap logging, and padding acceptance** (`65721ee`, `b5d7816`, `8f301be`) are complete. `-R` logs each unused IE once (`3703b2c`).
 3. **Deferred Transport Extensions**: SCTP reconnection (10.2.4), PMTU discovery (10.3.3), TLS/DTLS (11.1), PR-SCTP (10.1), and future IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`).
 
 ### 1.3 Design Decisions
@@ -265,7 +265,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 
 | ID | Item | Status & Details | State |
 | --- | --- | --- | --- |
-| H1 | `collectingProcess` | Currently excluded via `deviation`; `--collector` and `-R` run standalone. **Plan**: map `--collector` / `-R` to YANG `collectingProcess` (WP10) | Todo (future) |
+| H1 | `collectingProcess` | The `udpCollector` of `-R` (`localPort`, `receiveBufferSize`) is supported (WP10a); `--collector` and the rest are excluded (WP10) | Partial |
 | H2 | Operational state (`config false`) | Requires NETCONF or similar management interface | Excluded |
 | H3 | Reload on SIGHUP | Logs only | Excluded |
 
@@ -279,7 +279,7 @@ Baseline: RFC 7011 (§3–10.1 re-checked 2026-12-25; receiver §8–10 updated 
 
 - `rsoftflowd` (Rust) is a superset of `softflowd` (C).
 - RFC items specified as SHOULD leave default behavior unchanged while allowing selection via options.
-- **`-R` Template decoding (§8, §9)**: Completed (`65721ee`). Sequence-gap logging (`b5d7816`), session/domain isolation, malformed-message discarding/logging, and padding acceptance updated to ○ (`8f301be`). However, `-R` still does not log unknown/unused IEs (`MUST`, marked ×).
+- **`-R` Template decoding (§8, §9)**: Completed (`65721ee`). Sequence-gap logging (`b5d7816`), session/domain isolation, malformed-message discarding/logging, and padding acceptance updated to ○ (`8f301be`). `-R` logs each unused IE once (`3703b2c`).
 - **512-octet limit handling (Done)**: Initial C message (header + Templates + Options) reaches 420B (default), 484B (`-b`), or 644B (`-x 10 -b`); oversized Templates are split across messages. Default stays 1428; warn when > 512 is specified for IPFIX over UDP.
 - **Deferred Rust-only Transport Items** (favoring pure-Rust crypto dependencies and avoiding OpenSSL where possible):
   - SCTP reconnection (10.2.4)
@@ -342,7 +342,7 @@ Rows marked `Exec` were verified by sending crafted messages to all three implem
 | 8.4 | Replace changed Template with same ID | MUST | ○ | ○ | Code | |
 | 8.4 | Template lifetime expiration | MAY | ― | ― | Code | |
 | 9 | Listen for Exporters | MUST | ○ | ○ | Exec | UDP only |
-| 9 | Record unknown IEs | MUST | ○ | **×** | Exec | `collector` prints `x` column & separates enterprise IEs; **`-R` does not log unused IEs** |
+| 9 | Record unknown IEs | MUST | ○ | ○ | Exec | `collector` prints them in column `x`; `-R` warns once per unused IE (`3703b2c`) |
 | 9 | Accept padding | MUST | ○ | ○ | Exec | |
 | 9 / 10.3.2 | Log sequence gaps & reordering | SHOULD | △ | ○ | Exec | `collector` uses `--log-sequence-gaps` (off by default); `-R` always logs (`b5d7816`) |
 | 9.1 | Discard malformed messages | MUST | ○ | ○ | Exec | Discards entire message on inconsistent lengths |
@@ -357,7 +357,7 @@ Rows marked `Exec` were verified by sending crafted messages to all three implem
 ### 4.4 Next Small Candidates, Open Gaps, Unverified Items, and Known Issue
 
 - **Small next candidates**:
-  1. **Log unused/unknown IEs in `-R`** (RFC 7011 §9, `MUST`, ×).
+  1. **Log unused/unknown IEs in `-R`** (RFC 7011 §9, `MUST`, done in `3703b2c`).
   2. **Increase `-R` receive socket buffer (`SO_RCVBUF`)** to reduce burst packet drops (`collector` uses 4 MiB).
   3. **SCTP reconnection after disconnect** (RFC 7011 §10.2.4, `SHOULD`, ×, Rust & C — tracked in deferred transport WP11, noted as small candidate).
 - **Known pre-existing issue**:
@@ -516,12 +516,13 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [ ] | **WP4b** | Select v1 / v5 / ntopng by `ipfixVersion` / `extendedVersion` of `--config` | `src/config/` | |
-| [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/collector.rs`, `src/capture.rs` | |
-| [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` | |
-| [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` | |
+| [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
+| [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
+| [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` || `882b458` |
 | [ ] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
+| [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` | |
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | Deferred: RFC 7011 transports (SCTP reconnect / PMTU / TLS & DTLS via `rtc-dtls` / PR-SCTP) | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
 | [ ] | **WP12** | Future vision: IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`) | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
@@ -720,13 +721,13 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.12 WP5: Small `-R` Improvements (Log Unknown IEs & Enlarge `SO_RCVBUF`)
 
-- **Status**: `[x]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `3703b2c`
 - Log unknown/unused IEs received in `-R` Data Records (RFC 7011 §9, `MUST`, ×), avoiding log flooding.
 - Increase `-R` UDP socket `SO_RCVBUF` (e.g., 4 MiB matching `collector`) and verify 120-message burst ingestion without drops.
 
 ### 6.13 WP6: Fix Non-compliance Found by the RFC Audits
 
-- **Status**: WP6a (`compile.rs`, `psamp.rs`) `[x]`, WP6b (`collector.rs`) `[x]` / **Commit**: `_______`
+- **Status**: WP6a (`compile.rs`, `psamp.rs`) `[x]`, WP6b (`collector.rs`) `[x]` / **Commit**: `7c55c94`, `c936264`, `882b458`
 - `compile.rs`: make it an error when a Layout has Reverse IEs and no directional key (`pairs.rs`).
 - `psamp.rs`: clear the bottom 11 Fraction bits (`0x7ff`) of `observationTimeMicroseconds` before conversion (nanoseconds unchanged).
 - `collector.rs`: drop and log Biflow records without a directional key; mask the low bits of IE 154 / 155 (RFC conformance is preferred over identical output with C / C++).
@@ -751,6 +752,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 ### 6.17 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
 
 - **Status**: `[ ]` / **Commit**: `_______`
+- **WP10a `[x]`**: a `collectingProcess` with one `udpCollector` is the input of `-R` (`localPort`, 4739 by default, and the added leaf `receiveBufferSize`, 4 MiB by default). It cannot be used with `ifName` / `offlineFile` of the `observationPoint`. The rest (`--collector`, addresses, Template management) stays in WP10.
 - Enable `immediateCache` (PSAMP Packet Reports via IE + Cache + `filterHash` `digestOutput`) and `permanentCache` / `exportInterval`.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
