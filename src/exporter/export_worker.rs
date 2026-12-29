@@ -15,7 +15,8 @@
 //!
 //! The counters of the export are kept by the thread in its own copy of the parameters and are
 //! published to the main thread with atomic stores once per batch.  There is no lock.
-use crate::cache::layout::export::{LayoutClock, LayoutEncoder, send_layout_flows};
+use crate::cache::layout::export::{LayoutClock, send_layout_flows};
+use crate::cache::layout::run::LayoutRunEncoder;
 use crate::cache::layout::table::LayoutFlow;
 use crate::common::{Flow, FlowTrackParameters, TimeVal};
 use crate::exporter::export_common::ipfix_idle_templates;
@@ -229,7 +230,7 @@ pub struct LayoutExportWorker {
 
 impl LayoutExportWorker {
     pub fn spawn(
-        encoder: &LayoutEncoder,
+        encoder: &LayoutRunEncoder,
         destinations: Vec<Destination>,
         version: u32,
         is_loadbalance: bool,
@@ -253,16 +254,24 @@ impl LayoutExportWorker {
                         param.system_boot_time = batch.system_boot_time;
                         param.last_packet_time = batch.last_packet_time;
                         let flow_refs: Vec<&LayoutFlow> = batch.flows.iter().collect();
-                        if send_layout_flows(&encoder, &flow_refs, &target, &mut param, &mut clock)
-                            < 0
-                        {
+                        let res = match &encoder {
+                            LayoutRunEncoder::Template(enc) => {
+                                send_layout_flows(enc, &flow_refs, &target, &mut param, &mut clock)
+                            }
+                            LayoutRunEncoder::Fixed(enc) => {
+                                enc.build_and_send(&flow_refs, &target, &mut param)
+                            }
+                        };
+                        if res < 0 {
                             param.flows_dropped += batch.flows.len() as u64 * 2;
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {
-                        if ipfix_idle_templates() && clock.timed_out() {
-                            let _ =
-                                send_layout_flows(&encoder, &[], &target, &mut param, &mut clock);
+                        if let LayoutRunEncoder::Template(enc) = &encoder
+                            && ipfix_idle_templates()
+                            && clock.timed_out()
+                        {
+                            let _ = send_layout_flows(enc, &[], &target, &mut param, &mut clock);
                         }
                     }
                     Ok(LayoutMessage::Stop) | Err(RecvTimeoutError::Disconnected) => break,

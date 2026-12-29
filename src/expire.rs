@@ -5,7 +5,7 @@
 use crate::common::{
     ExpiryKey, ExpiryReason, FLOW_END_REASON_ACTIVE_TIMEOUT, FLOW_END_REASON_END_OF_FLOW,
     FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, Flow, FlowKey, FlowLookupMode,
-    FlowTracker,
+    FlowTrackParameters, FlowTracker,
 };
 use crate::exporter::{NetflowTarget, SendParameter, send_flows};
 use crate::format::format_flow;
@@ -228,14 +228,7 @@ pub fn scan_expiries(
 
     // -I: as C, after the flows are sent, the boot time is set again when it is older than
     // the given time.
-    if tracker.param.boot_time_reinit != 0 {
-        let now = crate::exporter::active_now(&tracker.param);
-        if now.tv_sec - tracker.param.system_boot_time.tv_sec
-            > tracker.param.boot_time_reinit as i64
-        {
-            tracker.param.system_boot_time = now;
-        }
-    }
+    check_boot_time_reinit(&mut tracker.param);
 
     count
 }
@@ -351,6 +344,16 @@ pub fn expire_all_flows(tracker: &mut FlowTracker, targets: &NetflowTarget, ifid
 /// Original: expire.c, flush_all_flows()
 pub fn flush_all_flows(tracker: &mut FlowTracker, targets: &NetflowTarget, ifidx: u16) {
     expire_all_flows(tracker, targets, ifidx);
+}
+
+/// Checks and updates boot time reinit if needed (-I).
+pub fn check_boot_time_reinit(param: &mut FlowTrackParameters) {
+    if param.boot_time_reinit != 0 {
+        let now = crate::exporter::active_now(param);
+        if now.tv_sec - param.system_boot_time.tv_sec > param.boot_time_reinit as i64 {
+            param.system_boot_time = now;
+        }
+    }
 }
 
 #[cfg(test)]

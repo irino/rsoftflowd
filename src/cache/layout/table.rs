@@ -18,6 +18,7 @@ use crate::cache::queue::ExpiryQueue;
 use crate::common::{
     ExpiryKey, ExpiryReason, FLOW_END_REASON_ACTIVE_TIMEOUT, FLOW_END_REASON_END_OF_FLOW,
     FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, FlowTrackParameters, TimeVal,
+    TrackLevel,
 };
 use crate::expire::ExpireMode;
 use crate::packet_parser::ParsedPacket;
@@ -391,10 +392,14 @@ impl LayoutFlowTable {
             Some((key, _)) => Arc::clone(key),
             None => {
                 let format_mac = |mac: &[u8; 6]| {
-                    format!(
-                        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-                        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
-                    )
+                    if param.track_level >= TrackLevel::FullVlanEther {
+                        format!(
+                            "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+                            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+                        )
+                    } else {
+                        "00:00:00:00:00:00".to_string()
+                    }
                 };
                 log::debug!(
                     "ADD FLOW seq:{} [{}]:{} <> [{}]:{} proto:{} vlan>:{} vlan<:{}  ether:{} <> {} ",

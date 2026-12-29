@@ -462,6 +462,7 @@ pub fn layout_cb(
     want_v6: bool,
     targets: &NetflowTarget,
 ) {
+    tracker.param.last_packet_time = raw.timestamp;
     packet_cb(
         tracker,
         scratch,

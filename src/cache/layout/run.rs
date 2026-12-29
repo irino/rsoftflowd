@@ -10,12 +10,13 @@
 
 use crate::cache::layout::compile::Layout;
 use crate::cache::layout::export::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
-use crate::cache::layout::preset::{PresetOptions, preset_encoder};
+use crate::cache::layout::preset::{PresetOptions, preset_encoder, preset_layout};
 use crate::cache::layout::table::{Endpoints, LayoutFlow, LayoutFlowTable, Outcome, current_sec};
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::ipfix_idle_templates;
+use crate::exporter::fixed::FixedEncoder;
 use crate::flow::FlowLookupMode;
 use crate::format::{FlowText, format_flow_fields};
 use crate::packet_parser::ParsedPacket;
@@ -27,6 +28,13 @@ use crate::packet_parser::ParsedPacket;
 /// Options Template.
 const TEMPLATE_ID: u16 = 512;
 
+/// The encoder of a [`LayoutRun`]: either a Template encoder (v9 / IPFIX) or a fixed encoder (v1 / v5).
+#[derive(Clone, Debug)]
+pub enum LayoutRunEncoder {
+    Template(LayoutEncoder),
+    Fixed(FixedEncoder),
+}
+
 /// The numbers that the text of the statistics shows for a Layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayoutSummary {
@@ -37,31 +45,45 @@ pub struct LayoutSummary {
 
 pub struct LayoutRun {
     pub table: LayoutFlowTable,
-    pub(crate) encoder: LayoutEncoder,
+    pub encoder: LayoutRunEncoder,
     clock: LayoutClock,
 }
 
 impl LayoutRun {
     pub fn preset(options: &PresetOptions) -> Result<Self, String> {
+        if options.version == 1 || options.version == 5 {
+            let layout = preset_layout(options).map_err(|errs| errs.join("; "))?;
+            let fixed = FixedEncoder::preset(options.version, options.if_index);
+            return Ok(LayoutRun {
+                table: LayoutFlowTable::new(&layout),
+                encoder: LayoutRunEncoder::Fixed(fixed),
+                clock: LayoutClock::new(),
+            });
+        }
         let (layout, encoder) = preset_encoder(options)?;
         Ok(LayoutRun {
             table: LayoutFlowTable::new(&layout),
-            encoder,
+            encoder: LayoutRunEncoder::Template(encoder),
             clock: LayoutClock::new(),
         })
     }
 
-    /// `version` is the NetFlow or IPFIX version of the export, 9 or 10.  `split` is
+    /// `version` is the NetFlow or IPFIX version of the export (1, 5, 9, 10).  `split` is
     /// `splitSharedInformationElements` of the Exporting Process.
     pub fn new(layout: &Layout, version: u16, split: bool) -> Result<Self, String> {
-        Ok(LayoutRun {
-            table: LayoutFlowTable::new(layout),
-            encoder: LayoutEncoder::new(
+        let encoder = if version == 1 || version == 5 {
+            LayoutRunEncoder::Fixed(FixedEncoder::new(layout, version, 0))
+        } else {
+            LayoutRunEncoder::Template(LayoutEncoder::new(
                 layout,
                 TemplateIds::consecutive(TEMPLATE_ID),
                 version,
                 split,
-            )?,
+            )?)
+        };
+        Ok(LayoutRun {
+            table: LayoutFlowTable::new(layout),
+            encoder,
             clock: LayoutClock::new(),
         })
     }
@@ -73,7 +95,10 @@ impl LayoutRun {
 
     /// Sets the interface index for `ingressInterface` (10) and `egressInterface` (14).
     pub fn set_if_index(&mut self, if_index: u16) {
-        self.encoder.if_index = u32::from(if_index);
+        match &mut self.encoder {
+            LayoutRunEncoder::Template(encoder) => encoder.if_index = u32::from(if_index),
+            LayoutRunEncoder::Fixed(encoder) => encoder.if_index = u32::from(if_index),
+        }
     }
 
     pub fn summary(&self) -> LayoutSummary {
@@ -111,7 +136,9 @@ impl LayoutRun {
         param: &mut FlowTrackParameters,
     ) -> usize {
         let flows = self.table.scan(mode, current_sec(param), param);
-        self.finish(flows, targets, param)
+        let count = self.finish(flows, targets, param);
+        crate::expire::check_boot_time_reinit(param);
+        count
     }
 
     /// As `expire()`, and the oldest flows over `maxFlows` leave too.
@@ -123,17 +150,30 @@ impl LayoutRun {
         targets: &NetflowTarget,
         param: &mut FlowTrackParameters,
     ) -> usize {
-        let flows = self
-            .table
-            .expire_over_limit(mode, current_sec(param), param);
-        self.finish(flows, targets, param)
+        let mut total = 0;
+        loop {
+            let flows = self.table.scan(mode, current_sec(param), param);
+            if !flows.is_empty() {
+                total += self.finish(flows, targets, param);
+            }
+            crate::expire::check_boot_time_reinit(param);
+            let max = param.max_flows as usize;
+            if self.table.flows.len() <= max {
+                break;
+            }
+            if self.table.force_expire(self.table.flows.len() - max, param) == 0 {
+                break;
+            }
+        }
+        total
     }
 
     /// Sends the Template alone when it is old enough (RFC 7011 section 8.4).
     pub fn send_idle_template(&mut self, targets: &NetflowTarget, param: &mut FlowTrackParameters) {
-        if ipfix_idle_templates()
+        if let LayoutRunEncoder::Template(encoder) = &self.encoder
+            && ipfix_idle_templates()
             && self.clock.timed_out()
-            && send_layout_flows(&self.encoder, &[], targets, param, &mut self.clock) < 0
+            && send_layout_flows(encoder, &[], targets, param, &mut self.clock) < 0
         {
             log::error!("Unable to send templates");
         }
@@ -169,7 +209,13 @@ impl LayoutRun {
             layout_worker.submit(flows, param);
         } else {
             let refs: Vec<&LayoutFlow> = flows.iter().collect();
-            if send_layout_flows(&self.encoder, &refs, targets, param, &mut self.clock) < 0 {
+            let res = match &self.encoder {
+                LayoutRunEncoder::Template(encoder) => {
+                    send_layout_flows(encoder, &refs, targets, param, &mut self.clock)
+                }
+                LayoutRunEncoder::Fixed(encoder) => encoder.build_and_send(&refs, targets, param),
+            };
+            if res < 0 {
                 log::error!("Failed to export {} flows", len);
             }
         }

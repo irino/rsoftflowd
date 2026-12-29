@@ -69,7 +69,7 @@ impl From<&LayoutDirection> for TableMode {
 }
 
 /// A field of a Layout.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
     pub ie: &'static Ie,
@@ -131,7 +131,7 @@ impl Default for Settings {
 }
 
 /// A checked `cacheLayout`.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub fields: Vec<Field>,
     pub mode: TableMode,

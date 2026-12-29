@@ -11,9 +11,14 @@ pub mod export;
 pub mod export_common;
 pub mod export_fixed;
 pub mod export_worker;
+pub mod fixed;
 #[cfg(feature = "ntopng")]
 pub mod ntopng;
 pub mod psamp;
+pub mod record;
+
+pub use fixed::FixedEncoder;
+pub use record::FlowRecord;
 
 pub use export_common::ipfix_resend_template as resend_template;
 #[cfg(feature = "softflowd_compat")]

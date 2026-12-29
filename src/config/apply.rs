@@ -217,6 +217,7 @@ struct Destination {
     sources: Vec<String>,
     /// `templateRefreshPacket` and `templateRefreshTimeout`, of UDP only.
     templates: (Option<u32>, Option<u32>),
+    max_packet_size: Option<u16>,
 }
 
 /// Changes `args` as the destinations of the Exporting Process say.  rsoftflowd has one
@@ -248,6 +249,7 @@ fn apply_exporter(
             && let Some(last) = destinations.last_mut()
         {
             last.templates = (e.template_refresh_packet, e.template_refresh_timeout);
+            last.max_packet_size = e.max_packet_size;
         }
         take!(tcp_exporter, "tcp");
         take!(sctp_exporter, "sctp");
@@ -279,6 +281,12 @@ fn apply_exporter(
         destinations.iter().any(|d| d.templates != first.templates),
         "template refresh values",
     );
+    refuse(
+        destinations
+            .iter()
+            .any(|d| d.max_packet_size != first.max_packet_size),
+        "maxPacketSize values",
+    );
     let (packets, timeout) = first.templates;
     if packets == Some(0) || timeout == Some(0) {
         errors.push("exportingProcess: a template refresh of 0 is not supported".to_string());
@@ -301,6 +309,13 @@ fn apply_exporter(
             args.template_refresh_timeout = timeout;
         } else if args.template_refresh_timeout.is_none() {
             args.template_refresh_timeout = Some(TEMPLATE_REFRESH_TIMEOUT);
+        }
+        if let Some(mps) = first.max_packet_size {
+            let is_ipv6 = first.addresses.first().is_some_and(|a| a.contains(':'));
+            let overhead = if is_ipv6 { 48 } else { 28 };
+            let l4_size = usize::from(mps).saturating_sub(overhead);
+            warnings.overrides(args, "max_l4_payload_size", "--max-l4-payload-size");
+            args.max_l4_payload_size = Some(l4_size as u32);
         }
     }
 

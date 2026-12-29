@@ -740,7 +740,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         None => {
-            if version == 9 || version == 10 {
+            if version == 1 || version == 5 || version == 9 || version == 10 {
                 let time_format = match args.time_format.as_deref() {
                     Some("sec") => b's',
                     Some("milli") => b'm',
