@@ -9,31 +9,28 @@ use crate::cache::layout::compile::Layout;
 use crate::cache::layout::table::{LayoutFlow, firsts};
 use crate::common::FlowTrackParameters;
 use crate::exporter::NetflowTarget;
-use crate::exporter::export_common::{
-    IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE, export_build_flow_header, ipfix_get_max_l4_payload_size,
-};
+use crate::exporter::export_common::export_build_flow_header;
 use crate::exporter::record::FlowRecord;
 
-/// Calculates max records per datagram based on `max_packet_size` or `--max-l4-payload-size`.
-pub fn max_records_for_size(version: u16, max_packet_size: Option<u16>, is_ipv6: bool) -> usize {
+/// The records of one datagram.  `max_packet_size` is `maxPacketSize`, the largest IP packet,
+/// and `max_l4_payload` is `--max-l4-payload-size`; with neither it is the number of the format.
+pub fn max_records_for_size(
+    version: u16,
+    max_packet_size: Option<u16>,
+    max_l4_payload: Option<usize>,
+    is_ipv6: bool,
+) -> usize {
     let standard = if version == 1 { 24 } else { 30 };
     let header_len = if version == 1 { 16 } else { 24 };
     let overhead = if is_ipv6 { 40 + 8 } else { 20 + 8 };
 
-    let l4_payload = if let Some(mps) = max_packet_size {
-        usize::from(mps).saturating_sub(overhead)
-    } else {
-        let current_l4 = ipfix_get_max_l4_payload_size();
-        if current_l4 != IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE {
-            current_l4
-        } else {
-            return standard;
-        }
+    let l4_payload = match max_packet_size {
+        Some(size) if size > 0 => Some(usize::from(size).saturating_sub(overhead)),
+        _ => max_l4_payload,
     };
-
-    (l4_payload.saturating_sub(header_len) / 48)
-        .min(standard)
-        .max(1)
+    l4_payload.map_or(standard, |payload| {
+        (payload.saturating_sub(header_len) / 48).clamp(1, standard)
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +38,7 @@ pub struct FixedEncoder {
     pub version: u16,
     pub if_index: u32,
     pub max_packet_size: Option<u16>,
+    pub max_l4_payload: Option<usize>,
     pub first_ies: Vec<u16>,
     pub layout: Option<Layout>,
 }
@@ -52,6 +50,7 @@ impl FixedEncoder {
             version,
             if_index,
             max_packet_size: None,
+            max_l4_payload: None,
             first_ies,
             layout: Some(layout.clone()),
         }
@@ -62,6 +61,7 @@ impl FixedEncoder {
             version,
             if_index,
             max_packet_size: None,
+            max_l4_payload: None,
             first_ies: vec![5],
             layout: None,
         }
@@ -73,11 +73,13 @@ impl FixedEncoder {
         target: &NetflowTarget,
         param: &mut FlowTrackParameters,
     ) -> i32 {
-        let is_ipv6 = target
-            .destinations
-            .first()
-            .is_some_and(|d| d.arg.contains(':'));
-        let maxflows = max_records_for_size(self.version, self.max_packet_size, is_ipv6);
+        let is_ipv6 = target.destinations.iter().any(|d| d.arg.starts_with('['));
+        let maxflows = max_records_for_size(
+            self.version,
+            self.max_packet_size,
+            self.max_l4_payload,
+            is_ipv6,
+        );
 
         let mut packet = vec![0u8; 1500];
         let mut num_packets = 0;
@@ -92,7 +94,7 @@ impl FixedEncoder {
             }
 
             for k in 0..2 {
-                if rec.octets[k] == 0 {
+                if layout_flow.packets[k] == 0 {
                     continue;
                 }
 
@@ -133,13 +135,39 @@ impl FixedEncoder {
                     .copy_from_slice(&(self.if_index as u16).to_be_bytes());
                 packet[offset + 14..offset + 16]
                     .copy_from_slice(&(self.if_index as u16).to_be_bytes());
-                packet[offset + 16..offset + 20]
-                    .copy_from_slice(&((rec.packets[k] & 0xffff_ffff) as u32).to_be_bytes());
-                packet[offset + 20..offset + 24]
-                    .copy_from_slice(&((rec.octets[k] & 0xffff_ffff) as u32).to_be_bytes());
+                packet[offset + 16..offset + 20].copy_from_slice(
+                    &u32::try_from(rec.packets[k])
+                        .unwrap_or(u32::MAX)
+                        .to_be_bytes(),
+                );
+                packet[offset + 20..offset + 24].copy_from_slice(
+                    &u32::try_from(rec.octets[k])
+                        .unwrap_or(u32::MAX)
+                        .to_be_bytes(),
+                );
 
-                let start_ms = rec.flow_start.sub_ms(&param.system_boot_time);
-                let last_ms = rec.flow_last.sub_ms(&param.system_boot_time);
+                // flowStart / flowEnd of any unit; without one in the Layout the time is 0.
+                let has = |ids: &[u16]| {
+                    self.layout
+                        .as_ref()
+                        .is_none_or(|l| l.fields.iter().any(|f| ids.contains(&f.ie.id)))
+                };
+                let start_ms = if has(&[22, 150, 152, 154, 156]) {
+                    rec.flow_start.sub_ms(&param.system_boot_time)
+                } else {
+                    0
+                };
+                let last_ms = if has(&[21, 151, 153, 155, 157]) {
+                    rec.flow_last.sub_ms(&param.system_boot_time)
+                } else {
+                    0
+                };
+                if !has(&[10]) {
+                    packet[offset + 12..offset + 14].fill(0);
+                }
+                if !has(&[14]) {
+                    packet[offset + 14..offset + 16].fill(0);
+                }
                 packet[offset + 24..offset + 28].copy_from_slice(&start_ms.to_be_bytes());
                 packet[offset + 28..offset + 32].copy_from_slice(&last_ms.to_be_bytes());
                 packet[offset + 32..offset + 34].copy_from_slice(&src_port.to_be_bytes());
@@ -196,4 +224,24 @@ fn send_fixed_packet(
     }
     param.flows_exported += count as u64;
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::max_records_for_size;
+
+    #[test]
+    fn the_records_of_a_datagram_fit_max_packet_size() {
+        let records = |size, v6| max_records_for_size(5, size, None, v6);
+        assert_eq!(records(None, false), 30);
+        assert_eq!(records(Some(0), false), 30);
+        // 28 + 24 + 30 * 48 = 1492.
+        assert_eq!(records(Some(1492), false), 30);
+        assert_eq!(records(Some(1456), false), 29);
+        assert_eq!(records(Some(1492), true), 29);
+        assert_eq!(records(Some(500), false), 9);
+        assert_eq!(records(Some(20), false), 1);
+        assert_eq!(max_records_for_size(5, None, Some(1428), false), 29);
+        assert_eq!(max_records_for_size(1, None, None, false), 24);
+    }
 }

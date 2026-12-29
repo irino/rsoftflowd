@@ -558,25 +558,30 @@ impl LayoutFlowTable {
         moved.len()
     }
 
-    /// Takes the expired flows out, and forces the oldest flows over `max_flows` out too:
-    /// scan, force, and scan again until the table is within the limit.
+    /// One round of the expiry over `max_flows`: takes the expired flows out, and forces the
+    /// oldest flows over the limit to expire.  True when another round is needed.
     ///
     /// Original: `expire_over_limit()` in `expire.rs`
-    pub fn expire_over_limit(
+    pub fn scan_over_limit(
         &mut self,
         mode: ExpireMode,
         now_sec: u32,
         param: &FlowTrackParameters,
-    ) -> Vec<LayoutFlow> {
-        let mut out = Vec::new();
-        loop {
-            out.extend(self.scan(mode, now_sec, param));
-            let max = param.max_flows as usize;
-            if self.flows.len() <= max || self.force_expire(self.flows.len() - max, param) == 0 {
-                break;
-            }
-        }
-        out
+    ) -> (Vec<LayoutFlow>, bool) {
+        let flows = self.scan(mode, now_sec, param);
+        let max = param.max_flows as usize;
+        let again = self.flows.len() > max && self.force_expire(self.flows.len() - max, param) > 0;
+        (flows, again)
+    }
+
+    /// Lowers the limits of the counters to `limit`, the largest value of a counter of the export
+    /// format, and the watermarks with them.
+    pub fn cap_counters(&mut self, limit: u64, percent: u8) {
+        let plan = &mut self.plan;
+        plan.octet_limit = plan.octet_limit.min(limit);
+        plan.packet_limit = plan.packet_limit.min(limit);
+        plan.octet_watermark = watermark(plan.octet_limit, percent);
+        plan.packet_watermark = watermark(plan.packet_limit, percent);
     }
 
     /// The time in milliseconds until the first flow is due (see `ExpiryQueue::next_expire`).
@@ -730,6 +735,32 @@ mod tests {
     /// A table that expires a flow only when a counter would overflow.
     fn exact_table(specs: &[FieldSpec]) -> LayoutFlowTable {
         watermarked_table(specs, 100)
+    }
+
+    fn all_over_limit(
+        t: &mut LayoutFlowTable,
+        now: u32,
+        p: &FlowTrackParameters,
+    ) -> Vec<LayoutFlow> {
+        let mut out = Vec::new();
+        loop {
+            let (flows, again) = t.scan_over_limit(ExpireMode::Normal, now, p);
+            out.extend(flows);
+            if !again {
+                return out;
+            }
+        }
+    }
+
+    #[test]
+    fn the_counters_of_netflow_v5_expire_before_32_bits() {
+        let mut t = table(&uni_specs_with_octets(8));
+        t.cap_counters(u64::from(u32::MAX), 99);
+        t.process(&tcp(A, B, 0, 1), 1, &param());
+        let key = Arc::clone(&only_flow(&t).key);
+        t.flows.get_mut(&*key).unwrap().octets[0] = 4_252_017_623;
+        t.process(&tcp(A, B, 0, 2), 1, &param());
+        assert_eq!(t.pending[0].octets[0], 4_252_017_624);
     }
 
     fn param() -> FlowTrackParameters {
@@ -1462,7 +1493,7 @@ mod tests {
             ..param()
         };
         let mut t = three_udp_flows(&p);
-        let out = t.expire_over_limit(ExpireMode::Normal, 200, &p);
+        let out = all_over_limit(&mut t, 200, &p);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].flow_start.tv_sec, 100);
         assert_eq!(out[1].flow_start.tv_sec, 110);
@@ -1480,7 +1511,7 @@ mod tests {
     fn a_table_within_its_limit_is_not_forced() {
         let p = param();
         let mut t = three_udp_flows(&p);
-        assert!(t.expire_over_limit(ExpireMode::Normal, 200, &p).is_empty());
+        assert!(all_over_limit(&mut t, 200, &p).is_empty());
         assert_eq!(t.stats.flows_force_expired, 0);
     }
 

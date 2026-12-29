@@ -523,3 +523,93 @@ fn netflow9_refuses_the_absolute_times_in_a_cache_layout() {
         }
     }
 }
+
+/// A pcap file of `count` UDP flows over IPv4, one packet each.
+fn udp_pcap(count: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    for word in [0xa1b2_c3d4u32, 0x0004_0002, 0, 0, 65535, 1] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    for n in 0..count {
+        let mut frame = vec![0; 12];
+        frame.extend_from_slice(&[8, 0, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0]);
+        frame.extend_from_slice(&[10, 0, 0, n + 1, 10, 0, 1, 1]);
+        frame.extend_from_slice(&[4, 0, 0, 53, 0, 8, 0, 0]);
+        let length = frame.len() as u32;
+        for word in [1_700_000_000, 0, length, length] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+        out.extend_from_slice(&frame);
+    }
+    out
+}
+
+/// The datagrams of a NetFlow `version` export of `flows` flows with the Layout `fields`.
+fn fixed_export(name: &str, version: u8, leaves: &str, fields: &str, flows: u8) -> Vec<Vec<u8>> {
+    let collector = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    collector
+        .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        .unwrap();
+    let port = collector.local_addr().unwrap().port();
+    let text = GOOD
+        .replacen(
+            "2055}",
+            &format!(r#"{port}, "ipfixVersion": {version}{leaves}}}"#),
+            1,
+        )
+        .replacen(r#"{"name": "F", "ieName": "octetDeltaCount"}"#, fields, 1);
+    let config = ConfigFile::new(name, &text);
+    let pcap = std::env::temp_dir().join(format!("{name}-{}.pcap", std::process::id()));
+    std::fs::write(&pcap, udp_pcap(flows)).unwrap();
+    let out = run(&["--config", &config.path(), "-r", pcap.to_str().unwrap()]);
+    let _ = std::fs::remove_file(&pcap);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let mut datagrams = Vec::new();
+    let mut buffer = [0; 2048];
+    while let Ok(length) = collector.recv(&mut buffer) {
+        datagrams.push(buffer[..length].to_vec());
+    }
+    datagrams
+}
+
+const FIXED_FIELDS: &str = r#"
+    {"name": "s", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
+    {"name": "d", "ieName": "destinationIPv4Address", "isFlowKey": [null]},
+    {"name": "sp", "ieName": "sourceTransportPort", "isFlowKey": [null]},
+    {"name": "dp", "ieName": "destinationTransportPort", "isFlowKey": [null]},
+    {"name": "p", "ieName": "protocolIdentifier"},
+    {"name": "o", "ieName": "octetDeltaCount"},
+    {"name": "n", "ieName": "packetDeltaCount"}"#;
+
+#[test]
+fn a_cache_layout_is_exported_with_netflow_v1_and_v5() {
+    for (version, header) in [(1u8, 16), (5, 24)] {
+        let name = format!("fixed-v{version}");
+        let datagrams = fixed_export(&name, version, "", FIXED_FIELDS, 1);
+        assert_eq!(datagrams.len(), 1);
+        let d = &datagrams[0];
+        assert_eq!((d[1], d[3], d.len()), (version, 1, header + 48));
+        let record = &d[header..];
+        assert_eq!(record[..8], [10, 0, 0, 1, 10, 0, 1, 1]);
+        // One packet of 28 octets, from port 1024 to port 53.
+        assert_eq!(record[16..24], [0, 0, 0, 1, 0, 0, 0, 28]);
+        assert_eq!(record[32..36], [4, 0, 0, 53]);
+        // protocolIdentifier is a non-key field.
+        assert_eq!(record[38], 17);
+        // The Layout has no time.
+        assert_eq!(record[24..32], [0; 8]);
+    }
+}
+
+#[test]
+fn netflow_v5_datagrams_fit_max_packet_size() {
+    // (maxPacketSize, records of the first datagram of 35)
+    for (size, first) in [(0, 30), (1456, 29), (500, 9), (40, 1)] {
+        let name = format!("mps-{size}");
+        let leaves = format!(r#", "maxPacketSize": {size}"#);
+        let datagrams = fixed_export(&name, 5, &leaves, FIXED_FIELDS, 35);
+        assert_eq!(usize::from(datagrams[0][3]), first, "{size}");
+        let records: usize = datagrams.iter().map(|d| usize::from(d[3])).sum();
+        assert_eq!(records, 35);
+    }
+}

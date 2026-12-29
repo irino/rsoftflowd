@@ -169,9 +169,9 @@ pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>
     let layout = compiled?;
     let mut errors = Vec::new();
     match args.netflow_version.as_str() {
-        "9" | "10" => {}
+        "1" | "5" | "9" | "10" => {}
         version => errors.push(format!(
-            "cache: a cacheLayout needs NetFlow v9 or IPFIX (ipfixVersion 10), not {version}"
+            "cache: a cacheLayout needs NetFlow v1, v5, v9 or IPFIX (ipfixVersion 10), not {version}"
         )),
     }
 
@@ -310,7 +310,13 @@ fn apply_exporter(
         } else if args.template_refresh_timeout.is_none() {
             args.template_refresh_timeout = Some(TEMPLATE_REFRESH_TIMEOUT);
         }
-        if let Some(mps) = first.max_packet_size {
+        // 0 is the same as not given.
+        let version = first
+            .version
+            .map_or_else(|| args.netflow_version.clone(), |v| v.to_string());
+        if matches!(version.as_str(), "1" | "5") {
+            args.max_packet_size = first.max_packet_size;
+        } else if let Some(mps) = first.max_packet_size.filter(|&mps| mps > 0) {
             let is_ipv6 = first.addresses.first().is_some_and(|a| a.contains(':'));
             let overhead = if is_ipv6 { 48 } else { 28 };
             let l4_size = usize::from(mps).saturating_sub(overhead);
@@ -548,8 +554,7 @@ mod tests {
             "\"udpExporter\": {",
             "\"udpExporter\": {\"ipfixVersion\": 5, ",
         );
-        let errors = layout_check(&v5, &[]).unwrap_err();
-        assert!(errors[0].contains("not 5"), "{errors:?}");
+        assert_eq!(layout_check(&v5, &[]), Ok(vec![]));
         let errors = layout_check(WITH_LAYOUT, &["-v", "psamp"]).unwrap_err();
         assert!(errors[0].contains("psamp"), "{errors:?}");
     }

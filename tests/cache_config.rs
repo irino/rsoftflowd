@@ -193,12 +193,11 @@ fn a_pcap_is_exported_with_the_template_of_the_cache_layout() {
 }
 
 #[test]
-fn a_cache_layout_with_netflow_v5_is_refused() {
+fn a_cache_layout_is_exported_with_netflow_v5() {
     let run = run("v5", "5", &[]);
-    assert_eq!(run.output.status.code(), Some(1));
-    let text = String::from_utf8_lossy(&run.output.stderr).into_owned();
-    assert!(text.contains("needs NetFlow v9 or IPFIX"), "{text}");
-    assert!(run.messages.is_empty());
+    assert!(run.output.status.success(), "{:?}", run.output);
+    assert!(!run.messages.is_empty());
+    assert!(run.messages.iter().all(|m| m[..2] == [0, 5]));
 }
 
 #[test]

@@ -81,11 +81,25 @@ impl LayoutRun {
                 split,
             )?)
         };
+        let mut table = LayoutFlowTable::new(layout);
+        if matches!(encoder, LayoutRunEncoder::Fixed(_)) {
+            // The counters of NetFlow v1 / v5 have 4 octets.
+            table.cap_counters(u64::from(u32::MAX), layout.counter_watermark);
+        }
         Ok(LayoutRun {
-            table: LayoutFlowTable::new(layout),
+            table,
             encoder,
             clock: LayoutClock::new(),
         })
+    }
+
+    /// The size of the datagrams of NetFlow v1 / v5: `maxPacketSize` and
+    /// `--max-l4-payload-size`.
+    pub fn set_packet_limits(&mut self, max_packet_size: Option<u16>, max_l4: Option<usize>) {
+        if let LayoutRunEncoder::Fixed(encoder) = &mut self.encoder {
+            encoder.max_packet_size = max_packet_size;
+            encoder.max_l4_payload = max_l4;
+        }
     }
 
     /// `--flow-lookup`, or `flowLookup` of the Cache.
@@ -152,20 +166,15 @@ impl LayoutRun {
     ) -> usize {
         let mut total = 0;
         loop {
-            let flows = self.table.scan(mode, current_sec(param), param);
+            let (flows, again) = self.table.scan_over_limit(mode, current_sec(param), param);
             if !flows.is_empty() {
                 total += self.finish(flows, targets, param);
             }
             crate::expire::check_boot_time_reinit(param);
-            let max = param.max_flows as usize;
-            if self.table.flows.len() <= max {
-                break;
-            }
-            if self.table.force_expire(self.table.flows.len() - max, param) == 0 {
-                break;
+            if !again {
+                return total;
             }
         }
-        total
     }
 
     /// Sends the Template alone when it is old enough (RFC 7011 section 8.4).

@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use crate::cache::layout::compile::Layout;
 use crate::cache::layout::extract::Value;
-use crate::cache::layout::table::LayoutFlow;
+use crate::cache::layout::table::{LayoutFlow, firsts};
 use crate::common::TimeVal;
 
 /// A fixed flow record representation extracted from a [`LayoutFlow`].
@@ -49,15 +49,20 @@ impl FlowRecord {
             };
         }
 
-        let mut rec = FlowRecord {
+        match layout {
+            Some(layout) => from_layout_fields(flow, layout),
+            None => Self::empty(flow),
+        }
+    }
+
+    /// A record with the counters and the times of the flow, and nothing else.
+    fn empty(flow: &LayoutFlow) -> Self {
+        FlowRecord {
             af: libc::AF_INET as u16,
             protocol: 0,
-            addr: [
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            ],
+            addr: [IpAddr::V4(Ipv4Addr::UNSPECIFIED); 2],
             port: [0, 0],
-            tos: extract_tos_from_first(flow, first_ies),
+            tos: [0, 0],
             tcp_flags: flow.tcp_flags,
             octets: flow.octets,
             packets: flow.packets,
@@ -65,13 +70,7 @@ impl FlowRecord {
             ethermac: [[0; 6]; 2],
             flow_start: flow.flow_start,
             flow_last: flow.flow_last,
-        };
-
-        if let Some(layout) = layout {
-            extract_from_layout_key(flow, layout, &mut rec);
         }
-
-        rec
     }
 }
 
@@ -87,52 +86,77 @@ fn extract_tos_from_first(flow: &LayoutFlow, first_ies: &[u16]) -> [u8; 2] {
     tos
 }
 
-fn extract_from_layout_key(flow: &LayoutFlow, layout: &Layout, rec: &mut FlowRecord) {
+/// The value of the element `id` of a Layout, on `side`: from the flow key, or, for a non-key
+/// field, from the first packet of that side.
+fn value_of(flow: &LayoutFlow, layout: &Layout, id: u16, side: usize) -> Option<Vec<u8>> {
     let mut offset = 0;
     for field in layout.fields.iter().filter(|f| f.key) {
-        let len = usize::from(field.length);
-        if offset + len > flow.key.len() {
-            break;
+        let length = usize::from(field.length);
+        if field.ie.id == id {
+            return flow.key.get(offset..offset + length).map(<[u8]>::to_vec);
         }
-        let slice = &flow.key[offset..offset + len];
-        match field.ie.id {
-            4 if len == 1 => rec.protocol = slice[0],
-            5 if len == 1 => {
-                rec.tos[0] = slice[0];
-            }
-            7 if len == 2 => rec.port[0] = u16::from_be_bytes([slice[0], slice[1]]),
-            11 if len == 2 => rec.port[1] = u16::from_be_bytes([slice[0], slice[1]]),
-            8 if len == 4 => {
-                rec.af = libc::AF_INET as u16;
-                rec.addr[0] = IpAddr::V4(Ipv4Addr::new(slice[0], slice[1], slice[2], slice[3]));
-            }
-            12 if len == 4 => {
-                rec.af = libc::AF_INET as u16;
-                rec.addr[1] = IpAddr::V4(Ipv4Addr::new(slice[0], slice[1], slice[2], slice[3]));
-            }
-            27 if len == 16 => {
-                rec.af = libc::AF_INET6 as u16;
-                let octets: [u8; 16] = slice.try_into().unwrap_or([0; 16]);
-                rec.addr[0] = IpAddr::V6(octets.into());
-            }
-            28 if len == 16 => {
-                rec.af = libc::AF_INET6 as u16;
-                let octets: [u8; 16] = slice.try_into().unwrap_or([0; 16]);
-                rec.addr[1] = IpAddr::V6(octets.into());
-            }
-            58 if len == 2 => rec.vlan_id[0] = u16::from_be_bytes([slice[0], slice[1]]),
-            59 if len == 2 => rec.vlan_id[1] = u16::from_be_bytes([slice[0], slice[1]]),
-            56 if len == 6 => rec.ethermac[0].copy_from_slice(slice),
-            57 if len == 6 => rec.ethermac[1].copy_from_slice(slice),
-            60 if len == 1 => {
-                if slice[0] == 6 {
-                    rec.af = libc::AF_INET6 as u16;
-                } else if slice[0] == 4 {
-                    rec.af = libc::AF_INET as u16;
-                }
-            }
-            _ => {}
-        }
-        offset += len;
+        offset += length;
     }
+    let place = firsts(layout).iter().position(|&first| first == id)?;
+    let mut out = Vec::new();
+    flow.first[side].get(place)?.as_ref()?.write(&mut out);
+    Some(out)
+}
+
+fn array<const N: usize>(value: Option<Vec<u8>>) -> Option<[u8; N]> {
+    value?.try_into().ok()
+}
+
+/// The items of NetFlow v1 / v5 that the Layout has; the others are 0.
+fn from_layout_fields(flow: &LayoutFlow, layout: &Layout) -> FlowRecord {
+    let has = |ids: &[u16]| layout.fields.iter().any(|f| ids.contains(&f.ie.id));
+    let mut rec = FlowRecord::empty(flow);
+    // The side whose first packet gives the non-key values of the flow.
+    let side = usize::from(flow.packets[0] == 0);
+    // An element of the source of side 0 is that of the destination of side 1.
+    let end = |source: u16, destination: u16, of: usize| {
+        let id = if of == side { source } else { destination };
+        let is_key = layout.fields.iter().any(|f| f.key && f.ie.id == id);
+        if is_key {
+            value_of(
+                flow,
+                layout,
+                if of == 0 { source } else { destination },
+                side,
+            )
+        } else {
+            value_of(flow, layout, id, side)
+        }
+    };
+    for of in 0..2 {
+        if let Some(address) = array::<4>(end(8, 12, of)) {
+            rec.addr[of] = IpAddr::from(address);
+        }
+        if let Some(address) = array::<16>(end(27, 28, of)) {
+            rec.addr[of] = IpAddr::from(address);
+            rec.af = libc::AF_INET6 as u16;
+        }
+        if let Some(port) = array(end(7, 11, of)) {
+            rec.port[of] = u16::from_be_bytes(port);
+        }
+        if let Some([tos]) = array(value_of(flow, layout, 5, of)) {
+            rec.tos[of] = tos;
+        }
+    }
+    if let Some([protocol]) = array(value_of(flow, layout, 4, side)) {
+        rec.protocol = protocol;
+    }
+    if let Some([6]) = array(value_of(flow, layout, 60, side)) {
+        rec.af = libc::AF_INET6 as u16;
+    }
+    if !has(&[6]) {
+        rec.tcp_flags = [0, 0];
+    }
+    if !has(&[1]) {
+        rec.octets = [0, 0];
+    }
+    if !has(&[2]) {
+        rec.packets = [0, 0];
+    }
+    rec
 }
