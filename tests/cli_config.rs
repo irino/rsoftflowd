@@ -613,3 +613,157 @@ fn netflow_v5_datagrams_fit_max_packet_size() {
         assert_eq!(records, 35);
     }
 }
+
+#[test]
+fn extended_version_errors_are_reported_at_startup() {
+    let unknown = GOOD.replacen(
+        "2055}",
+        r#"2055, "ipfixVersion": 0, "rsoftflowd:extendedVersion": "unknown"}"#,
+        1,
+    );
+    let file = ConfigFile::new("ext-unknown", &unknown);
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("extendedVersion unknown is not supported"),
+        "{}",
+        stderr(&out)
+    );
+
+    let udp = r#""udpExporter": {"destinationIPAddress": "127.0.0.1", "destinationPort": 2055}}"#;
+    let first = r#""udpExporter": {"destinationIPAddress": "127.0.0.1", "destinationPort": 2055, "ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng"}}"#;
+    let second = r#", {"name": "Second", "udpExporter": {"destinationIPAddress": "127.0.0.2", "destinationPort": 2055, "ipfixVersion": 0, "rsoftflowd:extendedVersion": "other"}}"#;
+    let differ = GOOD.replacen(udp, &format!("{first}{second}"), 1);
+    let file = ConfigFile::new("ext-differ", &differ);
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("destinations with different extendedVersion values"),
+        "{}",
+        stderr(&out)
+    );
+
+    #[cfg(not(feature = "ntopng"))]
+    for (name, extra) in [
+        ("ext-no-feat-default", r#""ipfixVersion": 0"#),
+        (
+            "ext-no-feat-explicit",
+            r#""ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng""#,
+        ),
+    ] {
+        let text = GOOD.replacen("2055}", &format!("2055, {extra}}}"), 1);
+        let file = ConfigFile::new(name, &text);
+        let out = run(&["--config", &file.path()]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            stderr(&out).contains("rebuild with --features ntopng"),
+            "{name}: {}",
+            stderr(&out)
+        );
+    }
+}
+
+#[cfg(feature = "ntopng")]
+#[test]
+fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
+    for (name, with_layout, extra) in [
+        ("ntopng-layout-default", true, r#""ipfixVersion": 0"#),
+        (
+            "ntopng-layout-explicit",
+            true,
+            r#""ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng""#,
+        ),
+        ("ntopng-preset-default", false, r#""ipfixVersion": 0"#),
+    ] {
+        let context = zmq::Context::new();
+        let receiver = context.socket(zmq::SUB).unwrap();
+        receiver.bind("tcp://127.0.0.1:0").unwrap();
+        receiver.set_subscribe(b"flow").unwrap();
+        receiver.set_rcvtimeo(1000).unwrap();
+        let endpoint = receiver.get_last_endpoint().unwrap().unwrap();
+        let port: u16 = endpoint.rsplit(':').next().unwrap().parse().unwrap();
+
+        let mut text = GOOD.replacen("2055}", &format!("{port}, {extra}}}"), 1);
+        text = text.replacen(
+            r#""timeoutCache": {"#,
+            r#""timeoutCache": {"maxFlows": 1, "#,
+            1,
+        );
+        if with_layout {
+            text = text.replacen(
+                r#"{"name": "F", "ieName": "octetDeltaCount"}"#,
+                FIXED_FIELDS,
+                1,
+            );
+        } else {
+            text = text.replacen(
+                r#",
+      "cacheLayout": {"cacheField": [{"name": "F", "ieName": "octetDeltaCount"}]}"#,
+                "",
+                1,
+            );
+        }
+        let file = ConfigFile::new(name, &text);
+        let pcap = udp_pcap(10);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+            .args(["--config", &file.path(), "-r", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("Failed to spawn rsoftflowd");
+        let mut stdin = child.stdin.take().unwrap();
+        let stderr_pipe = child.stderr.take().unwrap();
+        {
+            use std::io::{BufRead, BufReader, Write};
+            // Write the pcap global header so libpcap opens stdin, then wait for rsoftflowd to
+            // finish connecting its ZMQ PUB socket before sending the packets.
+            stdin.write_all(&pcap[..24]).unwrap();
+            stdin.flush().unwrap();
+            let mut reader = BufReader::new(stderr_pipe);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if line.contains("Exporting flows from") {
+                    break;
+                }
+                line.clear();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            // Keep draining stderr in the background so the child never blocks on pipe writes.
+            std::thread::spawn(move || {
+                let mut rest = String::new();
+                let _ = std::io::Read::read_to_string(&mut reader, &mut rest);
+            });
+            // Sending 10 distinct flows with maxFlows=1 evicts flows while stdin is open.
+            stdin.write_all(&pcap[24..]).unwrap();
+            stdin.flush().unwrap();
+        }
+
+        let mut parts = Err(zmq::Error::EAGAIN);
+        for _ in 0..5 {
+            parts = receiver.recv_multipart(0);
+            if parts.is_ok() {
+                break;
+            }
+        }
+        let parts = match parts {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = child.kill();
+                let out = child.wait_with_output().unwrap();
+                panic!(
+                    "{name}: no ZMQ message received ({e}); stderr: {}",
+                    stderr(&out)
+                );
+            }
+        };
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{name}: {}", stderr(&out));
+        assert_eq!(parts[0].len(), 36, "{name}");
+        assert_eq!(&parts[0][..4], b"flow", "{name}");
+        assert!(parts[1].len() > 2, "{name}");
+        // TLV payload header: TLV_VERSION = 1, TLV_FORMAT_TLV = 1.
+        assert_eq!(&parts[1][..2], &[1, 1], "{name}");
+    }
+}

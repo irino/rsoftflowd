@@ -258,7 +258,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
 | G13 | `fileWriter` (RFC 5655) | Excluded via `deviation` | Excluded |
 | G14 | `transportLayerSecurity` | Deferred (Section 4 & WP11) | Deferred |
-| G15 | `ntopng` extension | `extendedVersion` added to `yang/rsoftflowd.yang` (WP4a done); connecting it to the export is WP4b | Partial |
+| G15 | `ntopng` extension | `extendedVersion` added to `yang/rsoftflowd.yang` (WP4a); connected to export via `--config` (WP4b) | Done |
 | G16 | `quicExporter` (future) | `draft-llg-opsawg-ipfix-over-quic` (WP12) | Deferred |
 
 ### H. CollectingProcess & Miscellaneous
@@ -520,7 +520,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [x] | **WP4b1** | `ipfixVersion` 1 / 5 in `--config`, with or without `cacheLayout` | `src/config/`, `src/exporter/` || `e8c2dd7` |
-| [ ] | **WP4b2** | `extendedVersion` (ntopng) in `--config` | `src/config/` | |
+| [x] | **WP4b2** | `extendedVersion` (ntopng) in `--config` | `src/config/` | |
 | [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` || `882b458` |
@@ -727,7 +727,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 #### WP4b: Select v1 / v5 / ntopng with `--config`
 
-- **Status**: WP4b1 (1 / 5) `[x]`, WP4b2 (ntopng) `[ ]` / **Commit**: `_______`
+- **Status**: WP4b1 (1 / 5) `[x]`, WP4b2 (ntopng) `[x]` / **Commit**: `_______`
 - Requires WP1c and WP1d.
 - `ipfixVersion` 1 / 5 exports NetFlow v1 / v5; 0 with `extendedVersion` `"ntopng"` (also when omitted) exports ntopng. 9 / 10 are unchanged.
 - An unknown `extendedVersion` with `ipfixVersion` 0, different values among destinations, or ntopng in a build without the `ntopng` feature are errors at startup.

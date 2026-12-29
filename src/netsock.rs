@@ -30,12 +30,18 @@ pub fn setup_export_targets(
                     let context = zmq::Context::new();
                     match context.socket(zmq::PUB) {
                         Ok(socket) => {
-                            let connect_str = format!("tcp://{}", addr_str);
+                            let connect_str = if addr_str.contains("://") {
+                                addr_str.to_string()
+                            } else {
+                                format!("tcp://{}", addr_str)
+                            };
                             log::info!("Connecting ZMQ socket '{}'", connect_str);
                             if let Err(e) = socket.connect(&connect_str) {
                                 log::error!("Failed to connect ZMQ socket {}: {}", connect_str, e);
                                 std::process::exit(1);
                             }
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            std::thread::sleep(std::time::Duration::from_millis(200));
                             targets.destinations.push(Destination {
                                 socket: ExportSocket::Zmq { context, socket },
                                 arg: addr_str.to_string(),

@@ -260,7 +260,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G12 | `options` / `optionsTemplate*` | softflowd 固定の Options のみ | 未 |
 | G13 | `fileWriter`（RFC 5655） | `deviation` で除外中 | 対象外 |
 | G14 | `transportLayerSecurity` | 後回し（4 章 TLS/DTLS、WP11） | 後回し |
-| G15 | `ntopng` 拡張定義 | `yang/rsoftflowd.yang` に `extendedVersion` を追加（WP4a 済）。出力への接続は WP4b | 一部 |
+| G15 | `ntopng` 拡張定義 | `yang/rsoftflowd.yang` に `extendedVersion` を追加（WP4a 済）。`--config` からの出力へ接続完了（WP4b 済） | 済 |
 | G16 | `quicExporter`（将来構想） | `draft-llg-opsawg-ipfix-over-quic`（WP12） | 後回し |
 
 ### H. CollectingProcess・その他
@@ -525,7 +525,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [x] | **WP4b1** | `--config` の `ipfixVersion` 1 / 5（`cacheLayout` あり・なし） | `src/config/`, `src/exporter/` || `e8c2dd7` |
-| [ ] | **WP4b2** | `--config` の `extendedVersion`（ntopng） | `src/config/` | |
+| [x] | **WP4b2** | `--config` の `extendedVersion`（ntopng） | `src/config/` | |
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
@@ -782,7 +782,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 #### WP4b: `--config` で v1 / v5 / ntopng を指定する
 
-- **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[ ]` / **Commit**: `_______`
+- **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[x]` / **Commit**: `_______`
 - 前提は WP1c、WP1d。
 - `ipfixVersion` が 1 / 5 なら NetFlow v1 / v5、0 で `extendedVersion` が `"ntopng"`（省略時を含む）なら ntopng を出力する。9 / 10 は現状どおり。
 - `ipfixVersion` が 0 で `extendedVersion` が未知の値、宛先間で値が異なる場合、`ntopng` feature のないビルドで ntopng を指定した場合は起動エラーにする。

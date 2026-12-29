@@ -6,11 +6,11 @@
 //! What the file says wins over the command line, with a warning.  What the file does not say
 //! is left to the command line.
 
-use crate::wire::ip_udp_header_size;
-use super::generated::{Direction, Ipfix, IpfixCacheFlowLookup, IpfixCache, IpfixExportingProcess};
+use super::generated::{Direction, Ipfix, IpfixCache, IpfixCacheFlowLookup, IpfixExportingProcess};
 use super::pipeline;
 use crate::cache::layout::compile::{Layout, compile_cache};
 use crate::opts::RsoftflowdArgs;
+use crate::wire::ip_udp_header_size;
 
 /// The warnings that the changes made.
 #[derive(Default)]
@@ -171,8 +171,10 @@ pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>
     let mut errors = Vec::new();
     match args.netflow_version.as_str() {
         "1" | "5" | "9" | "10" => {}
+        #[cfg(feature = "ntopng")]
+        "ntopng" => {}
         version => errors.push(format!(
-            "cache: a cacheLayout needs NetFlow v1, v5, v9 or IPFIX (ipfixVersion 10), not {version}"
+            "cache: a cacheLayout needs NetFlow v1, v5, v9, IPFIX (ipfixVersion 10) or ntopng, not {version}"
         )),
     }
 
@@ -215,6 +217,7 @@ struct Destination {
     addresses: Vec<String>,
     port: Option<u16>,
     version: Option<u16>,
+    extended_version: Option<String>,
     sources: Vec<String>,
     /// `templateRefreshPacket` and `templateRefreshTimeout`, of UDP only.
     templates: (Option<u32>, Option<u32>),
@@ -239,6 +242,7 @@ fn apply_exporter(
                         addresses: e.destination_ipaddress.iter().cloned().collect(),
                         port: e.destination_port,
                         version: e.ipfix_version,
+                        extended_version: e.extended_version.clone(),
                         sources: e.source_ipaddress.iter().cloned().collect(),
                         ..Default::default()
                     });
@@ -272,6 +276,12 @@ fn apply_exporter(
     refuse(
         destinations.iter().any(|d| d.version != first.version),
         "ipfixVersion values",
+    );
+    refuse(
+        destinations
+            .iter()
+            .any(|d| d.extended_version != first.extended_version),
+        "extendedVersion values",
     );
     refuse(
         destinations.iter().any(|d| d.sources != first.sources),
@@ -356,6 +366,24 @@ fn apply_exporter(
         .iter()
         .any(|id| id == "netflow_version");
     match first.version {
+        Some(0) => match first.extended_version.as_deref().unwrap_or("ntopng") {
+            "ntopng" => {
+                #[cfg(feature = "ntopng")]
+                {
+                    warnings.overrides(args, "netflow_version", "-v");
+                    args.netflow_version = "ntopng".to_string();
+                }
+                #[cfg(not(feature = "ntopng"))]
+                errors.push(
+                    "exportingProcess: ntopng is not supported in this build \
+                     (rebuild with --features ntopng)"
+                        .to_string(),
+                );
+            }
+            extended => errors.push(format!(
+                "exportingProcess: extendedVersion {extended} is not supported"
+            )),
+        },
         Some(version @ (1 | 5 | 9 | 10)) => {
             warnings.overrides(args, "netflow_version", "-v");
             args.netflow_version = version.to_string();
@@ -632,5 +660,60 @@ mod tests {
         assert!(path_layout(&config).is_none());
         let config: Ipfix = serde_json::from_str(WITH_LAYOUT).unwrap();
         assert_eq!(path_layout(&config).unwrap().fields.len(), 2);
+    }
+
+    #[test]
+    fn extended_version_selects_ntopng_or_refuses_invalid_configurations() {
+        let with = |leaves: &str| {
+            let text = WITH_LAYOUT.replace(
+                r#""destinationIPAddress": "127.0.0.1""#,
+                &format!(r#""destinationIPAddress": "127.0.0.1"{leaves}"#),
+            );
+            let config: Ipfix = serde_json::from_str(&text).unwrap();
+            let mut args = RsoftflowdArgs::try_parse_from(["rsoftflowd"]).unwrap();
+            apply(&config, &mut args).map(|_| args.netflow_version)
+        };
+
+        for leaves in [
+            r#", "ipfixVersion": 0"#,
+            r#", "ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng""#,
+        ] {
+            #[cfg(feature = "ntopng")]
+            assert_eq!(with(leaves), Ok("ntopng".to_string()), "{leaves}");
+            #[cfg(not(feature = "ntopng"))]
+            {
+                let errors = with(leaves).unwrap_err();
+                assert!(errors[0].contains("ntopng"), "{leaves}: {errors:?}");
+            }
+        }
+
+        let unknown =
+            with(r#", "ipfixVersion": 0, "rsoftflowd:extendedVersion": "other""#).unwrap_err();
+        assert!(unknown[0].contains("extendedVersion other"), "{unknown:?}");
+
+        let differ = WITH_LAYOUT.replace(
+            r#""udpExporter": {"destinationIPAddress": "127.0.0.1"}}]"#,
+            r#""udpExporter": {"destinationIPAddress": "127.0.0.1", "ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng"}},
+               {"name": "D2", "udpExporter": {"destinationIPAddress": "127.0.0.2", "ipfixVersion": 0, "rsoftflowd:extendedVersion": "other"}}]"#,
+        );
+        let config: Ipfix = serde_json::from_str(&differ).unwrap();
+        let mut args = RsoftflowdArgs::try_parse_from(["rsoftflowd"]).unwrap();
+        let errors = apply(&config, &mut args).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("different extendedVersion values")),
+            "{errors:?}"
+        );
+    }
+
+    #[cfg(feature = "ntopng")]
+    #[test]
+    fn a_cache_layout_accepts_ntopng_from_ipfix_version_0() {
+        let ntopng = WITH_LAYOUT.replace(
+            r#""udpExporter": {"#,
+            r#""udpExporter": {"ipfixVersion": 0, "#,
+        );
+        assert_eq!(layout_check(&ntopng, &[]), Ok(vec![]));
     }
 }

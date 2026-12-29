@@ -70,6 +70,16 @@ impl LayoutRun {
         })
     }
 
+    /// A configured Layout with the ntopng export.
+    #[cfg(feature = "ntopng")]
+    pub fn new_ntopng(layout: &Layout) -> Self {
+        LayoutRun {
+            table: LayoutFlowTable::new(layout),
+            encoder: LayoutRunEncoder::Ntopng,
+            clock: LayoutClock::new(),
+        }
+    }
+
     pub fn preset(options: &PresetOptions) -> Result<Self, String> {
         if options.version == 1 || options.version == 5 {
             let layout = preset_layout(options).map_err(|errs| errs.join("; "))?;

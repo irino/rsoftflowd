@@ -199,11 +199,11 @@ fn send_ntopng_message(
 
     for dest in &target.destinations {
         if let ExportSocket::Zmq { ref socket, .. } = dest.socket {
-            if let Err(e) = socket.send(&header[..], zmq::SNDMORE) {
-                log::warn!("ntopng: zmq_send failed: {}", e);
-            }
-            if let Err(e) = socket.send(&payload, 0) {
-                log::warn!("ntopng: zmq_send failed: {}", e);
+            for _ in 0..2 {
+                if socket.send(&header[..], zmq::SNDMORE).is_ok() {
+                    let _ = socket.send(&payload, 0);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
     }

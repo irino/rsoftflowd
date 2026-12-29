@@ -433,6 +433,7 @@ fn run_main_loop(
                                 Some((st.received as u64, st.dropped as u64, st.if_dropped as u64));
                         }
                         log::info!("Shutting down after pcap EOF");
+                        layout_run.expire(ExpireMode::All, &targets, &mut tracker.param);
                         channel_disconnected = true;
                         break;
                     }
@@ -656,16 +657,26 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         rsoftflowd::config::apply::path_layout(config)
             .map(|layout| (layout, rsoftflowd::config::apply::path_split(config)))
     }) {
-        Some((layout, split)) => match LayoutRun::new(&layout, version as u16, split) {
-            Ok(mut run) => {
-                run.set_if_index(if_index);
-                run
+        Some((layout, split)) => {
+            #[cfg(feature = "ntopng")]
+            let run = if is_ntopng {
+                Ok(LayoutRun::new_ntopng(&layout))
+            } else {
+                LayoutRun::new(&layout, version as u16, split)
+            };
+            #[cfg(not(feature = "ntopng"))]
+            let run = LayoutRun::new(&layout, version as u16, split);
+            match run {
+                Ok(mut run) => {
+                    run.set_if_index(if_index);
+                    run
+                }
+                Err(e) => {
+                    eprintln!("rsoftflowd: cannot use the configuration file: {e}");
+                    std::process::exit(1);
+                }
             }
-            Err(e) => {
-                eprintln!("rsoftflowd: cannot use the configuration file: {e}");
-                std::process::exit(1);
-            }
-        },
+        }
         None => {
             let time_format = match args.time_format.as_deref() {
                 Some("sec") => b's',
