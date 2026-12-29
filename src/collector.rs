@@ -10,8 +10,12 @@
 //!
 //! Original: `softflowd_collector.c`.
 use crate::ie::{self, IeType};
+use crate::wire::{
+    NETFLOW_RECORD_SIZE, NetflowV1Header, NetflowV1Record, NetflowV5Header, NetflowV5Record, member,
+};
 use chrono::{Local, TimeZone};
 use std::collections::{BTreeMap, HashMap};
+use std::mem::{offset_of, size_of};
 use std::net::SocketAddr;
 
 /// The header line of the CSV output.
@@ -669,7 +673,7 @@ impl CollectorDecoder {
         }
     }
 
-    /// Decodes NetFlow v1 and v5, which have a header of a fixed length and records of 48 octets.
+    /// Decodes NetFlow v1 and v5, which have a header of a fixed length and records of one size.
     ///
     /// Original: `decode_fixed()`.
     fn decode_fixed(
@@ -678,10 +682,14 @@ impl CollectorDecoder {
         version: u16,
         out: &mut Vec<CollectorFlow>,
     ) -> Result<(), Stop> {
-        let hdr_len = if version == 1 { 16 } else { 24 };
+        let hdr_len = if version == 1 {
+            size_of::<NetflowV1Header>()
+        } else {
+            size_of::<NetflowV5Header>()
+        };
         let count = usize::from(be16(data, 2));
         let (uptime, secs, nsecs) = (be32(data, 4), be32(data, 8), be32(data, 12));
-        let need = hdr_len + count * 48;
+        let need = hdr_len + count * NETFLOW_RECORD_SIZE;
 
         if data.len() < need {
             self.notes.push(format!(
@@ -692,41 +700,54 @@ impl CollectorDecoder {
         }
         self.header = Some(CollectorHeader {
             version,
-            seq: (version == 5).then(|| be32(data, 16)),
+            seq: (version == 5).then(|| be32(data, offset_of!(NetflowV5Header, flow_sequence))),
         });
         let base = i64::from(secs) * 1000 + i64::from(nsecs / 1_000_000);
         for i in 0..count {
-            let off = hdr_len + i * 48;
-            let rec = &data[off..off + 48];
-            let (first, last) = (be32(rec, 24), be32(rec, 28));
+            let off = hdr_len + i * NETFLOW_RECORD_SIZE;
+            let rec = &data[off..off + NETFLOW_RECORD_SIZE];
+            let (first, last) = (
+                be32(rec, offset_of!(NetflowV5Record, first)),
+                be32(rec, offset_of!(NetflowV5Record, last)),
+            );
             let mut f = CollectorFlow {
-                sa: format_ipv4(&rec[0..4]),
-                da: format_ipv4(&rec[4..8]),
-                sp: u64::from(be16(rec, 32)),
-                dp: u64::from(be16(rec, 34)),
-                ipkt: u64::from(be32(rec, 16)),
-                ibyt: u64::from(be32(rec, 20)),
-                input: u64::from(be16(rec, 12)),
-                output: u64::from(be16(rec, 14)),
+                sa: format_ipv4(&rec[member!(source_address)]),
+                da: format_ipv4(&rec[member!(destination_address)]),
+                sp: u64::from(be16(rec, offset_of!(NetflowV5Record, source_port))),
+                dp: u64::from(be16(rec, offset_of!(NetflowV5Record, destination_port))),
+                ipkt: u64::from(be32(rec, offset_of!(NetflowV5Record, packets))),
+                ibyt: u64::from(be32(rec, offset_of!(NetflowV5Record, octets))),
+                input: u64::from(be16(rec, offset_of!(NetflowV5Record, input_interface))),
+                output: u64::from(be16(rec, offset_of!(NetflowV5Record, output_interface))),
                 ..CollectorFlow::default()
             };
             if version == 1 {
-                f.pr = u64::from(rec[38]);
-                f.stos = u64::from(rec[39]);
-                f.flg = u64::from(rec[40]);
+                f.pr = u64::from(rec[offset_of!(NetflowV1Record, protocol)]);
+                f.stos = u64::from(rec[offset_of!(NetflowV1Record, tos)]);
+                f.flg = u64::from(rec[offset_of!(NetflowV1Record, tcp_flags)]);
             } else {
-                f.flg = u64::from(rec[37]);
-                f.pr = u64::from(rec[38]);
-                f.stos = u64::from(rec[39]);
-                f.extra
-                    .insert("src_as".to_string(), be16(rec, 40).to_string());
-                f.extra
-                    .insert("dst_as".to_string(), be16(rec, 42).to_string());
-                f.extra.insert("src_mask".to_string(), rec[44].to_string());
-                f.extra.insert("dst_mask".to_string(), rec[45].to_string());
+                f.flg = u64::from(rec[offset_of!(NetflowV5Record, tcp_flags)]);
+                f.pr = u64::from(rec[offset_of!(NetflowV5Record, protocol)]);
+                f.stos = u64::from(rec[offset_of!(NetflowV5Record, tos)]);
+                f.extra.insert(
+                    "src_as".to_string(),
+                    be16(rec, offset_of!(NetflowV5Record, source_as)).to_string(),
+                );
+                f.extra.insert(
+                    "dst_as".to_string(),
+                    be16(rec, offset_of!(NetflowV5Record, destination_as)).to_string(),
+                );
+                f.extra.insert(
+                    "src_mask".to_string(),
+                    rec[offset_of!(NetflowV5Record, source_mask)].to_string(),
+                );
+                f.extra.insert(
+                    "dst_mask".to_string(),
+                    rec[offset_of!(NetflowV5Record, destination_mask)].to_string(),
+                );
             }
             f.extra
-                .insert("nexthop".to_string(), format_ipv4(&rec[8..12]));
+                .insert("nexthop".to_string(), format_ipv4(&rec[member!(next_hop)]));
             set_time(
                 &mut f.first_ms,
                 base - i64::from(uptime.wrapping_sub(first)),

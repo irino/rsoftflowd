@@ -3,6 +3,7 @@
 
 //! Fixed NetFlow v1 / v5 exporter for [`LayoutFlow`]s.
 
+use std::mem::{offset_of, size_of};
 use std::net::IpAddr;
 
 use crate::cache::layout::compile::Layout;
@@ -10,7 +11,11 @@ use crate::cache::layout::table::{LayoutFlow, firsts};
 use crate::common::FlowTrackParameters;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::export_build_flow_header;
-use crate::exporter::record::FlowRecord;
+use crate::exporter::record::{FlowRecord, element};
+use crate::wire::{
+    NETFLOW_RECORD_SIZE, NETFLOW_V1_MAX_RECORDS, NETFLOW_V5_MAX_RECORDS, NetflowV1Header,
+    NetflowV1Record, NetflowV5Header, NetflowV5Record, ip_udp_header_size, member,
+};
 
 /// The records of one datagram.  `max_packet_size` is `maxPacketSize`, the largest IP packet,
 /// and `max_l4_payload` is `--max-l4-payload-size`; with neither it is the number of the format.
@@ -20,16 +25,19 @@ pub fn max_records_for_size(
     max_l4_payload: Option<usize>,
     is_ipv6: bool,
 ) -> usize {
-    let standard = if version == 1 { 24 } else { 30 };
-    let header_len = if version == 1 { 16 } else { 24 };
-    let overhead = if is_ipv6 { 40 + 8 } else { 20 + 8 };
+    let (standard, header_size) = if version == 1 {
+        (NETFLOW_V1_MAX_RECORDS, size_of::<NetflowV1Header>())
+    } else {
+        (NETFLOW_V5_MAX_RECORDS, size_of::<NetflowV5Header>())
+    };
+    let overhead = ip_udp_header_size(is_ipv6);
 
     let l4_payload = match max_packet_size {
         Some(size) if size > 0 => Some(usize::from(size).saturating_sub(overhead)),
         _ => max_l4_payload,
     };
     l4_payload.map_or(standard, |payload| {
-        (payload.saturating_sub(header_len) / 48).clamp(1, standard)
+        (payload.saturating_sub(header_size) / NETFLOW_RECORD_SIZE).clamp(1, standard)
     })
 }
 
@@ -81,7 +89,7 @@ impl FixedEncoder {
             is_ipv6,
         );
 
-        let mut packet = vec![0u8; 1500];
+        let mut packet = Vec::new();
         let mut num_packets = 0;
         let mut offset = 0;
         let mut j = 0;
@@ -109,10 +117,8 @@ impl FixedEncoder {
                 if j == 0 {
                     packet.clear();
                     offset = export_build_flow_header(&mut packet, self.version, param);
-                    packet.resize(offset + 48, 0);
-                } else {
-                    packet.resize(offset + 48, 0);
                 }
+                packet.resize(offset + NETFLOW_RECORD_SIZE, 0);
 
                 let other = k ^ 1;
                 let (src_ip, dst_ip) = match (rec.addr[k], rec.addr[other]) {
@@ -127,20 +133,21 @@ impl FixedEncoder {
                     (rec.port[k], rec.port[other])
                 };
 
-                // Common fields (36 bytes)
-                packet[offset..offset + 4].copy_from_slice(&src_ip);
-                packet[offset + 4..offset + 8].copy_from_slice(&dst_ip);
-                packet[offset + 8..offset + 12].fill(0); // nextHop
-                packet[offset + 12..offset + 14]
+                // The members that v1 and v5 have at the same offsets.
+                let record = &mut packet[offset..offset + NETFLOW_RECORD_SIZE];
+                record[member!(source_address)].copy_from_slice(&src_ip);
+                record[member!(destination_address)].copy_from_slice(&dst_ip);
+                record[member!(next_hop)].fill(0); // nextHop
+                record[member!(input_interface)]
                     .copy_from_slice(&(self.if_index as u16).to_be_bytes());
-                packet[offset + 14..offset + 16]
+                record[member!(output_interface)]
                     .copy_from_slice(&(self.if_index as u16).to_be_bytes());
-                packet[offset + 16..offset + 20].copy_from_slice(
+                record[member!(packets)].copy_from_slice(
                     &u32::try_from(rec.packets[k])
                         .unwrap_or(u32::MAX)
                         .to_be_bytes(),
                 );
-                packet[offset + 20..offset + 24].copy_from_slice(
+                record[member!(octets)].copy_from_slice(
                     &u32::try_from(rec.octets[k])
                         .unwrap_or(u32::MAX)
                         .to_be_bytes(),
@@ -152,45 +159,40 @@ impl FixedEncoder {
                         .as_ref()
                         .is_none_or(|l| l.fields.iter().any(|f| ids.contains(&f.ie.id)))
                 };
-                let start_ms = if has(&[22, 150, 152, 154, 156]) {
+                let start_ms = if has(&element::FLOW_START_TIMES) {
                     rec.flow_start.sub_ms(&param.system_boot_time)
                 } else {
                     0
                 };
-                let last_ms = if has(&[21, 151, 153, 155, 157]) {
+                let last_ms = if has(&element::FLOW_END_TIMES) {
                     rec.flow_last.sub_ms(&param.system_boot_time)
                 } else {
                     0
                 };
-                if !has(&[10]) {
-                    packet[offset + 12..offset + 14].fill(0);
+                if !has(&[element::INGRESS_INTERFACE]) {
+                    record[member!(input_interface)].fill(0);
                 }
-                if !has(&[14]) {
-                    packet[offset + 14..offset + 16].fill(0);
+                if !has(&[element::EGRESS_INTERFACE]) {
+                    record[member!(output_interface)].fill(0);
                 }
-                packet[offset + 24..offset + 28].copy_from_slice(&start_ms.to_be_bytes());
-                packet[offset + 28..offset + 32].copy_from_slice(&last_ms.to_be_bytes());
-                packet[offset + 32..offset + 34].copy_from_slice(&src_port.to_be_bytes());
-                packet[offset + 34..offset + 36].copy_from_slice(&dst_port.to_be_bytes());
+                record[member!(first)].copy_from_slice(&start_ms.to_be_bytes());
+                record[member!(last)].copy_from_slice(&last_ms.to_be_bytes());
+                record[member!(source_port)].copy_from_slice(&src_port.to_be_bytes());
+                record[member!(destination_port)].copy_from_slice(&dst_port.to_be_bytes());
 
-                // Tail fields (12 bytes)
-                let tail_start = offset + 36;
+                // The rest differs; the padding and the unused members stay 0.
+                let tcp_flags = rec.tcp_flags[k] as u8;
                 if self.version == 1 {
-                    packet[tail_start..tail_start + 2].fill(0);
-                    packet[tail_start + 2] = rec.protocol;
-                    packet[tail_start + 3] = rec.tos[k];
-                    packet[tail_start + 4] = rec.tcp_flags[k] as u8;
-                    packet[tail_start + 5..tail_start + 12].fill(0);
+                    record[offset_of!(NetflowV1Record, protocol)] = rec.protocol;
+                    record[offset_of!(NetflowV1Record, tos)] = rec.tos[k];
+                    record[offset_of!(NetflowV1Record, tcp_flags)] = tcp_flags;
                 } else {
-                    // v5
-                    packet[tail_start] = 0;
-                    packet[tail_start + 1] = rec.tcp_flags[k] as u8;
-                    packet[tail_start + 2] = rec.protocol;
-                    packet[tail_start + 3] = rec.tos[k];
-                    packet[tail_start + 4..tail_start + 12].fill(0);
+                    record[offset_of!(NetflowV5Record, tcp_flags)] = tcp_flags;
+                    record[offset_of!(NetflowV5Record, protocol)] = rec.protocol;
+                    record[offset_of!(NetflowV5Record, tos)] = rec.tos[k];
                 }
 
-                offset += 48;
+                offset += NETFLOW_RECORD_SIZE;
                 j += 1;
             }
         }
@@ -216,7 +218,8 @@ fn send_fixed_packet(
 ) -> i32 {
     param.records_sent += count as u64;
     let count_bytes = count.to_be_bytes();
-    packet[2..4].copy_from_slice(&count_bytes);
+    let at = offset_of!(NetflowV5Header, count); // The same in v1.
+    packet[at..at + size_of_val(&count_bytes)].copy_from_slice(&count_bytes);
     log::debug!("Sending flow packet len = {offset}");
     match target.send_multi_destinations(&packet[..offset]) {
         Ok(failed) => param.flows_dropped += failed as u64 * count as u64,

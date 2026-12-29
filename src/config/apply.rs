@@ -6,6 +6,7 @@
 //! What the file says wins over the command line, with a warning.  What the file does not say
 //! is left to the command line.
 
+use crate::wire::ip_udp_header_size;
 use super::generated::{Direction, Ipfix, IpfixCacheFlowLookup, IpfixCache, IpfixExportingProcess};
 use super::pipeline;
 use crate::cache::layout::compile::{Layout, compile_cache};
@@ -318,8 +319,7 @@ fn apply_exporter(
             args.max_packet_size = first.max_packet_size;
         } else if let Some(mps) = first.max_packet_size.filter(|&mps| mps > 0) {
             let is_ipv6 = first.addresses.first().is_some_and(|a| a.contains(':'));
-            let overhead = if is_ipv6 { 48 } else { 28 };
-            let l4_size = usize::from(mps).saturating_sub(overhead);
+            let l4_size = usize::from(mps).saturating_sub(ip_udp_header_size(is_ipv6));
             warnings.overrides(args, "max_l4_payload_size", "--max-l4-payload-size");
             args.max_l4_payload_size = Some(l4_size as u32);
         }

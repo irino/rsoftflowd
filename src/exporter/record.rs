@@ -74,9 +74,37 @@ impl FlowRecord {
     }
 }
 
+/// The identifiers of the IANA Information Elements that NetFlow v1 / v5 have items for.
+pub(crate) mod element {
+    pub const OCTET_DELTA_COUNT: u16 = 1;
+    pub const PACKET_DELTA_COUNT: u16 = 2;
+    pub const PROTOCOL: u16 = 4;
+    pub const IP_CLASS_OF_SERVICE: u16 = 5;
+    pub const TCP_CONTROL_BITS: u16 = 6;
+    pub const SOURCE_PORT: u16 = 7;
+    pub const SOURCE_IPV4: u16 = 8;
+    pub const INGRESS_INTERFACE: u16 = 10;
+    pub const DESTINATION_PORT: u16 = 11;
+    pub const DESTINATION_IPV4: u16 = 12;
+    pub const EGRESS_INTERFACE: u16 = 14;
+    pub const SOURCE_IPV6: u16 = 27;
+    pub const DESTINATION_IPV6: u16 = 28;
+    pub const IP_VERSION: u16 = 60;
+    /// flowStartSysUpTime and flowStart{Seconds,Milliseconds,Microseconds,Nanoseconds}.
+    pub const FLOW_START_TIMES: [u16; 5] = [22, 150, 152, 154, 156];
+    /// flowEndSysUpTime and flowEnd{Seconds,Milliseconds,Microseconds,Nanoseconds}.
+    pub const FLOW_END_TIMES: [u16; 5] = [21, 151, 153, 155, 157];
+}
+
+/// The value of ipVersion for IPv6.
+const IPV6: u8 = 6;
+
 fn extract_tos_from_first(flow: &LayoutFlow, first_ies: &[u16]) -> [u8; 2] {
     let mut tos = [0u8, 0u8];
-    if let Some(pos) = first_ies.iter().position(|&id| id == 5) {
+    if let Some(pos) = first_ies
+        .iter()
+        .position(|&id| id == element::IP_CLASS_OF_SERVICE)
+    {
         for (side, item) in tos.iter_mut().enumerate() {
             if let Some(Some(Value::U8(val))) = flow.first.get(side).and_then(|f| f.get(pos)) {
                 *item = *val;
@@ -129,33 +157,35 @@ fn from_layout_fields(flow: &LayoutFlow, layout: &Layout) -> FlowRecord {
         }
     };
     for of in 0..2 {
-        if let Some(address) = array::<4>(end(8, 12, of)) {
+        if let Some(address) = array::<4>(end(element::SOURCE_IPV4, element::DESTINATION_IPV4, of))
+        {
             rec.addr[of] = IpAddr::from(address);
         }
-        if let Some(address) = array::<16>(end(27, 28, of)) {
+        if let Some(address) = array::<16>(end(element::SOURCE_IPV6, element::DESTINATION_IPV6, of))
+        {
             rec.addr[of] = IpAddr::from(address);
             rec.af = libc::AF_INET6 as u16;
         }
-        if let Some(port) = array(end(7, 11, of)) {
+        if let Some(port) = array(end(element::SOURCE_PORT, element::DESTINATION_PORT, of)) {
             rec.port[of] = u16::from_be_bytes(port);
         }
-        if let Some([tos]) = array(value_of(flow, layout, 5, of)) {
+        if let Some([tos]) = array(value_of(flow, layout, element::IP_CLASS_OF_SERVICE, of)) {
             rec.tos[of] = tos;
         }
     }
-    if let Some([protocol]) = array(value_of(flow, layout, 4, side)) {
+    if let Some([protocol]) = array(value_of(flow, layout, element::PROTOCOL, side)) {
         rec.protocol = protocol;
     }
-    if let Some([6]) = array(value_of(flow, layout, 60, side)) {
+    if let Some([IPV6]) = array(value_of(flow, layout, element::IP_VERSION, side)) {
         rec.af = libc::AF_INET6 as u16;
     }
-    if !has(&[6]) {
+    if !has(&[element::TCP_CONTROL_BITS]) {
         rec.tcp_flags = [0, 0];
     }
-    if !has(&[1]) {
+    if !has(&[element::OCTET_DELTA_COUNT]) {
         rec.octets = [0, 0];
     }
-    if !has(&[2]) {
+    if !has(&[element::PACKET_DELTA_COUNT]) {
         rec.packets = [0, 0];
     }
     rec

@@ -27,3 +27,4 @@ pub mod packet_parser;
 pub mod selector;
 pub mod stats;
 pub mod usage;
+pub mod wire;
