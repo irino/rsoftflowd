@@ -510,8 +510,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [ ] | **WP1c** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
-| [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` | |
-| [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` | |
+| [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` || `a0e522e` |
+| [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
 | [ ] | **WP1f** | Switch over and isolate the fixed flow table (rest of WP1) | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
@@ -523,7 +523,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [ ] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
-| [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` | |
+| [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | Deferred: RFC 7011 transports (SCTP reconnect / PMTU / TLS & DTLS via `rtc-dtls` / PR-SCTP) | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
 | [ ] | **WP12** | Future vision: IPFIX over QUIC (`draft-llg-opsawg-ipfix-over-quic`) | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
@@ -654,7 +654,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.7 WP1e1 / WP1e2: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
 
-- **Status**: `[x]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `a0e522e`, `f5b9b4d`
 - Fix with a test that `--config` with `ipfixVersion: 9` and IE `150..=157` is an error at startup (Section 5.6).
 - **`flow_lookup`**:
   - Add `flowLookup` (`tree`, `hash-tree` [default], `hash`) to `yang/rsoftflowd.yang` and regenerate with `scripts/gen_config.sh` (no `hash+tree` alias).
@@ -753,7 +753,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 ### 6.17 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
 
 - **Status**: `[ ]` / **Commit**: `_______`
-- **WP10a `[x]`**: a `collectingProcess` with one `udpCollector` is the input of `-R` (`localPort`, 4739 by default, and the added leaf `receiveBufferSize`, 4 MiB by default). It cannot be used with `ifName` / `offlineFile` of the `observationPoint`. The rest (`--collector`, addresses, Template management) stays in WP10.
+- **WP10a `[x]`** (`9abb020`): a `collectingProcess` with one `udpCollector` is the input of `-R` (`localPort`, 4739 by default, and the added leaf `receiveBufferSize`, 4 MiB by default). It cannot be used with `ifName` / `offlineFile` of the `observationPoint`. The rest (`--collector`, addresses, Template management) stays in WP10.
 - Enable `immediateCache` (PSAMP Packet Reports via IE + Cache + `filterHash` `digestOutput`) and `permanentCache` / `exportInterval`.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).

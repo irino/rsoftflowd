@@ -515,8 +515,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [ ] | **WP1c** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
-| [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` | |
-| [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` | |
+| [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
+| [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
 | [ ] | **WP1f** | 切り替えと固定フローテーブルの隔離（WP1 の残り） | `src/bin/`, `src/compat/` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
@@ -528,7 +528,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
-| [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` | |
+| [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | 段階 7: `immediateCache`（PSAMP 統合）・`permanentCache`・Options 等 + `--collector` の YANG `collectingProcess` マッピング（H1） | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | 後回し: RFC 7011 トランスポート拡張（SCTP 再接続 / PMTU / TLS・DTLS (`rtc-dtls`) / PR-SCTP） | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
 | [ ] | **WP12** | 将来構想: IPFIX over QUIC（`draft-llg-opsawg-ipfix-over-quic`）サポート | `yang/rsoftflowd.yang`, `src/exporter/`, `src/collector/` | |
@@ -664,7 +664,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.7 WP1e1 / WP1e2: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
 
-- **状態**: `[x]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `a0e522e`, `f5b9b4d`
 - **NetFlow v9 時刻 IE**: `--config` で `ipfixVersion: 9` と IE `150..=157` を組み合わせたときに起動エラーになることをテストで固定する（5.6 節）。
 - **`flow_lookup`**:
   - `yang/rsoftflowd.yang` に `flowLookup`（`tree`, `hash-tree` [default], `hash`）を追加し、`scripts/gen_config.sh` で再生成する（`hash+tree` エイリアスは不要）。
@@ -813,7 +813,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 ### 6.17 WP10: 段階 7 & `collectingProcess` マッピング（E1, E4, G5, G9〜G12, H1）
 
 - **状態**: `[ ]` / **Commit**: `_______`
-- **WP10a `[x]`**: `udpCollector` を 1 つ持つ `collectingProcess` を `-R` の入力にする（`localPort`、既定 4739。拡張 leaf `receiveBufferSize`、既定 4 MiB）。`observationPoint` の `ifName` / `offlineFile` とは併用できない。残り（`--collector`、アドレス、Template 管理など）はこの WP10 で扱う。
+- **WP10a `[x]`** (`9abb020`): `udpCollector` を 1 つ持つ `collectingProcess` を `-R` の入力にする（`localPort`、既定 4739。拡張 leaf `receiveBufferSize`、既定 4 MiB）。`observationPoint` の `ifName` / `offlineFile` とは併用できない。残り（`--collector`、アドレス、Template 管理など）はこの WP10 で扱う。
 - **`immediateCache`（E1）**: `rsoftflowd.yang` の `deviation` を外し、IE と Cache の組み合わせで PSAMP Packet Report を実現（`filterHash` の `digestOutput` も接続）。
 - **`permanentCache` / `exportInterval`（E4）**: 満杯時は新フロー破棄＋初回ログ＋破棄数統計。
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
