@@ -498,3 +498,28 @@ fn a_udp_collector_is_the_input_of_psamp() {
         "{text}"
     );
 }
+
+#[test]
+fn netflow9_refuses_the_absolute_times_in_a_cache_layout() {
+    // RFC 6728 names of the Information Elements 150 to 157.
+    let v9 = GOOD.replacen("2055}", r#"2055, "ipfixVersion": 9}"#, 1);
+    for unit in ["Seconds", "Milliseconds", "Microseconds", "Nanoseconds"] {
+        for edge in ["flowStart", "flowEnd"] {
+            let name = format!("{edge}{unit}");
+            let text = v9.replacen(
+                r#""ieName": "octetDeltaCount"}"#,
+                &format!(r#""ieName": "octetDeltaCount"}}, {{"name": "T", "ieName": "{name}"}}"#),
+                1,
+            );
+            assert_ne!(text, v9);
+            let file = ConfigFile::new(&name, &text);
+            let out = run(&["--config", &file.path(), "-r", "/dev/null"]);
+            assert_eq!(out.status.code(), Some(1), "{name}");
+            let err = stderr(&out);
+            assert!(
+                err.contains("cannot be exported with NetFlow v9"),
+                "{name}: {err}"
+            );
+        }
+    }
+}
