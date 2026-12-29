@@ -515,11 +515,12 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [x] | **WP1c1** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | `b4b2b24`, `e8c2dd7` |
 | [x] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` || `6329c17` |
-| [x] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
+| [x] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` || `91e182d` |
 | [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
-| [x] | **WP1f1** | 本体は常に `LayoutRun` を使う | `src/bin/` | |
-| [ ] | **WP1f2** | 固定フローテーブルを `src/compat/` に隔離 | `src/compat/` | |
+| [x] | **WP1f1** | 本体は常に `LayoutRun` を使う | `src/bin/` || `1e8fe30` |
+| [x] | **WP1f2** | 固定フローテーブルの出力と期限切れ処理を `src/compat/` に隔離 | `src/compat/` | |
+| [ ] | **WP1f3** | `FlowTracker` から `FlowTrackParameters` を分離 | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` | |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
@@ -660,7 +661,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.6 WP1d: Layout 経路の ntopng 出力
 
-- **状態**: `[x]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `91e182d`
 - TLV の項目と順序は現在の `add_tlv_flow()` のままにする。IPv4 / IPv6 の両方を出力する。
 - VLAN と MAC は、`-T vlan` / `-T ether` のときだけ出力する。
 - **実装**: `LayoutRun::ntopng()` は IPFIX の Preset の項目を持つ Layout を使う。カウンタは 4 オクテットで、5.5 節の水準値で Expire する。比較テストは `tests/layout_ntopng_match.rs`。
@@ -691,8 +692,9 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **受け入れ条件**: e1〜e4 が通る。
 ### 6.8 WP1f: 切り替えと固定フローテーブルの隔離
 
-- **状態**: WP1f1 `[x]`, WP1f2 `[ ]` / **Commit**: `_______`
-- **WP1f1**: `Option<LayoutRun>` をなくした。PSAMP はパケットをそのまま出力するので、表は空のままになる。`FlowTracker` はパラメータと統計のために残っている（WP1f2 で分離する）。
+- **状態**: WP1f1 `[x]`, WP1f2 `[x]`, WP1f3 `[ ]` / **Commit**: `_______`
+- **WP1f1**: `Option<LayoutRun>` をなくした。PSAMP はパケットをそのまま出力するので、表は空のままになる。`FlowTracker` はパラメータと統計のために残っている（WP1f3 で分離する）。
+- **WP1f2**: `send_flows()`、固定テーブルの出力・期限切れ・パケット処理・出力スレッドを `src/compat/` に移し、そのテストも `softflowd_compat` のときだけビルドする。元のモジュールパスは `softflowd_compat` で再公開する。`Flow`、`FlowTracker`、固定テーブルの統計表示は WP1f3 で扱う。
 - 前提は WP1b〜WP1e。
 - `rsoftflowd` は常に `LayoutRun` を作り、`Option<LayoutRun>` と `None` の分岐をなくす。
 - `FlowTracker` から `FlowTrackParameters` を分離し、`FlowTracker`、`expire.rs` の固定テーブル用の処理、`export_fixed.rs`、`send_flows()` を `src/compat/` に移す。

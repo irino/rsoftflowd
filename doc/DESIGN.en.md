@@ -510,11 +510,12 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
 | [x] | **WP1c1** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | `b4b2b24`, `e8c2dd7` |
 | [x] | **WP1c2** | Comparison tests with the old path (Section 6.5, c1 to c8) | `tests/` || `6329c17` |
-| [x] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
+| [x] | **WP1d** | ntopng export on the Layout path | `src/exporter/` || `91e182d` |
 | [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
-| [x] | **WP1f1** | The binary always uses a `LayoutRun` | `src/bin/` | |
-| [ ] | **WP1f2** | Move the fixed flow table to `src/compat/` | `src/compat/` | |
+| [x] | **WP1f1** | The binary always uses a `LayoutRun` | `src/bin/` || `1e8fe30` |
+| [x] | **WP1f2** | Move the export and expiry of the fixed flow table to `src/compat/` | `src/compat/` | |
+| [ ] | **WP1f3** | Separate `FlowTrackParameters` from `FlowTracker` | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` | |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
@@ -650,7 +651,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.6 WP1d: ntopng on the Layout Path
 
-- **Status**: `[x]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `91e182d`
 - Keep the TLV items and order of today's `add_tlv_flow()`. Both IPv4 and IPv6 are exported.
 - VLAN and MAC are written only with `-T vlan` / `-T ether`.
 - **Implementation**: `LayoutRun::ntopng()` uses a Layout with the fields of the IPFIX preset. Its counters have 4 octets and expire by the watermark of Section 5.5. The comparison test is `tests/layout_ntopng_match.rs`.
@@ -681,8 +682,9 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Acceptance**: e1–e4 pass.
 ### 6.8 WP1f: Switch Over and Isolate the Fixed Flow Table
 
-- **Status**: WP1f1 `[x]`, WP1f2 `[ ]` / **Commit**: `_______`
-- **WP1f1**: `Option<LayoutRun>` is gone. PSAMP exports the packets themselves, so its table stays empty. `FlowTracker` remains for its parameters and statistics (WP1f2 separates them).
+- **Status**: WP1f1 `[x]`, WP1f2 `[x]`, WP1f3 `[ ]` / **Commit**: `_______`
+- **WP1f1**: `Option<LayoutRun>` is gone. PSAMP exports the packets themselves, so its table stays empty. `FlowTracker` remains for its parameters and statistics (WP1f3 separates them).
+- **WP1f2**: `send_flows()` and the export, expiry, packet handling and export thread of the fixed table are in `src/compat/`, and their tests are built only with `softflowd_compat`. The old module paths are re-exported with that feature. `Flow`, `FlowTracker` and the statistics of the fixed table are left to WP1f3.
 - Requires WP1b–WP1e.
 - `rsoftflowd` always creates a `LayoutRun`; remove `Option<LayoutRun>` and its `None` branches.
 - Separate `FlowTrackParameters` from `FlowTracker`, then move `FlowTracker`, the fixed-table parts of `expire.rs`, `export_fixed.rs` and `send_flows()` to `src/compat/`.
