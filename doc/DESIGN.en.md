@@ -508,8 +508,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1a** | Stage 4i (rev): isolate legacy path into `src/compat/` (`--features softflowd_compat`) | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
 | [x] | **WP1b1** | Make the preset Cache Layout behave as the fixed flow table | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [x] | **WP1b2** | `u64` counters and expiry by watermark (`counterWatermark`) | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
-| [x] | **WP1c1** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | `b4b2b24` |
-| [x] | **WP1c2** | Comparison tests with the old path (Section 6.5, c1 to c8) | `tests/` | |
+| [x] | **WP1c1** | NetFlow v1 / v5 export on the Layout path | `src/exporter/` | `b4b2b24`, `e8c2dd7` |
+| [x] | **WP1c2** | Comparison tests with the old path (Section 6.5, c1 to c8) | `tests/` || `6329c17` |
 | [ ] | **WP1d** | ntopng export on the Layout path | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 timestamp rejection test | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
@@ -517,7 +517,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
-| [x] | **WP4b1** | `ipfixVersion` 1 / 5 in `--config`, with or without `cacheLayout` | `src/config/`, `src/exporter/` | |
+| [x] | **WP4b1** | `ipfixVersion` 1 / 5 in `--config`, with or without `cacheLayout` | `src/config/`, `src/exporter/` || `e8c2dd7` |
 | [ ] | **WP4b2** | `extendedVersion` (ntopng) in `--config` | `src/config/` | |
 | [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |

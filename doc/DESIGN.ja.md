@@ -513,8 +513,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1a** | 段階 4i 改: 旧経路の `src/compat/` 隔離（`--features softflowd_compat`） | `Cargo.toml`, `src/compat/`, `src/flow.rs`, `src/expire.rs` | `b563d91f3a8a021310201ed7e2d2382b72ae5358` |
 | [x] | **WP1b1** | Preset の Cache Layout を固定フローテーブルと同じ挙動にする | `src/cache/layout/` | `4df50251f245ed3797d8bbc46cbe74a7158b0cbb` |
 | [x] | **WP1b2** | カウンタの `u64` 化と水準値（`counterWatermark`）による Expire | `src/cache/layout/`, `yang/rsoftflowd.yang` | `85ba1a3be5d99f8c86fd720260f769b975878bef` |
-| [x] | **WP1c1** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | `b4b2b24` |
-| [x] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` | |
+| [x] | **WP1c1** | Layout 経路の NetFlow v1 / v5 出力 | `src/exporter/` | `b4b2b24`, `e8c2dd7` |
+| [x] | **WP1c2** | 旧経路との比較テスト（6.5 節 c1〜c8） | `tests/` || `6329c17` |
 | [ ] | **WP1d** | Layout 経路の ntopng 出力 | `src/exporter/` | |
 | [x] | **WP1e1** | NetFlow v9 時刻 IE 拒否テスト | `tests/cli_config.rs` || `a0e522e` |
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
@@ -522,7 +522,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
-| [x] | **WP4b1** | `--config` の `ipfixVersion` 1 / 5（`cacheLayout` あり・なし） | `src/config/`, `src/exporter/` | |
+| [x] | **WP4b1** | `--config` の `ipfixVersion` 1 / 5（`cacheLayout` あり・なし） | `src/config/`, `src/exporter/` || `e8c2dd7` |
 | [ ] | **WP4b2** | `--config` の `extendedVersion`（ntopng） | `src/config/` | |
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
