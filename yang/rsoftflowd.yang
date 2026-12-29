@@ -22,7 +22,8 @@ module rsoftflowd {
   revision "2026-12-29" {
     description
       "Add the leaf counterWatermark of the Cache, and the UDP collector
-       of -R with its leaf receiveBufferSize.";
+       of -R with its leaf receiveBufferSize, and the leaf flowLookup
+       of the Cache.";
   }
 
   revision "2026-12-20" {
@@ -120,6 +121,17 @@ module rsoftflowd {
   }
 
   augment "/ipfix:ipfix/ipfix:cache" {
+    leaf flowLookup {
+      type enumeration {
+        enum tree;
+        enum hash-tree;
+        enum hash;
+      }
+      default hash-tree;
+      description
+        "How the flow of a packet is found, as --flow-lookup.  With hash
+         a new flow expires the flow that holds its slot.";
+    }
     leaf counterWatermark {
       type uint8 {
         range "1..100";

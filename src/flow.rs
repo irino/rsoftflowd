@@ -249,6 +249,16 @@ impl FlowKey {
     }
 }
 
+/// The number of slots of a flow table of `max_flows` flows: a power of two, at most 2^24.
+pub fn slot_count(mode: FlowLookupMode, max_flows: u32) -> u32 {
+    let want = match mode {
+        FlowLookupMode::Tree => 1,
+        FlowLookupMode::HashTree => u64::from(max_flows),
+        FlowLookupMode::Hash => u64::from(max_flows) * 2,
+    };
+    want.clamp(1, 1 << 24).next_power_of_two() as u32
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlowLookupMode {
     Tree,
@@ -311,19 +321,7 @@ impl FlowTracker {
     /// Original: `flow_table_init()` in `flow.c`: the number of buckets (Rust needs no allocation).
     pub fn set_flow_lookup(&mut self, mode: FlowLookupMode) {
         self.flow_lookup = mode;
-        let mut want = self.param.max_flows as u64;
-        if mode == FlowLookupMode::Hash {
-            want *= 2;
-        }
-        let mut nbuckets = 1u64;
-        if mode == FlowLookupMode::Tree {
-            nbuckets = 1;
-        } else {
-            while nbuckets < want && nbuckets < (1 << 24) {
-                nbuckets <<= 1;
-            }
-        }
-        self.nbuckets = nbuckets as u32;
+        self.nbuckets = slot_count(mode, self.param.max_flows);
     }
 
     /// Prints how the flow table is sized (debug mode, `-D`).

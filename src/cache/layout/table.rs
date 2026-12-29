@@ -6,7 +6,9 @@
 //! (`doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md`, 4.2.1, 4.7 and 4.7.1).
 
 use crate::flow::FlowKey;
+use crate::flow::{FlowHasher, FlowLookupMode, slot_count};
 use std::collections::HashMap;
+use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::cache::layout::compile::{AGGREGATES, Layout, TableMode};
@@ -250,6 +252,8 @@ pub struct LayoutFlowTable {
     pub pending: Vec<LayoutFlow>,
     pub stats: LayoutStats,
     next_flow_seq: u64,
+    /// The key that last took each slot, only with `flowLookup` hash.
+    slots: Option<HashMap<u32, Arc<[u8]>>>,
 }
 
 impl LayoutFlowTable {
@@ -261,6 +265,27 @@ impl LayoutFlowTable {
             pending: Vec::new(),
             stats: LayoutStats::default(),
             next_flow_seq: 1,
+            slots: None,
+        }
+    }
+
+    /// `tree` and `hash-tree` are the same here, as the map resolves its own collisions.
+    pub fn set_flow_lookup(&mut self, mode: FlowLookupMode) {
+        self.slots = (mode == FlowLookupMode::Hash).then(HashMap::new);
+    }
+
+    /// Gives the slot of a new flow to `key`, and expires the flow that held it.
+    fn take_slot(&mut self, key: &Arc<[u8]>, max_flows: u32) {
+        let Some(slots) = self.slots.as_mut() else {
+            return;
+        };
+        let mut hasher = FlowHasher::with_seed(0);
+        hasher.write(key);
+        let mask = slot_count(FlowLookupMode::Hash, max_flows) - 1;
+        if let Some(old) = slots.insert(hasher.finish() as u32 & mask, Arc::clone(key))
+            && old != *key
+        {
+            self.expire_now(&old, ExpiryReason::Collision);
         }
     }
 
@@ -278,6 +303,9 @@ impl LayoutFlowTable {
         self.flows.clear();
         self.expiries.clear();
         self.pending.clear();
+        if let Some(slots) = self.slots.as_mut() {
+            slots.clear();
+        }
     }
 
     /// The Information Element of each place of `LayoutFlow::first`.
@@ -356,7 +384,7 @@ impl LayoutFlowTable {
                 || flow.packets[side] >= self.plan.packet_limit
         });
         if overflows {
-            self.expire_over_counter(&bytes);
+            self.expire_now(&bytes, ExpiryReason::OverBytes);
         }
 
         let key: Arc<[u8]> = match self.flows.get_key_value(bytes.as_slice()) {
@@ -401,6 +429,7 @@ impl LayoutFlowTable {
                     flow_label[ndx] = packet.ip6_flowlabel;
                     Box::new(Endpoints { key, flow_label })
                 });
+                self.take_slot(&key, param.max_flows);
                 self.flows.insert(
                     Arc::clone(&key),
                     LayoutFlow {
@@ -445,25 +474,26 @@ impl LayoutFlowTable {
         self.stats.packets += 1;
         // Above the watermark the flow is expired with this packet in it.
         if over_watermark {
-            self.expire_over_counter(&key);
+            self.expire_now(&key, ExpiryReason::OverBytes);
         } else {
             self.update_expiry(&key, param);
         }
         Outcome::Counted
     }
 
-    /// Expires the flow of `key` at once, because of the size of its counters.
-    fn expire_over_counter(&mut self, key: &[u8]) {
+    /// Expires the flow of `key` at once, if the table holds it, for lack of resources: the
+    /// size of its counters, or its slot.
+    fn expire_now(&mut self, key: &[u8], reason: ExpiryReason) {
         let Some(mut flow) = self.flows.remove(key) else {
             return;
         };
         if let Some(expiry) = flow.expiry_key.take() {
             self.expiries.remove(&expiry);
         }
-        flow.expiry_reason = ExpiryReason::OverBytes;
+        flow.expiry_reason = reason;
         flow.flow_end_reason = FLOW_END_REASON_LACK_OF_RESOURCE;
         self.stats.flows_expired += 1;
-        self.stats.expired[ExpiryReason::OverBytes as usize] += 1;
+        self.stats.expired[reason as usize] += 1;
         self.pending.push(flow);
     }
 
@@ -1103,6 +1133,34 @@ mod tests {
         let mut specs = uni_specs();
         specs[5] = sized(field("octets", "octetDeltaCount", false), length);
         specs
+    }
+
+    #[test]
+    fn a_new_flow_takes_the_slot_of_another_only_with_hash() {
+        let mut one = param();
+        // Two slots.
+        one.max_flows = 1;
+        for mode in [FlowLookupMode::HashTree, FlowLookupMode::Hash] {
+            let mut t = table(&uni_specs());
+            t.set_flow_lookup(mode);
+            for port in 1..=16 {
+                t.process(&tcp(("10.0.0.1", port), B, 0, 1), 1, &one);
+            }
+            consistent(&t);
+            let collisions = t.stats.expired[ExpiryReason::Collision as usize];
+            if mode == FlowLookupMode::Hash {
+                assert!(t.flows.len() <= 2);
+                // Every flow that left did so for its slot.
+                assert_eq!(collisions, t.pending.len() as u64);
+                assert!(collisions > 0);
+                assert_eq!(
+                    t.pending[0].flow_end_reason,
+                    FLOW_END_REASON_LACK_OF_RESOURCE
+                );
+            } else {
+                assert_eq!(collisions, 0);
+            }
+        }
     }
 
     #[test]

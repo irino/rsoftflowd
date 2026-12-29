@@ -770,6 +770,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    // -F, or flowLookup of the configuration file, which the tracker has taken.
+    let layout_run = layout_run.map(|mut run| {
+        run.set_flow_lookup(tracker.flow_lookup);
+        run
+    });
+
     let mut targets = NetflowTarget {
         destinations: Vec::new(),
         version,

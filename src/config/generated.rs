@@ -974,6 +974,14 @@ pub struct IpfixCache {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub exporting_process: Vec<String>,
+    /// How the flow of a packet is found, as --flow-lookup.  With hash
+    /// a new flow expires the flow that holds its slot.
+    #[serde(
+        rename(serialize = "rsoftflowd:flowLookup", deserialize = "flowLookup"),
+        alias = "rsoftflowd:flowLookup",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub flow_lookup: Option<IpfixCacheFlowLookup>,
     /// The level of the octet and packet counters of a flow, relative
     /// to the largest value of their fields in the Data Record.  A
     /// flow whose counter goes above this level is expired, with the
@@ -992,6 +1000,14 @@ pub struct IpfixCache {
 }
 
 impl IpfixCache {
+    /// The value of `flowLookup`, or its YANG default.
+    pub fn flow_lookup_or_default(&self) -> IpfixCacheFlowLookup {
+        match &self.flow_lookup {
+            Some(v) => v.clone(),
+            None => IpfixCacheFlowLookup::HashTree,
+        }
+    }
+
     /// The value of `counterWatermark`, or its YANG default.
     pub fn counter_watermark_or_default(&self) -> u8 {
         match &self.counter_watermark {
@@ -1561,6 +1577,16 @@ impl rt::Validate for IpfixCacheNaturalCacheCacheLayoutCacheField {
             rt::check_choice(errors, path, "nameOrId", &present, true);
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IpfixCacheFlowLookup {
+    #[serde(rename = "tree")]
+    Tree,
+    #[serde(rename = "hash-tree")]
+    HashTree,
+    #[serde(rename = "hash")]
+    Hash,
 }
 
 /// Exporting Process of the Monitoring Device.

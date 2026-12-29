@@ -16,6 +16,7 @@ use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::ipfix_idle_templates;
+use crate::flow::FlowLookupMode;
 use crate::format::{FlowText, format_flow_fields};
 use crate::packet_parser::ParsedPacket;
 
@@ -63,6 +64,11 @@ impl LayoutRun {
             )?,
             clock: LayoutClock::new(),
         })
+    }
+
+    /// `--flow-lookup`, or `flowLookup` of the Cache.
+    pub fn set_flow_lookup(&mut self, mode: FlowLookupMode) {
+        self.table.set_flow_lookup(mode);
     }
 
     /// Sets the interface index for `ingressInterface` (10) and `egressInterface` (14).

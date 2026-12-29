@@ -6,7 +6,7 @@
 //! What the file says wins over the command line, with a warning.  What the file does not say
 //! is left to the command line.
 
-use super::generated::{Direction, Ipfix, IpfixCache, IpfixExportingProcess};
+use super::generated::{Direction, Ipfix, IpfixCacheFlowLookup, IpfixCache, IpfixExportingProcess};
 use super::pipeline;
 use crate::cache::layout::compile::{Layout, compile_cache};
 use crate::opts::RsoftflowdArgs;
@@ -190,7 +190,6 @@ pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>
         ("track_level", "-T"),
         ("bidirection", "-b"),
         ("time_format", "-A"),
-        ("flow_lookup", "--flow-lookup"),
     ] {
         if given(id) {
             warnings.push(format!("{option} is ignored with a cacheLayout"));
@@ -363,6 +362,16 @@ fn apply_cache(
     warnings: &mut Warnings,
     errors: &mut Vec<String>,
 ) {
+    if let Some(lookup) = &cache.flow_lookup {
+        warnings.overrides(args, "flow_lookup", "--flow-lookup");
+        args.flow_lookup = match lookup {
+            IpfixCacheFlowLookup::Tree => "tree",
+            IpfixCacheFlowLookup::HashTree => "hash-tree",
+            IpfixCacheFlowLookup::Hash => "hash",
+        }
+        .to_string();
+    }
+
     // A timeoutCache expires flows by time only; a naturalCache also at the end of a TCP
     // connection, which is what tcp.rst and tcp.fin of -t do.
     let (max_flows, active, idle, natural) = if let Some(c) = &cache.timeout_cache {
@@ -531,6 +540,20 @@ mod tests {
     }
 
     #[test]
+    fn flow_lookup_of_the_cache_is_the_one_of_the_table() {
+        let text = WITH_LAYOUT.replacen(
+            r#""timeoutCache""#,
+            r#""flowLookup": "hash", "timeoutCache""#,
+            1,
+        );
+        assert_ne!(text, WITH_LAYOUT);
+        let config: Ipfix = serde_json::from_str(&text).unwrap();
+        let mut args = RsoftflowdArgs::try_parse_from(["rsoftflowd"]).unwrap();
+        apply(&config, &mut args).unwrap();
+        assert_eq!(args.flow_lookup, "hash");
+    }
+
+    #[test]
     fn the_options_that_a_cache_layout_does_not_use_are_warned_about_when_given() {
         let warnings = layout_check(
             WITH_LAYOUT,
@@ -542,8 +565,7 @@ mod tests {
             [
                 "-T is ignored with a cacheLayout",
                 "-b is ignored with a cacheLayout",
-                "-A is ignored with a cacheLayout",
-                "--flow-lookup is ignored with a cacheLayout"
+                "-A is ignored with a cacheLayout"
             ]
         );
     }
