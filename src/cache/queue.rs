@@ -121,7 +121,8 @@ impl<K> Default for ExpiryQueue<K> {
     }
 }
 
-#[cfg(test)]
+// These tests compare with the fixed flow table.
+#[cfg(all(test, feature = "softflowd_compat"))]
 mod tests {
     use std::sync::Arc;
 

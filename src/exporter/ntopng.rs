@@ -3,9 +3,13 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 use crate::cache::layout::table::LayoutFlow;
-use crate::common::{Flow, FlowTrackParameters, TrackLevel};
+#[cfg(feature = "softflowd_compat")]
+use crate::common::Flow;
+use crate::common::{FlowTrackParameters, TrackLevel};
+#[cfg(feature = "softflowd_compat")]
+use crate::exporter::SendParameter;
 use crate::exporter::record::FlowRecord;
-use crate::exporter::{ExportSocket, NetflowTarget, SendParameter};
+use crate::exporter::{ExportSocket, NetflowTarget};
 use std::net::IpAddr;
 
 const NTOPNG_MSG_VERSION: u8 = 4;
@@ -208,6 +212,7 @@ fn send_ntopng_message(
 }
 
 /// The record of a flow of the fixed flow table.
+#[cfg(feature = "softflowd_compat")]
 fn record(flow: &Flow) -> FlowRecord {
     FlowRecord {
         af: flow.key.af,
@@ -261,6 +266,7 @@ pub fn send_layout_ntopng(
     packets
 }
 
+#[cfg(feature = "softflowd_compat")]
 pub fn send_ntopng(sp: &mut SendParameter) -> i32 {
     let records: Vec<FlowRecord> = sp.flows.iter().map(|flow| record(flow)).collect();
     send_records(sp.param.track_level, &records, sp.target, sp.param)

@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 mod common;
+#[cfg(feature = "softflowd_compat")]
 use common::make_dummy_flow;
 
 use rsoftflowd::common::{
@@ -21,7 +22,9 @@ use rsoftflowd::common::{
     FlowTrackParameters, FlowTracker, TimeVal, TrackLevel,
 };
 use rsoftflowd::control::{ControlCommand, start_control_server};
-use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
+use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::exporter::{SendParameter, send_flows};
 use rsoftflowd::packet_parser::parse_packet;
 
 // The PSAMP exporter keeps its sequence number and template counter in statics of the process.
@@ -172,6 +175,7 @@ fn test_pcap_file_reading() {
 // -------------------------------------------------------------
 // Test 3: Exporter versions packet frame generation
 // -------------------------------------------------------------
+#[cfg(feature = "softflowd_compat")]
 fn test_exporter_version(version: u16) -> Vec<u8> {
     // Bind receiver UDP socket
     let recv_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind UDP receiver socket");
@@ -231,6 +235,7 @@ fn test_exporter_version(version: u16) -> Vec<u8> {
     buf[..received_len].to_vec()
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_exporter_netflow_v1() {
     let packet = test_exporter_version(1);
@@ -241,6 +246,7 @@ fn test_exporter_netflow_v1() {
     assert!(count > 0);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_exporter_netflow_v5() {
     let packet = test_exporter_version(5);
@@ -679,6 +685,7 @@ fn test_packet_counters() {
     assert!(stats.contains("Packets processed: 5"));
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_process_raw_packet_non_ip_and_too_short() {
     let mut tracker = FlowTracker::new(100);
@@ -759,6 +766,7 @@ fn test_cli_error_exits_1() {
 // -------------------------------------------------------------
 // Test: NetFlow v5 flow sequence numbers
 // -------------------------------------------------------------
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_exporter_netflow_v5_sequence_numbers() {
     let recv_socket = UdpSocket::bind("127.0.0.1:0").expect("Failed to bind UDP receiver socket");
@@ -900,6 +908,7 @@ fn test_track_level_names() {
     assert_eq!(TrackLevel::from_name("bogus"), None);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[cfg(feature = "ntopng")]
 #[test]
 fn test_ntopng_exporter() {

@@ -10,6 +10,7 @@
 use crate::common::{FlowTrackParameters, TrackLevel};
 use crate::exporter::SendParameter;
 use crate::exporter::export::*;
+use crate::exporter::export_common::write_exporter_address;
 use crate::exporter::export_common::{
     IPFIX_OPTION_TEMPLATE_SET_ID, IPFIX_SOFTFLOWD_ICMPV4_TEMPLATE_ID,
     IPFIX_SOFTFLOWD_ICMPV6_TEMPLATE_ID, IPFIX_SOFTFLOWD_OPTION_TEMPLATE_ID,

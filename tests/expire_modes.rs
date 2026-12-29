@@ -4,6 +4,9 @@
 //! The modes of `scan_expiries()` (D24): normal, all and forced, as the
 //! CE_EXPIRE_NORMAL, CE_EXPIRE_ALL and CE_EXPIRE_FORCED of the C version.
 
+// These tests use the fixed flow table.
+#![cfg(feature = "softflowd_compat")]
+
 mod common;
 
 use rsoftflowd::common::{ExpiryKey, FlowTracker, TimeVal};

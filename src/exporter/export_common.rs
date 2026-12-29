@@ -2,6 +2,8 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 use crate::common::{Flow, FlowTrackParameters, TimeVal};
+use std::net::IpAddr;
+use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -292,6 +294,22 @@ pub fn interface_name_field(name: &str) -> [u8; INTERFACE_NAME_FIELD_LEN] {
 pub use crate::compat::export_ipfix::{
     send_idle_templates, send_ipfix, send_ipfix_bi, send_ipfix_flows, send_netflow_v9,
 };
+
+/// Writes the address of `-e` for a field of `length` octets (4: IPv4, 16: IPv6): the first address
+/// of the list with that family, as the loop of `enc_exporterAddress()` in C.  The field is zero
+/// when there is none.
+///
+/// Original: export.c (`enc_exporterAddress()`, `enc_originalExporterAddress()`)
+pub(crate) fn write_exporter_address(addrs: &[SocketAddr], dst: &mut [u8], length: usize) {
+    dst[..length].fill(0);
+    for addr in addrs {
+        match addr.ip() {
+            IpAddr::V4(v4) if length == 4 => return dst[..4].copy_from_slice(&v4.octets()),
+            IpAddr::V6(v6) if length == 16 => return dst[..16].copy_from_slice(&v6.octets()),
+            _ => {}
+        }
+    }
+}
 
 #[cfg(test)]
 mod interface_name_tests {

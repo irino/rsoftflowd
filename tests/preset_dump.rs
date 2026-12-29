@@ -3,6 +3,9 @@
 
 //! `dump-flows` of the preset Cache Layout writes what the fixed flow table writes.
 
+// These tests use the fixed flow table.
+#![cfg(feature = "softflowd_compat")]
+
 use rsoftflowd::cache::layout::preset::PresetOptions;
 use rsoftflowd::cache::layout::run::LayoutRun;
 use rsoftflowd::capture::process_parsed_packet;

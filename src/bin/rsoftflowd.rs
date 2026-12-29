@@ -925,7 +925,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
 }
 
-#[cfg(test)]
+// These tests compare with the fixed flow table.
+#[cfg(all(test, feature = "softflowd_compat"))]
 mod tests {
     use super::*;
     use rsoftflowd::common::{

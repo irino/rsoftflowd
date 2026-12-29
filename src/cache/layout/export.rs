@@ -15,7 +15,7 @@ use crate::cache::layout::pairs::counterpart;
 use crate::cache::layout::table::{LayoutFlow, firsts, largest};
 use crate::common::{FlowTrackParameters, TrackLevel};
 use crate::exporter::NetflowTarget;
-use crate::exporter::export::write_exporter_address;
+use crate::exporter::export_common::write_exporter_address;
 use crate::exporter::export_common::{
     IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, IPFIX_OPTION_TEMPLATE_SET_ID,
     IPFIX_TEMPLATE_SET_ID, NETFLOW9_OPTION_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID,

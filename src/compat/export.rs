@@ -6,10 +6,11 @@
 
 use crate::common::Flow;
 use crate::exporter::SendParameter;
+use crate::exporter::export_common::write_exporter_address;
 use crate::exporter::export_common::{
     conv_unix_to_ntp, interface_name_field, ipfix_flow_direction,
 };
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 
 pub struct ExportCtx<'a> {
     pub sp: &'a SendParameter<'a>,
@@ -252,22 +253,6 @@ pub(crate) fn enc_selectorAlgorithm(dst: &mut [u8], length: usize, _ctx: &Export
 
 pub(crate) fn enc_samplingAlgorithm(dst: &mut [u8], _length: usize, _ctx: &ExportCtx) {
     dst[0] = 1; // deterministic
-}
-
-/// Writes the address of `-e` for a field of `length` octets (4: IPv4, 16: IPv6): the first address
-/// of the list with that family, as the loop of `enc_exporterAddress()` in C.  The field is zero
-/// when there is none.
-///
-/// Original: export.c (`enc_exporterAddress()`, `enc_originalExporterAddress()`)
-pub(crate) fn write_exporter_address(addrs: &[SocketAddr], dst: &mut [u8], length: usize) {
-    dst[..length].fill(0);
-    for addr in addrs {
-        match addr.ip() {
-            IpAddr::V4(v4) if length == 4 => return dst[..4].copy_from_slice(&v4.octets()),
-            IpAddr::V6(v6) if length == 16 => return dst[..16].copy_from_slice(&v6.octets()),
-            _ => {}
-        }
-    }
 }
 
 pub(crate) fn enc_exporterAddress(dst: &mut [u8], length: usize, ctx: &ExportCtx) {
