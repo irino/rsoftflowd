@@ -308,9 +308,15 @@ fn psamp_frame(record: &CollectorRecord) -> Option<PsampFrame> {
             {
                 // The NTP time as C reads it back (conv_ntp_to_unix()): the seconds are
                 // 32 bits wide, and the fraction is cut, not rounded.
+                // observationTimeMicroseconds: the low 11 bits of the fraction are ignored
+                // (RFC 7011 section 6.1.9).
+                let mut fraction = value as u32;
+                if field.field_type == IE_OBSERVATION_TIME_MICROSECONDS {
+                    fraction &= !0x7ff;
+                }
                 timestamp = TimeVal {
                     tv_sec: ((value >> 32) as u32).wrapping_sub(0x83AA_7E80) as i64,
-                    tv_usec: (f64::from(value as u32) * 1.0e6 / 4_294_967_296.0) as i32,
+                    tv_usec: (f64::from(fraction) * 1.0e6 / 4_294_967_296.0) as i32,
                 };
             }
             _ => {}
@@ -449,6 +455,16 @@ mod tests {
                 data: vec![0xab; 6],
             }]
         );
+    }
+
+    #[test]
+    fn the_low_bits_of_a_time_in_microseconds_are_ignored() {
+        let mut receiver = PsampReceiver::new();
+        receiver.receive(&template(), from(1000));
+        // 4295 is just above 1 us, and 4096, what is left without the low bits, is below.
+        let datagram = data(1_700_000_000, 4295, 8);
+        let frames = receiver.receive(&datagram, from(1000)).frames;
+        assert_eq!(frames[0].timestamp.tv_usec, 0);
     }
 
     #[test]
