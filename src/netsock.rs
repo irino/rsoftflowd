@@ -188,11 +188,12 @@ fn connsock(
 /// As C does, a failure is written and the program exits with 1.
 ///
 /// Original: netsock.c (`recvsock()`)
-pub fn recvsock(port: u16) -> UdpSocket {
+pub fn recvsock(port: u16, buffer_size: Option<u32>) -> UdpSocket {
+    let buffer_size = buffer_size.map_or(4 << 20, |size| size as usize);
     match UdpSocket::bind(("0.0.0.0", port)) {
         Ok(socket) => {
             // Room for a burst, as for --collector; the kernel limits it to net.core.rmem_max.
-            let _ = SockRef::from(&socket).set_recv_buffer_size(4 << 20);
+            let _ = SockRef::from(&socket).set_recv_buffer_size(buffer_size);
             socket
         }
         Err(e) => {
@@ -289,7 +290,7 @@ mod tests {
 
     #[test]
     fn the_psamp_socket_holds_a_burst() {
-        let receiver = recvsock(0);
+        let receiver = recvsock(0, None);
         let to = (
             std::net::Ipv4Addr::LOCALHOST,
             receiver.local_addr().unwrap().port(),

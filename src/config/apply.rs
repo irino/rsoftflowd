@@ -25,6 +25,46 @@ impl Warnings {
     }
 }
 
+/// The UDP collector of a Collecting Process is the input of -R.
+fn apply_collector(
+    config: &Ipfix,
+    args: &mut RsoftflowdArgs,
+    warnings: &mut Warnings,
+    errors: &mut Vec<String>,
+) {
+    if config.collecting_process.is_empty() {
+        return;
+    }
+    let collectors: Vec<_> = config
+        .collecting_process
+        .iter()
+        .flat_map(|process| &process.udp_collector)
+        .collect();
+    let [collector] = collectors[..] else {
+        errors.push("collectingProcess: exactly one udpCollector is supported".to_string());
+        return;
+    };
+    if config
+        .observation_point
+        .iter()
+        .any(|point| point.offline_file.is_some() || !point.if_name.is_empty())
+    {
+        errors.push(
+            "collectingProcess: the observationPoint cannot have ifName or offlineFile too"
+                .to_string(),
+        );
+        return;
+    }
+    warnings.overrides(args, "interface", "-i");
+    warnings.overrides(args, "pcap_file", "-r");
+    warnings.overrides(args, "recv_port", "-R");
+    args.interface = None;
+    args.pcap_file = None;
+    // The port of IPFIX when localPort is not given (RFC 6728).
+    args.recv_port = Some(collector.local_port.unwrap_or(4739));
+    args.recv_buffer_size = Some(collector.receive_buffer_size_or_default());
+}
+
 /// Changes `args` as the Observation Point of `config` says.  `resolve()` has checked that
 /// there is exactly one.
 pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, Vec<String>> {
@@ -69,6 +109,7 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
             );
         }
     }
+    apply_collector(config, args, &mut warnings, &mut errors);
     let path = pipeline::resolve(config)?;
     for cache in &config.cache {
         if cache.name.as_ref() == Some(&path.cache) {

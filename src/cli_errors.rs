@@ -428,7 +428,9 @@ pub fn validate_options(args: &RsoftflowdArgs) -> Option<UdpSocket> {
             }
         }
     }
-    let rsock = args.recv_port.map(recvsock);
+    let rsock = args
+        .recv_port
+        .map(|port| recvsock(port, args.recv_buffer_size));
     // C looks for the source after the options, so the errors of the options come first.
     if args.interface.is_none() && args.pcap_file.is_none() && rsock.is_none() {
         die_usage("-i, -r or -R option not specified.\n");

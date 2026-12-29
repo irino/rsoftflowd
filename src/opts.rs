@@ -311,6 +311,9 @@ pub struct RsoftflowdArgs {
         help = "Specify port number for PSAMP receive mode"
     )]
     pub recv_port: Option<u16>,
+    /// `receiveBufferSize` of the configuration file, for the socket of -R.
+    #[arg(skip)]
+    pub recv_buffer_size: Option<u32>,
 
     /// Enable multithread
     #[arg(

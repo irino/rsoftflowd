@@ -465,3 +465,36 @@ fn a_counter_watermark_outside_1_to_100_is_refused() {
         assert!(text.contains("1..100"), "{text}");
     }
 }
+
+/// `GOOD` with a Collecting Process whose UDP collector has `leaves`.
+fn with_collector(leaves: &str) -> String {
+    GOOD.replacen(
+        r#""selectionProcess": [
+    {"name""#,
+        &format!(
+            r#""collectingProcess": [{{"name": "In", "udpCollector": [{{"name": "Psamp"{leaves}}}]}}],
+  "selectionProcess": [
+    {{"name""#
+        ),
+        1,
+    )
+}
+
+#[test]
+fn a_udp_collector_is_the_input_of_psamp() {
+    // The port is taken, so that the run ends at the bind of -R.
+    let taken = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let text = with_collector(&format!(
+        r#", "localPort": {port}, "receiveBufferSize": 8192"#
+    ));
+    assert_ne!(text, GOOD);
+    let file = ConfigFile::new("udp-collector", &text);
+    let out = run(&["--config", &file.path()]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stderr(&out);
+    assert!(
+        text.contains(&format!("bind to UDP port {port} failed")),
+        "{text}"
+    );
+}

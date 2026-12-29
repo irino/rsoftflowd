@@ -21,7 +21,8 @@ module rsoftflowd {
 
   revision "2026-12-29" {
     description
-      "Add the leaf counterWatermark of the Cache.";
+      "Add the leaf counterWatermark of the Cache, and the UDP collector
+       of -R with its leaf receiveBufferSize.";
   }
 
   revision "2026-12-20" {
@@ -183,9 +184,81 @@ module rsoftflowd {
   // The paths have the choice and the case of ietf-ipfix-psamp (the case of a
   // container that is written in a choice has the name of the container).
 
-  deviation "/ipfix:ipfix/ipfix:collectingProcess" {
-    description "rsoftflowd does not collect.";
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:sctpCollector" {
+    description "Only the UDP collector of -R is supported.";
     deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:tcpCollector" {
+    description "Only the UDP collector of -R is supported.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:fileReader" {
+    description "Only the UDP collector of -R is supported.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:exportingProcess" {
+    description "Only the UDP collector of -R is supported.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:localIPAddress" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:templateLifeTime" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:optionsTemplateLifeTime" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:templateLifePacket" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:optionsTemplateLifePacket" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:transportLayerSecurity" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  deviation "/ipfix:ipfix/ipfix:collectingProcess/"
+          + "ipfix:udpCollector/ipfix:transportSession" {
+    description "Not supported for the UDP collector of -R.";
+    deviate not-supported;
+  }
+
+  augment "/ipfix:ipfix/ipfix:collectingProcess/ipfix:udpCollector" {
+    leaf receiveBufferSize {
+      type uint32;
+      units "bytes";
+      default 4194304;
+      description
+        "The receive buffer (SO_RCVBUF) asked for the socket.  The
+         kernel limits it, on Linux to net.core.rmem_max.";
+    }
   }
 
   deviation "/ipfix:ipfix/ipfix:observationPoint/ipfix:ifIndex" {

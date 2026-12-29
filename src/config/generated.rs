@@ -14,6 +14,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ipfix {
+    /// Collecting Process of the Monitoring Device.
+    #[serde(
+        rename = "collectingProcess",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub collecting_process: Vec<IpfixCollectingProcess>,
     /// Observation Point of the Monitoring Device.
     #[serde(
         rename = "observationPoint",
@@ -42,6 +49,17 @@ pub struct Ipfix {
 
 impl rt::Validate for Ipfix {
     fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        rt::check_unique(
+            errors,
+            &rt::join(path, "collectingProcess"),
+            self.collecting_process.iter().map(|i| i.item_label()),
+        );
+        for (i, v) in self.collecting_process.iter().enumerate() {
+            v.validate_into(
+                &rt::item_path(path, "collectingProcess", v.item_label(), i),
+                errors,
+            );
+        }
         rt::check_unique(
             errors,
             &rt::join(path, "observationPoint"),
@@ -142,6 +160,118 @@ impl rt::Validate for Ipfix {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Collecting Process of the Monitoring Device.
+/// YANG list key: name
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpfixCollectingProcess {
+    /// Key of this list.
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// List of UDP receivers (sockets) on which the
+    /// Collecting Process receives IPFIX Messages.
+    #[serde(
+        rename = "udpCollector",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub udp_collector: Vec<IpfixCollectingProcessUdpCollector>,
+}
+
+impl rt::Validate for IpfixCollectingProcess {
+    fn item_label(&self) -> Option<String> {
+        self.name.as_ref().map(|v| rt::key_part("name", v))
+    }
+
+    fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        if self.name.is_none() {
+            rt::missing(errors, &rt::join(path, "name"));
+        }
+        if let Some(v) = &self.name {
+            let leaf_path = rt::join(path, "name");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
+            rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
+        }
+        rt::check_unique(
+            errors,
+            &rt::join(path, "udpCollector"),
+            self.udp_collector.iter().map(|i| i.item_label()),
+        );
+        for (i, v) in self.udp_collector.iter().enumerate() {
+            v.validate_into(
+                &rt::item_path(path, "udpCollector", v.item_label(), i),
+                errors,
+            );
+        }
+    }
+}
+
+/// List of UDP receivers (sockets) on which the
+/// Collecting Process receives IPFIX Messages.
+/// YANG list key: name
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpfixCollectingProcessUdpCollector {
+    /// Key of this list.
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// If not configured, the Monitoring Device uses the
+    /// default port number for IPFIX, which is 4739 without
+    /// TLS or DTLS and 4740 if TLS or DTLS is activated.
+    #[serde(rename = "localPort", skip_serializing_if = "Option::is_none")]
+    pub local_port: Option<u16>,
+    /// The receive buffer (SO_RCVBUF) asked for the socket.  The
+    /// kernel limits it, on Linux to net.core.rmem_max.
+    #[serde(
+        rename(
+            serialize = "rsoftflowd:receiveBufferSize",
+            deserialize = "receiveBufferSize"
+        ),
+        alias = "rsoftflowd:receiveBufferSize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub receive_buffer_size: Option<u32>,
+}
+
+impl IpfixCollectingProcessUdpCollector {
+    /// The value of `receiveBufferSize`, or its YANG default.
+    pub fn receive_buffer_size_or_default(&self) -> u32 {
+        match &self.receive_buffer_size {
+            Some(v) => *v,
+            None => 4194304,
+        }
+    }
+}
+
+impl rt::Validate for IpfixCollectingProcessUdpCollector {
+    fn item_label(&self) -> Option<String> {
+        self.name.as_ref().map(|v| rt::key_part("name", v))
+    }
+
+    fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        if self.name.is_none() {
+            rt::missing(errors, &rt::join(path, "name"));
+        }
+        if let Some(v) = &self.name {
+            let leaf_path = rt::join(path, "name");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
+            rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
         }
     }
 }
