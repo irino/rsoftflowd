@@ -280,6 +280,18 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
         }
     }
 
+    // Without a source or destination key the two directions of a flow cannot be told apart
+    // (RFC 5103 section 4).
+    if fields.iter().any(|f| f.reverse)
+        && !fields.iter().any(|f| f.key && pair_of(f.ie.id).is_some())
+    {
+        errors.push(
+            "a cacheLayout with a Reverse Information Element needs a source or destination \
+             flow key"
+                .to_string(),
+        );
+    }
+
     if mode == TableMode::Bi {
         for field in fields.iter().filter(|f| f.key) {
             let id = field.ie.id;
@@ -599,6 +611,18 @@ mod tests {
     }
 
     #[test]
+    fn a_reverse_element_needs_a_direction_key() {
+        let specs = [
+            field("a", "protocolIdentifier", true),
+            reverse("b", "octetDeltaCount"),
+        ];
+        for mode in [TableMode::Uni, TableMode::Bi] {
+            let errors = compile(&specs, mode).expect_err("no direction key");
+            assert!(errors.iter().any(|e| e.contains("source or destination")));
+        }
+    }
+
+    #[test]
     fn a_reverse_element_makes_a_bidirectional_layout() {
         let layout = compile_by_reverse(&biflow()).unwrap();
         assert_eq!(layout.mode, TableMode::Bi);
@@ -693,6 +717,8 @@ mod tests {
         let specs = [
             field("a", "octetDeltaCount", false),
             reverse("r", "octetDeltaCount"),
+            field("s", "sourceTransportPort", true),
+            field("d", "destinationTransportPort", true),
         ];
         let layout = compile(&specs, TableMode::Uni).unwrap();
         assert_eq!(layout.warnings.len(), 1);
