@@ -4,6 +4,9 @@
 //! `--config` reads and checks a goflowd configuration file.  It is not in the C version, and the
 //! settings in the file other than the Selection Process are not used yet.
 
+#[path = "common/zmtp.rs"]
+mod zmtp;
+
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -655,13 +658,8 @@ fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
         ),
         ("ntopng-preset-default", false, r#""ipfixVersion": 0"#),
     ] {
-        let context = zmq::Context::new();
-        let receiver = context.socket(zmq::SUB).unwrap();
-        receiver.bind("tcp://127.0.0.1:0").unwrap();
-        receiver.set_subscribe(b"flow").unwrap();
-        receiver.set_rcvtimeo(1000).unwrap();
-        let endpoint = receiver.get_last_endpoint().unwrap().unwrap();
-        let port: u16 = endpoint.rsplit(':').next().unwrap().parse().unwrap();
+        let receiver = zmtp::Subscriber::bind(0, b"flow");
+        let port = receiver.port();
 
         let mut text = GOOD.replacen("2055}", &format!("{port}, {extra}}}"), 1);
         text = text.replacen(
@@ -708,10 +706,10 @@ fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
                 }
                 line.clear();
             }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            // The subscriber takes up the connection, and subscribes, only when it is used.
-            let _ = receiver.recv_multipart(zmq::DONTWAIT);
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(
+                receiver.wait_subscribed(),
+                "{name}: no subscriber connection"
+            );
             // Keep draining stderr in the background so the child never blocks on pipe writes.
             std::thread::spawn(move || {
                 let mut rest = String::new();
@@ -722,22 +720,13 @@ fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
             stdin.flush().unwrap();
         }
 
-        let mut parts = Err(zmq::Error::EAGAIN);
-        for _ in 0..5 {
-            parts = receiver.recv_multipart(0);
-            if parts.is_ok() {
-                break;
-            }
-        }
+        let parts = receiver.recv(std::time::Duration::from_secs(5));
         let parts = match parts {
-            Ok(p) => p,
-            Err(e) => {
+            Some(p) => p,
+            None => {
                 let _ = child.kill();
                 let out = child.wait_with_output().unwrap();
-                panic!(
-                    "{name}: no ZMQ message received ({e}); stderr: {}",
-                    stderr(&out)
-                );
+                panic!("{name}: no ZMQ message received; stderr: {}", stderr(&out));
             }
         };
         drop(stdin);

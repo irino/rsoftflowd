@@ -28,8 +28,7 @@ NetFlow コレクタが必要なら、関連プロジェクト "flowd"
 
 Rust の版は `rust-toolchain.toml` で固定しています。このディレクトリで最初に `cargo` を
 実行すると rustup が入れます。最低版は Rust 1.89 です。libpcap
-(`libpcap-dev`) も必要です。`cargo test` には、ntopng のテストが受信に使う libzmq を
-ビルドするための C++ コンパイラ(`g++`)も必要です。
+(`libpcap-dev`) も必要です。
 
 ```sh
 cd rust

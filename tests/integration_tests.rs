@@ -14,6 +14,9 @@ use std::time::Duration;
 
 mod common;
 #[cfg(feature = "softflowd_compat")]
+#[path = "common/zmtp.rs"]
+mod zmtp;
+#[cfg(feature = "softflowd_compat")]
 use common::make_dummy_flow;
 
 #[cfg(feature = "softflowd_compat")]
@@ -918,19 +921,11 @@ fn test_track_level_names() {
 #[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_ntopng_exporter() {
-    let sub_socket = zmq::Context::new().socket(zmq::SUB).unwrap();
-    sub_socket.bind("tcp://127.0.0.1:0").unwrap();
-    let endpoint = sub_socket.get_last_endpoint().unwrap().unwrap();
+    let receiver = zmtp::Subscriber::bind(0, b"flow");
+    let endpoint = receiver.endpoint();
     let host_port = endpoint.strip_prefix("tcp://").unwrap();
-    sub_socket.set_subscribe(b"flow").unwrap();
-    sub_socket.set_rcvtimeo(5000).unwrap();
-
     let publisher = rsoftflowd::exporter::zmq_pub::ZmqPublisher::connect(&endpoint).unwrap();
-    // The subscriber sends its subscription when it takes up the connection; wait for it.
-    for _ in 0..2 {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        let _ = sub_socket.recv_bytes(zmq::DONTWAIT);
-    }
+    assert!(receiver.wait_subscribed());
 
     let target = NetflowTarget {
         destinations: vec![Destination {
@@ -955,15 +950,13 @@ fn test_ntopng_exporter() {
     let count = rsoftflowd::exporter::send_flows(sp);
     assert!(count > 0);
 
-    let mut msg_header = zmq::Message::new();
-    sub_socket.recv(&mut msg_header, 0).unwrap();
+    let parts = receiver.recv(Duration::from_secs(5)).expect("no message");
+    let (msg_header, msg_payload) = (&parts[0], &parts[1]);
     assert_eq!(msg_header.len(), 36);
     assert_eq!(&msg_header[0..4], b"flow");
     assert_eq!(msg_header[16], 4);
     assert_eq!(msg_header[17], 2);
 
-    let mut msg_payload = zmq::Message::new();
-    sub_socket.recv(&mut msg_payload, 0).unwrap();
     assert!(msg_payload.len() > 2);
     assert_eq!(msg_payload[0], 1);
     assert_eq!(msg_payload[1], 1);

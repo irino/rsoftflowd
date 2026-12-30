@@ -7,6 +7,9 @@
 // These tests use the fixed flow table and the ntopng exporter.
 #![cfg(feature = "softflowd_compat")]
 
+#[path = "common/zmtp.rs"]
+mod zmtp;
+
 use rsoftflowd::cache::layout::preset::PresetOptions;
 use rsoftflowd::cache::layout::run::LayoutRun;
 use rsoftflowd::capture::{RawPacket, flow_cb, layout_cb};
@@ -39,18 +42,10 @@ fn frame(v6: bool, reverse: bool, vlan: u16) -> Vec<u8> {
 
 /// The records of the TLV messages for `frames`, sorted.
 fn export(level: TrackLevel, frames: &[Vec<u8>], layout_path: bool) -> Vec<Vec<u8>> {
-    let context = zmq::Context::new();
-    let receiver = context.socket(zmq::SUB).unwrap();
-    receiver.bind("tcp://127.0.0.1:*").unwrap();
-    receiver.set_subscribe(b"flow").unwrap();
-    receiver.set_rcvtimeo(500).unwrap();
-    let endpoint = receiver.get_last_endpoint().unwrap().unwrap();
+    let receiver = zmtp::Subscriber::bind(0, b"flow");
+    let endpoint = receiver.endpoint();
     let publisher = ZmqPublisher::connect(&endpoint).unwrap();
-    // The subscriber takes up the connection, and subscribes, only when it is used.
-    for _ in 0..2 {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(receiver.recv_bytes(zmq::DONTWAIT).is_err());
-    }
+    assert!(receiver.wait_subscribed());
     let targets = NetflowTarget {
         destinations: vec![Destination {
             socket: ExportSocket::Zmq(publisher),
@@ -103,7 +98,7 @@ fn export(level: TrackLevel, frames: &[Vec<u8>], layout_path: bool) -> Vec<Vec<u
     }
 
     let mut records = Vec::new();
-    while let Ok(parts) = receiver.recv_multipart(0) {
+    while let Some(parts) = receiver.recv(std::time::Duration::from_millis(500)) {
         // After the version and the format, each record ends with the octet 1.
         let mut rest = &parts[1][2..];
         let mut record = Vec::new();

@@ -29,8 +29,7 @@ works with rsoftflowd.
 
 The version of Rust is pinned in `rust-toolchain.toml`; rustup installs it at
 the first `cargo` run in this directory. The minimum is Rust 1.89. libpcap
-(`libpcap-dev`) is needed. `cargo test` also needs a C++ compiler (`g++`), to build the
-libzmq that the ntopng tests receive with.
+(`libpcap-dev`) is needed.
 
 ```sh
 cd rust

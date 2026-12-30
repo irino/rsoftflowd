@@ -124,25 +124,27 @@ async fn run(endpoint: String, mut receiver: mpsc::Receiver<Frames>) {
     }
 }
 
+/// The subscriber of the tests, which the integration tests use too.
+#[cfg(test)]
+#[path = "../../tests/common/zmtp.rs"]
+mod zmtp;
+
 #[cfg(test)]
 mod tests {
     use super::ZmqPublisher;
+    use super::zmtp::Subscriber;
     use std::time::Duration;
 
-    /// A libzmq subscriber on `endpoint` receives what is sent after it has subscribed.
-    fn receives(publisher: &ZmqPublisher, context: &zmq::Context, endpoint: &str) {
-        let receiver = context.socket(zmq::SUB).unwrap();
-        receiver.set_subscribe(b"flow").unwrap();
-        receiver.set_rcvtimeo(200).unwrap();
-        receiver.bind(endpoint).unwrap();
+    fn receives(publisher: &ZmqPublisher, receiver: &Subscriber) {
+        assert!(receiver.wait_subscribed(), "no connection");
         for _ in 0..50 {
             publisher.send(b"flow".to_vec(), b"data".to_vec()).unwrap();
-            if let Ok(parts) = receiver.recv_multipart(0) {
+            if let Some(parts) = receiver.recv(Duration::from_millis(200)) {
                 assert_eq!(parts, [b"flow".to_vec(), b"data".to_vec()]);
                 return;
             }
         }
-        panic!("nothing received on {endpoint}");
+        panic!("nothing received");
     }
 
     #[test]
@@ -152,14 +154,27 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let endpoint = format!("tcp://127.0.0.1:{port}");
         // Nobody listens yet.
-        let publisher = ZmqPublisher::connect(&endpoint).unwrap();
+        let publisher = ZmqPublisher::connect(&format!("tcp://127.0.0.1:{port}")).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         for _ in 0..2 {
-            // The context ends with its sockets, which frees the port.
-            receives(&publisher, &zmq::Context::new(), &endpoint);
+            receives(&publisher, &Subscriber::bind(port, b"flow"));
             std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    #[test]
+    fn a_long_message_arrives_whole() {
+        let receiver = Subscriber::bind(0, b"flow");
+        let publisher = ZmqPublisher::connect(&receiver.endpoint()).unwrap();
+        receives(&publisher, &receiver);
+        publisher.send(b"flow".to_vec(), vec![7; 70_000]).unwrap();
+        loop {
+            let parts = receiver.recv(Duration::from_secs(5)).expect("no message");
+            if parts[1] != b"data" {
+                assert_eq!(parts[1], vec![7; 70_000]);
+                break;
+            }
         }
     }
 
