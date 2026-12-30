@@ -529,7 +529,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
-| [ ] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
+| [x] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
 | [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
@@ -807,9 +807,10 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.14 WP7: `preset.rs` の YANG `default` 値化
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `_______`
 - **手順**: `src/cache/layout/preset.rs` 内のハードコード既定値を `generated.rs` の `*_or_default()` 呼び出しへ置き換える。不足する既定値は `yang/rsoftflowd.yang` に追加して `scripts/gen_config.sh` で生成する。
 - **受け入れ条件**: `preset.rs` の既定値が `generated.rs` の `*_or_default()` 経由になり、preset の出力が変更前とバイト単位で一致する。
+- **実装**: `Settings` の値は `*_or_default()` から取る。`yang/rsoftflowd.yang` への追加はない。`zero_missing_keys`（固定フローテーブルと同じ動作）とフィールド長は Preset 固有の値で、モデルの leaf ではないためコードに残す。
 
 ### 6.15 WP8: 段階 5（複数 Cache・複数 ExportingProcess: B4〜B7, E8）
 
