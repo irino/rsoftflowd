@@ -520,12 +520,12 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1e2** | `flow_lookup`（`tree`/`hash-tree`/`hash`）実装 | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
 | [x] | **WP1f1** | 本体は常に `LayoutRun` を使う | `src/bin/` || `1e8fe30` |
 | [x] | **WP1f2** | 固定フローテーブルの出力と期限切れ処理を `src/compat/` に隔離 | `src/compat/` || `420f74d` |
-| [x] | **WP1f3** | `FlowTracker` から `FlowTrackParameters` を分離 | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` | |
+| [x] | **WP1f3** | `FlowTracker` から `FlowTrackParameters` を分離 | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` || `386f01a` |
 | [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [x] | **WP4b1** | `--config` の `ipfixVersion` 1 / 5（`cacheLayout` あり・なし） | `src/config/`, `src/exporter/` || `e8c2dd7` |
-| [x] | **WP4b2** | `--config` の `extendedVersion`（ntopng） | `src/config/` || `a39f927` |
+| [x] | **WP4b2** | `--config` の `extendedVersion`（ntopng） | `src/config/` || `a39f927`, `66bc23d` |
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
@@ -782,7 +782,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 #### WP4b: `--config` で v1 / v5 / ntopng を指定する
 
-- **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[x]` / **Commit**: `e8c2dd7`, `a39f927`
+- **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[x]` / **Commit**: `e8c2dd7`, `a39f927`, `66bc23d`
 - 前提は WP1c、WP1d。
 - `ipfixVersion` が 1 / 5 なら NetFlow v1 / v5、0 で `extendedVersion` が `"ntopng"`（省略時を含む）なら ntopng を出力する。9 / 10 は現状どおり。
 - `ipfixVersion` が 0 で `extendedVersion` が未知の値、または宛先間で値が異なる場合は起動エラーにする。ntopng 出力は通常ビルドに含まれる（`ntopng` feature は廃止。`zmq-sys` が libzmq をソースからビルドするため C++ コンパイラが必要）。

@@ -515,12 +515,12 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1e2** | `flow_lookup` (`tree`/`hash-tree`/`hash`) | `src/cache/layout/`, `src/config/`, `yang/rsoftflowd.yang` || `f5b9b4d` |
 | [x] | **WP1f1** | The binary always uses a `LayoutRun` | `src/bin/` || `1e8fe30` |
 | [x] | **WP1f2** | Move the export and expiry of the fixed flow table to `src/compat/` | `src/compat/` || `420f74d` |
-| [x] | **WP1f3** | Separate `FlowTrackParameters` from `FlowTracker` | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` | |
+| [x] | **WP1f3** | Separate `FlowTrackParameters` from `FlowTracker` | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` || `386f01a` |
 | [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [x] | **WP4b1** | `ipfixVersion` 1 / 5 in `--config`, with or without `cacheLayout` | `src/config/`, `src/exporter/` || `e8c2dd7` |
-| [x] | **WP4b2** | `extendedVersion` (ntopng) in `--config` | `src/config/` || `a39f927` |
+| [x] | **WP4b2** | `extendedVersion` (ntopng) in `--config` | `src/config/` || `a39f927`, `66bc23d` |
 | [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` || `882b458` |
@@ -728,7 +728,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 #### WP4b: Select v1 / v5 / ntopng with `--config`
 
-- **Status**: WP4b1 (1 / 5) `[x]`, WP4b2 (ntopng) `[x]` / **Commit**: `e8c2dd7`, `a39f927`
+- **Status**: WP4b1 (1 / 5) `[x]`, WP4b2 (ntopng) `[x]` / **Commit**: `e8c2dd7`, `a39f927`, `66bc23d`
 - Requires WP1c and WP1d.
 - `ipfixVersion` 1 / 5 exports NetFlow v1 / v5; 0 with `extendedVersion` `"ntopng"` (also when omitted) exports ntopng. 9 / 10 are unchanged.
 - An unknown `extendedVersion` with `ipfixVersion` 0, or different values among destinations, are errors at startup. The ntopng export is part of the normal build (there is no `ntopng` feature any more; `zmq-sys` builds libzmq from source, so a C++ compiler is needed).
