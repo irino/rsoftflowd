@@ -6,7 +6,7 @@
 //! flows for the control socket and the end of the run.
 //!
 //! Original: `stats.c`.
-use crate::cache::layout::run::LayoutSummary;
+use crate::cache::run::LayoutSummary;
 use crate::common::FlowTrackParameters;
 #[cfg(feature = "softflowd_compat")]
 pub use crate::compat::stats::{

@@ -58,7 +58,7 @@ fn two_messages(version: u32) -> [Vec<u8>; 2] {
 }
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
-use rsoftflowd::cache::layout::run::LayoutRun;
+use rsoftflowd::cache::run::LayoutRun;
 use rsoftflowd::common::TimeVal;
 use rsoftflowd::expire::ExpireMode;
 use rsoftflowd::packet_parser::parse_packet;

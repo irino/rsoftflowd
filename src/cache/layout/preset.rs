@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! Builds the Cache Layout and [`LayoutEncoder`] for the preset (command-line, no `--config`)
+//! Builds the Cache Layout for the preset (command-line, no `--config`)
 //! export path, matching `build_templates()` in `src/exporter/export_template.rs`.
 
 use crate::cache::layout::compile::{
     FieldSpec, Layout, REVERSE_ENTERPRISE_NUMBER, Settings, TableMode, compile,
 };
-use crate::cache::layout::export::{LayoutEncoder, Orientation, RecordMode, TemplateIds};
 use crate::common::TrackLevel;
 use crate::config::generated::{IpfixCache, IpfixCacheTimeoutCacheCacheLayout};
 
@@ -150,42 +149,9 @@ pub fn preset_layout(options: &PresetOptions) -> Result<Layout, Vec<String>> {
     Ok(layout)
 }
 
-/// Builds the preset [`Layout`] and [`LayoutEncoder`] for `options`.
-pub fn preset_encoder(options: &PresetOptions) -> Result<(Layout, LayoutEncoder), String> {
-    let layout = preset_layout(options).map_err(|errs| errs.join("; "))?;
-    let mut encoder = LayoutEncoder::new(&layout, TemplateIds::SOFTFLOWD, options.version, true)?;
-    encoder.record_mode = if options.bi_flag && options.version == 10 {
-        RecordMode::Single
-    } else {
-        RecordMode::Split
-    };
-    encoder.orientation = Orientation::LowerSide;
-    encoder.if_index = options.if_index;
-    Ok((layout, encoder))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn preset_compiles_for_all_time_formats_and_versions() {
-        for version in [9u16, 10u16] {
-            for time_format in [0u8, b's', b'm', b'M', b'n'] {
-                for bi_flag in [false, true] {
-                    let opts = PresetOptions {
-                        version,
-                        time_format,
-                        bi_flag,
-                        ..PresetOptions::default()
-                    };
-                    let (_layout, encoder) = preset_encoder(&opts).expect("preset should build");
-                    assert_eq!(encoder.version, version);
-                    assert_eq!(encoder.option_template_id, 256);
-                }
-            }
-        }
-    }
 
     #[test]
     fn the_settings_of_the_preset_are_the_yang_defaults() {
@@ -194,30 +160,5 @@ mod tests {
         assert!(layout.ipv4_map_ipv6);
         assert!(layout.icmp_type_code_as_destination_transport_port);
         assert_eq!(layout.counter_watermark, 99);
-    }
-
-    #[test]
-    fn preset_compiles_for_track_levels_and_mpls() {
-        for track_level in [
-            TrackLevel::Full,
-            TrackLevel::FullVlan,
-            TrackLevel::FullVlanEther,
-        ] {
-            for max_num_label in [0u8, 3u8, 10u8] {
-                let opts = PresetOptions {
-                    track_level,
-                    max_num_label,
-                    bi_flag: true,
-                    version: 10,
-                    ..PresetOptions::default()
-                };
-                let (layout, encoder) = preset_encoder(&opts).expect("preset should build");
-                assert!(layout.zero_missing_keys);
-                assert!(layout.ipv4_map_ipv6);
-                assert!(layout.icmp_type_code_as_destination_transport_port);
-                assert_eq!(encoder.record_mode, RecordMode::Single);
-                assert_eq!(encoder.orientation, Orientation::LowerSide);
-            }
-        }
     }
 }

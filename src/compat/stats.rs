@@ -4,7 +4,7 @@
 
 //! The statistics of the fixed flow table.
 
-use crate::cache::layout::run::LayoutSummary;
+use crate::cache::run::LayoutSummary;
 use crate::common::{ExpiryReason, Flow, FlowLookupMode};
 use crate::compat::flow::FlowTracker;
 use crate::format::format_flow;

@@ -7,9 +7,10 @@
 #![cfg(feature = "softflowd_compat")]
 
 use byteorder::{BigEndian, ByteOrder};
-use rsoftflowd::cache::layout::preset::{PresetOptions, preset_encoder};
+use rsoftflowd::cache::layout::preset::PresetOptions;
 use rsoftflowd::cache::layout::table::LayoutFlowTable;
 use rsoftflowd::common::{Flow, FlowKey, FlowTrackParameters, TimeVal};
+use rsoftflowd::exporter::layout::preset_encoder;
 use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget, SendParameter, send_flows};
 use rsoftflowd::packet_parser::parse_packet;
 use std::net::UdpSocket;
@@ -173,7 +174,7 @@ fn preset_layout_records_byte_match_legacy() {
     let flow_refs: Vec<&_> = flows.iter().collect();
 
     let mut layout_param = FlowTrackParameters::default();
-    let mut clock = rsoftflowd::cache::layout::export::LayoutClock::new();
+    let mut clock = rsoftflowd::exporter::layout::LayoutClock::new();
     let (messages, exported) = encoder.build_packets(
         &flow_refs,
         &mut layout_param,

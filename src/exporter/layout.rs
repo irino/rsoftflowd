@@ -12,6 +12,7 @@
 use crate::cache::layout::compile::{AGGREGATES, Field, Layout, REVERSE_ENTERPRISE_NUMBER};
 use crate::cache::layout::extract::Value;
 use crate::cache::layout::pairs::counterpart;
+use crate::cache::layout::preset::{PresetOptions, preset_layout};
 use crate::cache::layout::table::{LayoutFlow, firsts, largest};
 use crate::common::{FlowTrackParameters, TrackLevel};
 use crate::exporter::NetflowTarget;
@@ -1155,12 +1156,27 @@ fn pad_and_close_set(packet: &mut Vec<u8>, set_start: usize) {
     let length = (packet.len() - set_start) as u16;
     packet[set_start + 2..set_start + 4].copy_from_slice(&length.to_be_bytes());
 }
+/// Builds the preset [`Layout`] and [`LayoutEncoder`] for `options`.
+pub fn preset_encoder(options: &PresetOptions) -> Result<(Layout, LayoutEncoder), String> {
+    let layout = preset_layout(options).map_err(|errs| errs.join("; "))?;
+    let mut encoder = LayoutEncoder::new(&layout, TemplateIds::SOFTFLOWD, options.version, true)?;
+    encoder.record_mode = if options.bi_flag && options.version == 10 {
+        RecordMode::Single
+    } else {
+        RecordMode::Split
+    };
+    encoder.orientation = Orientation::LowerSide;
+    encoder.if_index = options.if_index;
+    Ok((layout, encoder))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cache::layout::compile::{FieldSpec, compile};
     use crate::cache::layout::table::LayoutFlowTable;
     use crate::common::TimeVal;
+    use crate::common::TrackLevel;
     use crate::packet_parser::ParsedPacket;
 
     fn field(name: &str, ie_name: &str, key: bool) -> FieldSpec {
@@ -2199,5 +2215,49 @@ mod tests {
         out.clear();
         e.encode_record(flow, 1, &param(), &mut out);
         assert_eq!(out[20], 1);
+    }
+
+    #[test]
+    fn preset_compiles_for_all_time_formats_and_versions() {
+        for version in [9u16, 10u16] {
+            for time_format in [0u8, b's', b'm', b'M', b'n'] {
+                for bi_flag in [false, true] {
+                    let opts = PresetOptions {
+                        version,
+                        time_format,
+                        bi_flag,
+                        ..PresetOptions::default()
+                    };
+                    let (_layout, encoder) = preset_encoder(&opts).expect("preset should build");
+                    assert_eq!(encoder.version, version);
+                    assert_eq!(encoder.option_template_id, 256);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preset_compiles_for_track_levels_and_mpls() {
+        for track_level in [
+            TrackLevel::Full,
+            TrackLevel::FullVlan,
+            TrackLevel::FullVlanEther,
+        ] {
+            for max_num_label in [0u8, 3u8, 10u8] {
+                let opts = PresetOptions {
+                    track_level,
+                    max_num_label,
+                    bi_flag: true,
+                    version: 10,
+                    ..PresetOptions::default()
+                };
+                let (layout, encoder) = preset_encoder(&opts).expect("preset should build");
+                assert!(layout.zero_missing_keys);
+                assert!(layout.ipv4_map_ipv6);
+                assert!(layout.icmp_type_code_as_destination_transport_port);
+                assert_eq!(encoder.record_mode, RecordMode::Single);
+                assert_eq!(encoder.orientation, Orientation::LowerSide);
+            }
+        }
     }
 }

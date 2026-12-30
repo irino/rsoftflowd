@@ -23,7 +23,7 @@ use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
 use rsoftflowd::exporter::{SendParameter, send_flows};
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
-use rsoftflowd::cache::layout::run::LayoutRun;
+use rsoftflowd::cache::run::LayoutRun;
 use rsoftflowd::expire::ExpireMode;
 use rsoftflowd::packet_parser::parse_packet;
 

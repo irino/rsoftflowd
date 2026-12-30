@@ -9,14 +9,15 @@
 //! `FlowTrackParameters`, and exporting them.
 
 use crate::cache::layout::compile::Layout;
-use crate::cache::layout::export::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
-use crate::cache::layout::preset::{PresetOptions, preset_encoder, preset_layout};
+use crate::cache::layout::preset::{PresetOptions, preset_layout};
 use crate::cache::layout::table::{Endpoints, LayoutFlow, LayoutFlowTable, Outcome, current_sec};
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
 use crate::exporter::export_common::ipfix_idle_templates;
 use crate::exporter::fixed::FixedEncoder;
+use crate::exporter::layout::preset_encoder;
+use crate::exporter::layout::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
 use crate::flow::FlowLookupMode;
 use crate::format::{FlowText, format_flow_fields};
 use crate::packet_parser::ParsedPacket;

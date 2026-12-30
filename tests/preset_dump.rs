@@ -7,7 +7,7 @@
 #![cfg(feature = "softflowd_compat")]
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
-use rsoftflowd::cache::layout::run::LayoutRun;
+use rsoftflowd::cache::run::LayoutRun;
 use rsoftflowd::capture::process_parsed_packet;
 use rsoftflowd::common::{FlowTracker, TimeVal, TrackLevel};
 use rsoftflowd::exporter::NetflowTarget;

@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rsoftflowd::cache::layout::run::LayoutRun;
+use rsoftflowd::cache::run::LayoutRun;
 use rsoftflowd::capture::{
     CaptureStart, FileSource, PacketEvent, RawPacket, interface_mac, layout_cb,
     select_observed_packet, setup_packet_capture, spawn_psamp_receiver,

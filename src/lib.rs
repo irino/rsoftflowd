@@ -22,6 +22,7 @@ pub mod flow;
 pub mod format;
 pub mod ie;
 pub mod netsock;
+pub mod observation_point;
 pub mod opts;
 pub mod packet_parser;
 pub mod selector;

@@ -15,13 +15,13 @@
 //!
 //! The counters of the export are kept by the thread in its own copy of the parameters and are
 //! published to the main thread with atomic stores once per batch.  There is no lock.
-use crate::cache::layout::export::{LayoutClock, send_layout_flows};
-use crate::cache::layout::run::LayoutRunEncoder;
 use crate::cache::layout::table::LayoutFlow;
+use crate::cache::run::LayoutRunEncoder;
 use crate::common::{FlowTrackParameters, TimeVal};
 #[cfg(feature = "softflowd_compat")]
 pub use crate::compat::export_worker::{ExportWorker, start, worker};
 use crate::exporter::export_common::ipfix_idle_templates;
+use crate::exporter::layout::{LayoutClock, send_layout_flows};
 use crate::exporter::{Destination, NetflowTarget};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
@@ -188,7 +188,7 @@ impl LayoutExportWorker {
 static LAYOUT_WORKER: OnceLock<LayoutExportWorker> = OnceLock::new();
 
 pub fn start_layout(
-    layout: &crate::cache::layout::run::LayoutRun,
+    layout: &crate::cache::run::LayoutRun,
     targets: &mut NetflowTarget,
     param: &FlowTrackParameters,
 ) {

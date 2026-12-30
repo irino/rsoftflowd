@@ -15,6 +15,7 @@ pub mod export_common;
 pub use crate::compat::export_fixed;
 pub mod export_worker;
 pub mod fixed;
+pub mod layout;
 pub mod ntopng;
 pub mod psamp;
 pub mod record;

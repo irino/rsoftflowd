@@ -11,7 +11,7 @@
 mod zmtp;
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
-use rsoftflowd::cache::layout::run::LayoutRun;
+use rsoftflowd::cache::run::LayoutRun;
 use rsoftflowd::capture::{RawPacket, flow_cb, layout_cb};
 use rsoftflowd::common::{FlowTracker, TimeVal, TrackLevel};
 use rsoftflowd::expire::{ExpireMode, expire_all_flows};
