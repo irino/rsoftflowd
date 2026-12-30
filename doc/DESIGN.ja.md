@@ -521,7 +521,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP1f1** | 本体は常に `LayoutRun` を使う | `src/bin/` || `1e8fe30` |
 | [x] | **WP1f2** | 固定フローテーブルの出力と期限切れ処理を `src/compat/` に隔離 | `src/compat/` || `420f74d` |
 | [x] | **WP1f3** | `FlowTracker` から `FlowTrackParameters` を分離 | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` || `386f01a` |
-| [ ] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
+| [x] | **WP2** | RFC 6728 UML に沿ったディレクトリ分離（`export.rs`, `run.rs`, `observation_point`） | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | IANA IE レジストリの `2026-12-01` 版への更新 | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` の YANG 拡張定義（`extendedVersion`、`when`、`generated.rs`） | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [x] | **WP4b1** | `--config` の `ipfixVersion` 1 / 5（`cacheLayout` あり・なし） | `src/config/`, `src/exporter/` || `e8c2dd7` |
@@ -529,7 +529,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP5** | `-R` 小改善（未知 IE のログ出力 MUST、受信 `SO_RCVBUF` 拡大） | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
-| [x] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
+| [x] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
 | [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
 | [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
@@ -711,12 +711,13 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.9 WP2: RFC 6728 UML に従うディレクトリ分離
 
-- **状態**: `[ ]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `_______`
 - **手順**:
   1. `src/cache/layout/export.rs` を `src/exporter/layout.rs` へ移動し、`src/exporter/mod.rs` で公開する。
   2. `src/cache/layout/run.rs` を `src/cache/run.rs` へ移動し、`src/cache/layout/` は `compile.rs`, `extract.rs`, `pairs.rs`, `table.rs`（＋縮小中の `preset.rs`）のみにする。
   3. `src/capture.rs` の pcap / offline 入力初期化部を `src/observation_point/` へ切り出す（段階 6 の複数入力への布石）。
 - **受け入れ条件**: `src/cache/layout/` から `crate::exporter` への直接依存が消滅し、全テストが通ること。
+- **実装**: `preset_encoder()` も `src/exporter/layout.rs` へ移した。入力の初期化は `src/observation_point/mod.rs`（`capture.rs` は `setup_packet_capture()` などを再公開する）。
 
 ### 6.10 WP3: IANA IE レジストリ更新（`2026-12-01` 版）
 
@@ -807,7 +808,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.14 WP7: `preset.rs` の YANG `default` 値化
 
-- **状態**: `[x]` / **Commit**: `_______`
+- **状態**: `[x]` / **Commit**: `4d1320c`
 - **手順**: `src/cache/layout/preset.rs` 内のハードコード既定値を `generated.rs` の `*_or_default()` 呼び出しへ置き換える。不足する既定値は `yang/rsoftflowd.yang` に追加して `scripts/gen_config.sh` で生成する。
 - **受け入れ条件**: `preset.rs` の既定値が `generated.rs` の `*_or_default()` 経由になり、preset の出力が変更前とバイト単位で一致する。
 - **実装**: `Settings` の値は `*_or_default()` から取る。`yang/rsoftflowd.yang` への追加はない。`zero_missing_keys`（固定フローテーブルと同じ動作）とフィールド長は Preset 固有の値で、モデルの leaf ではないためコードに残す。

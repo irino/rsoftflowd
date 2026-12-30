@@ -516,7 +516,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP1f1** | The binary always uses a `LayoutRun` | `src/bin/` || `1e8fe30` |
 | [x] | **WP1f2** | Move the export and expiry of the fixed flow table to `src/compat/` | `src/compat/` || `420f74d` |
 | [x] | **WP1f3** | Separate `FlowTrackParameters` from `FlowTracker` | `src/flow.rs`, `src/stats.rs`, `src/capture.rs` || `386f01a` |
-| [ ] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
+| [x] | **WP2** | Separate directories per RFC 6728 UML (`export.rs`, `run.rs`, `observation_point`) | `src/cache/layout/`, `src/exporter/`, `src/cache/` | |
 | [x] | **WP3** | Update IANA IE registry to `2026-12-01` | `src/ie/table.rs`, `scripts/gen_ie_table.py` | `18e005044f10bcef328848f6bdc1b818aa2953be` |
 | [x] | **WP4a** | `ntopng` YANG extension (`extendedVersion`, `when`, `generated.rs`) | `yang/rsoftflowd.yang`, `src/config/generated.rs` | `a0606bea311e7e85a12dd7600b4e4d40ca790369` |
 | [x] | **WP4b1** | `ipfixVersion` 1 / 5 in `--config`, with or without `cacheLayout` | `src/config/`, `src/exporter/` || `e8c2dd7` |
@@ -524,7 +524,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP5** | Small `-R` fixes (log unknown IEs `MUST`, enlarge `SO_RCVBUF`) | `src/exporter/psamp.rs`, `src/capture.rs`, `src/netsock.rs` | `3703b2c` |
 | [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` || `882b458` |
-| [x] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` | |
+| [x] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
 | [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
 | [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
@@ -701,11 +701,12 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.9 WP2: Directory Separation per RFC 6728 UML
 
-- **Status**: `[ ]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `_______`
 - Move `src/cache/layout/export.rs` → `src/exporter/layout.rs`.
 - Move `src/cache/layout/run.rs` → `src/cache/run.rs`.
 - Extract pcap/offline input initialization from `src/capture.rs` into `src/observation_point/`.
 - **Acceptance**: `src/cache/layout/` no longer depends directly on `crate::exporter`, and all tests pass.
+- **Implementation**: `preset_encoder()` moved to `src/exporter/layout.rs` too. The opening of the input is in `src/observation_point/mod.rs` (`capture.rs` re-exports `setup_packet_capture()` and the related types).
 
 ### 6.10 WP3: Update IANA IE Registry to `2026-12-01`
 
@@ -751,7 +752,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.14 WP7: Migrate `preset.rs` Defaults to YANG `default`
 
-- **Status**: `[x]` / **Commit**: `_______`
+- **Status**: `[x]` / **Commit**: `4d1320c`
 - Replace hardcoded literals in `src/cache/layout/preset.rs` with `*_or_default()` calls on `generated.rs` types, adding any missing defaults to `yang/rsoftflowd.yang`.
 - **Acceptance**: the defaults in `preset.rs` come from `*_or_default()` of `generated.rs`, and the preset output is byte-for-byte the same as before.
 - **Implementation**: the values of `Settings` come from `*_or_default()`; nothing was added to `yang/rsoftflowd.yang`. `zero_missing_keys` (as the fixed flow table) and the field lengths are values of the preset, not leaves of the model, and stay in the code.
