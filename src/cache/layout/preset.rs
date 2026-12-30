@@ -6,10 +6,10 @@
 
 use crate::cache::layout::compile::{
     FieldSpec, Layout, REVERSE_ENTERPRISE_NUMBER, Settings, TableMode, compile,
-    default_counter_watermark,
 };
 use crate::cache::layout::export::{LayoutEncoder, Orientation, RecordMode, TemplateIds};
 use crate::common::TrackLevel;
+use crate::config::generated::{IpfixCache, IpfixCacheTimeoutCacheCacheLayout};
 
 /// Command-line options that determine the preset Cache Layout and Template fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,12 +134,16 @@ pub fn preset_specs(options: &PresetOptions) -> Vec<FieldSpec> {
 
 /// Compiles the preset [`Layout`] for `options`.
 pub fn preset_layout(options: &PresetOptions) -> Result<Layout, Vec<String>> {
+    // The settings of a cacheLayout and of a Cache that have none of these leaves.
+    let cache_layout = IpfixCacheTimeoutCacheCacheLayout::default();
     let settings = Settings {
-        mode: TableMode::Bi,
-        ipv4_map_ipv6: true,
-        icmp_type_code_as_destination_transport_port: true,
+        mode: TableMode::from(&cache_layout.direction_or_default()),
+        ipv4_map_ipv6: cache_layout.ipv4_map_ipv6_or_default(),
+        icmp_type_code_as_destination_transport_port: cache_layout
+            .icmp_type_code_as_destination_transport_port_or_default(),
+        // Not a leaf of the model: the fixed flow table takes a missing key value as 0.
         zero_missing_keys: true,
-        counter_watermark: default_counter_watermark(),
+        counter_watermark: IpfixCache::default().counter_watermark_or_default(),
     };
     let mut layout = compile(&preset_specs(options), settings)?;
     layout.softflowd_keys = true;
@@ -181,6 +185,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_settings_of_the_preset_are_the_yang_defaults() {
+        let layout = preset_layout(&PresetOptions::default()).unwrap();
+        assert_eq!(layout.mode, TableMode::Bi);
+        assert!(layout.ipv4_map_ipv6);
+        assert!(layout.icmp_type_code_as_destination_transport_port);
+        assert_eq!(layout.counter_watermark, 99);
     }
 
     #[test]
