@@ -199,13 +199,10 @@ fn send_ntopng_message(
     header[32..36].copy_from_slice(&0u32.to_ne_bytes());
 
     for dest in &target.destinations {
-        if let ExportSocket::Zmq { ref socket, .. } = dest.socket {
-            if let Err(e) = socket.send(&header[..], zmq::SNDMORE) {
-                log::warn!("ntopng: zmq_send failed: {}", e);
-            }
-            if let Err(e) = socket.send(&payload, 0) {
-                log::warn!("ntopng: zmq_send failed: {}", e);
-            }
+        if let ExportSocket::Zmq(ref publisher) = dest.socket
+            && let Err(e) = publisher.send(header.to_vec(), payload.to_vec())
+        {
+            log::warn!("ntopng: zmq send failed: {e}");
         }
     }
 

@@ -2,6 +2,7 @@
 // Copyright 2002 Damien Miller <djm@mindrot.org>
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
+use crate::exporter::zmq_pub::ZmqPublisher;
 use crate::exporter::{Destination, ExportSocket, NetflowTarget};
 use crate::opts::RsoftflowdArgs;
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
@@ -14,7 +15,7 @@ const ZMQ_SUBSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_millis
 ///
 /// Original: netsock.c (`connsock()`), softflowd.c target setup, `parse_hostports()` (`options.c`),
 /// `connect_ntopng()` (`ntopng.c`) and `connect_ntopng_destinations()` (`daemon_setup.c`).  A ZeroMQ
-/// socket is closed when its `ExportSocket` is dropped (`close_ntopng()` in C).
+/// publisher is closed when its `ExportSocket` is dropped (`close_ntopng()` in C).
 pub fn setup_export_targets(
     args: &RsoftflowdArgs,
     targets: &mut NetflowTarget,
@@ -28,32 +29,25 @@ pub fn setup_export_targets(
                 continue;
             }
             if is_ntopng {
-                {
-                    let context = zmq::Context::new();
-                    match context.socket(zmq::PUB) {
-                        Ok(socket) => {
-                            let connect_str = if addr_str.contains("://") {
-                                addr_str.to_string()
-                            } else {
-                                format!("tcp://{}", addr_str)
-                            };
-                            log::info!("Connecting ZMQ socket '{}'", connect_str);
-                            if let Err(e) = socket.connect(&connect_str) {
-                                log::error!("Failed to connect ZMQ socket {}: {}", connect_str, e);
-                                std::process::exit(1);
-                            }
-                            // A PUB socket drops the messages that are sent before the
-                            // subscription has arrived, as with a file that is read at once.
-                            std::thread::sleep(ZMQ_SUBSCRIBE_WAIT);
-                            targets.destinations.push(Destination {
-                                socket: ExportSocket::Zmq { context, socket },
-                                arg: addr_str.to_string(),
-                            });
-                        }
-                        Err(e) => {
-                            log::error!("Failed to create ZMQ socket: {}", e);
-                            std::process::exit(1);
-                        }
+                let connect_str = if addr_str.contains("://") {
+                    addr_str.to_string()
+                } else {
+                    format!("tcp://{}", addr_str)
+                };
+                log::info!("Connecting ZMQ socket '{}'", connect_str);
+                match ZmqPublisher::connect(&connect_str) {
+                    Ok(publisher) => {
+                        // A PUB socket drops the messages that are sent before the
+                        // subscription has arrived, as with a file that is read at once.
+                        std::thread::sleep(ZMQ_SUBSCRIBE_WAIT);
+                        targets.destinations.push(Destination {
+                            socket: ExportSocket::Zmq(publisher),
+                            arg: addr_str.to_string(),
+                        });
+                    }
+                    Err(e) => {
+                        log::error!("Failed to connect ZMQ socket {}: {}", connect_str, e);
+                        std::process::exit(1);
                     }
                 }
             } else {

@@ -6,7 +6,6 @@ use crate::common::{FlowTrackParameters, TimeVal};
 #[cfg(feature = "softflowd_compat")]
 pub use crate::compat::send::{SendParameter, send_flows};
 use std::net::{TcpStream, UdpSocket};
-use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "softflowd_compat")]
@@ -19,6 +18,7 @@ pub mod fixed;
 pub mod ntopng;
 pub mod psamp;
 pub mod record;
+pub mod zmq_pub;
 
 pub use fixed::FixedEncoder;
 pub use record::FlowRecord;
@@ -34,10 +34,7 @@ pub use ntopng::send_ntopng;
 pub enum ExportSocket {
     Udp(UdpSocket),
     Tcp(TcpStream),
-    Zmq {
-        context: zmq::Context,
-        socket: zmq::Socket,
-    },
+    Zmq(zmq_pub::ZmqPublisher),
 }
 
 impl ExportSocket {
@@ -50,19 +47,9 @@ impl ExportSocket {
                 s_ref.write_all(buf)?;
                 Ok(buf.len())
             }
-            ExportSocket::Zmq { .. } => Err(std::io::Error::other(
+            ExportSocket::Zmq(_) => Err(std::io::Error::other(
                 "Zmq socket does not support standard send",
             )),
-        }
-    }
-}
-
-impl AsRawFd for ExportSocket {
-    fn as_raw_fd(&self) -> RawFd {
-        match self {
-            ExportSocket::Udp(s) => s.as_raw_fd(),
-            ExportSocket::Tcp(s) => s.as_raw_fd(),
-            ExportSocket::Zmq { socket, .. } => socket.as_raw_fd(),
         }
     }
 }

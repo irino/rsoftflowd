@@ -923,21 +923,18 @@ fn test_ntopng_exporter() {
     let endpoint = sub_socket.get_last_endpoint().unwrap().unwrap();
     let host_port = endpoint.strip_prefix("tcp://").unwrap();
     sub_socket.set_subscribe(b"flow").unwrap();
+    sub_socket.set_rcvtimeo(5000).unwrap();
 
-    let send_context = zmq::Context::new();
-    let send_socket = send_context.socket(zmq::PUB).unwrap();
-    send_socket.connect(&endpoint).unwrap();
+    let publisher = rsoftflowd::exporter::zmq_pub::ZmqPublisher::connect(&endpoint).unwrap();
     // The subscriber sends its subscription when it takes up the connection; wait for it.
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    let _ = sub_socket.recv_bytes(zmq::DONTWAIT);
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    for _ in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let _ = sub_socket.recv_bytes(zmq::DONTWAIT);
+    }
 
     let target = NetflowTarget {
         destinations: vec![Destination {
-            socket: ExportSocket::Zmq {
-                context: send_context,
-                socket: send_socket,
-            },
+            socket: ExportSocket::Zmq(publisher),
             arg: host_port.to_string(),
         }],
         version: 0x7fff0001,

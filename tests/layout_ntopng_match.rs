@@ -12,6 +12,7 @@ use rsoftflowd::cache::layout::run::LayoutRun;
 use rsoftflowd::capture::{RawPacket, flow_cb, layout_cb};
 use rsoftflowd::common::{FlowTracker, TimeVal, TrackLevel};
 use rsoftflowd::expire::{ExpireMode, expire_all_flows};
+use rsoftflowd::exporter::zmq_pub::ZmqPublisher;
 use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
 use rsoftflowd::packet_parser::{DLT_EN10MB, ParsedPacket};
 
@@ -40,24 +41,19 @@ fn frame(v6: bool, reverse: bool, vlan: u16) -> Vec<u8> {
 fn export(level: TrackLevel, frames: &[Vec<u8>], layout_path: bool) -> Vec<Vec<u8>> {
     let context = zmq::Context::new();
     let receiver = context.socket(zmq::SUB).unwrap();
-    // In the process: no network is needed.
-    receiver.bind("inproc://ntopng").unwrap();
+    receiver.bind("tcp://127.0.0.1:*").unwrap();
     receiver.set_subscribe(b"flow").unwrap();
     receiver.set_rcvtimeo(500).unwrap();
-    let endpoint = "inproc://ntopng".to_string();
-    // XPUB sends as PUB does, and shows when the subscription has arrived.
-    let socket = context.socket(zmq::XPUB).unwrap();
-    socket.connect(&endpoint).unwrap();
-    socket.set_rcvtimeo(5000).unwrap();
-    // The subscriber sends its subscription when it takes up the new connection.
-    assert!(receiver.recv_bytes(zmq::DONTWAIT).is_err());
-    assert_eq!(socket.recv_bytes(0).unwrap(), b"\x01flow");
+    let endpoint = receiver.get_last_endpoint().unwrap().unwrap();
+    let publisher = ZmqPublisher::connect(&endpoint).unwrap();
+    // The subscriber takes up the connection, and subscribes, only when it is used.
+    for _ in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(receiver.recv_bytes(zmq::DONTWAIT).is_err());
+    }
     let targets = NetflowTarget {
         destinations: vec![Destination {
-            socket: ExportSocket::Zmq {
-                context: context.clone(),
-                socket,
-            },
+            socket: ExportSocket::Zmq(publisher),
             arg: endpoint,
         }],
         version: NTOPNG,

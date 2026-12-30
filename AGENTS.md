@@ -31,7 +31,7 @@
   (`src/compat/`).
 - **Quality & Validation**: After making code changes, always run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and verify that there are no errors or warnings before completing the task (exception: validation checks can be skipped if changes are limited to Markdown files only).
 - Toolchain: the version pinned in `rust-toolchain.toml` (rustup installs it) and `libpcap-dev`.
-  The minimum is Rust 1.88 (`rust-version`; the code uses let chains).
+  The minimum is Rust 1.89 (`rust-version`; the code uses let chains).
   Raise the pinned version in a patch of its own, with the fixes that the newer clippy asks for.
 - CI (`.github/workflows/build.yml`, job `rust`) runs `cargo fmt --check`, clippy with `-D warnings` and `cargo test`.
   Run the same three commands before a patch.

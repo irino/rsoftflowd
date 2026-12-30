@@ -731,7 +731,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Status**: WP4b1 (1 / 5) `[x]`, WP4b2 (ntopng) `[x]` / **Commit**: `e8c2dd7`, `a39f927`, `66bc23d`
 - Requires WP1c and WP1d.
 - `ipfixVersion` 1 / 5 exports NetFlow v1 / v5; 0 with `extendedVersion` `"ntopng"` (also when omitted) exports ntopng. 9 / 10 are unchanged.
-- An unknown `extendedVersion` with `ipfixVersion` 0, or different values among destinations, are errors at startup. The ntopng export is part of the normal build (there is no `ntopng` feature any more; `zmq-sys` builds libzmq from source, so a C++ compiler is needed).
+- An unknown `extendedVersion` with `ipfixVersion` 0, or different values among destinations, are errors at startup. The ntopng export is part of the normal build (there is no `ntopng` feature any more). It sends with the pure Rust `zeromq` crate (`src/exporter/zmq_pub.rs`: tokio on a thread of its own, connecting again after a disconnect, and waiting 300 ms at the end). libzmq is used only as the receiving side of the tests.
 - Remove the refusal of `extendedVersion` in `unsupported.rs`.
 - **Test**: with `--config`, set 1 / 5 / 0, with and without `cacheLayout`, and check what the collector (the ZMQ receiver for ntopng) gets. Test each error above.
 

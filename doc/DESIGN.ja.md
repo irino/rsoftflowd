@@ -785,7 +785,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[x]` / **Commit**: `e8c2dd7`, `a39f927`, `66bc23d`
 - 前提は WP1c、WP1d。
 - `ipfixVersion` が 1 / 5 なら NetFlow v1 / v5、0 で `extendedVersion` が `"ntopng"`（省略時を含む）なら ntopng を出力する。9 / 10 は現状どおり。
-- `ipfixVersion` が 0 で `extendedVersion` が未知の値、または宛先間で値が異なる場合は起動エラーにする。ntopng 出力は通常ビルドに含まれる（`ntopng` feature は廃止。`zmq-sys` が libzmq をソースからビルドするため C++ コンパイラが必要）。
+- `ipfixVersion` が 0 で `extendedVersion` が未知の値、または宛先間で値が異なる場合は起動エラーにする。ntopng 出力は通常ビルドに含まれる（`ntopng` feature は廃止）。送信は pure Rust の `zeromq` crate（`src/exporter/zmq_pub.rs`。専用スレッドで tokio を動かし、切断時は再接続し、終了時は 300 ms 待つ）。libzmq はテストの受信側にだけ使う。
 - `unsupported.rs` の `extendedVersion` の拒否を外す。
 - **テスト**: `--config` で 1 / 5 / 0 を指定し、`cacheLayout` あり・なしのそれぞれで、コレクタ（ntopng は ZMQ の受信側）が受ける値を確認する。上の各エラーもテストする。
 
