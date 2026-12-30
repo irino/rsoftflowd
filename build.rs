@@ -9,6 +9,13 @@ use std::path::Path;
 mod common;
 #[path = "src/flow.rs"]
 mod flow;
+// common.rs names the fixed flow table of this feature.
+#[cfg(feature = "softflowd_compat")]
+#[allow(dead_code)]
+#[path = "src/compat"]
+mod compat {
+    pub mod flow;
+}
 #[path = "src/opts.rs"]
 mod opts;
 

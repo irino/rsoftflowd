@@ -3,6 +3,9 @@
 
 //! Texts of the control socket replies that must be the same as in C (D28).
 
+// These tests use the fixed flow table.
+#![cfg(feature = "softflowd_compat")]
+
 use rsoftflowd::common::FlowTracker;
 use rsoftflowd::stats::{render_statistics, render_timeouts};
 

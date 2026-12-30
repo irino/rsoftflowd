@@ -3,6 +3,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 #![forbid(unsafe_code)]
+use rsoftflowd::flow::flow_table_report;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::os::unix::net::UnixListener;
@@ -18,7 +19,7 @@ use rsoftflowd::capture::{
     select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
 };
 use rsoftflowd::cli_errors::{load_config_or_exit, parse_daemon_args_or_exit, validate_options};
-use rsoftflowd::common::{FlowLookupMode, FlowTracker, TimeVal, TrackLevel, cpu_clock};
+use rsoftflowd::common::{FlowLookupMode, FlowTrackParameters, TimeVal, TrackLevel, cpu_clock};
 use rsoftflowd::control::{ControlCommand, bind_control_socket, render_help, spawn_control_server};
 use rsoftflowd::daemon_setup::{
     GRACEFUL_SHUTDOWN, HUP_RECEIVED, USR1_RECEIVED, drop_privileges, register_signals,
@@ -39,11 +40,11 @@ use rsoftflowd::opts::{
 };
 use rsoftflowd::packet_parser::ParsedPacket;
 use rsoftflowd::stats::{
-    load_protocol_names, render_statistics_body_of, render_statistics_of, render_timeouts,
+    load_protocol_names, render_layout_statistics, render_layout_statistics_body, render_timeouts,
 };
 use rsoftflowd::usage::die_usage;
 
-fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowTracker) {
+fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowTrackParameters) {
     let track_level = TrackLevel::from_name(&args.track_level)
         .expect("Invalid track level specified. Choose ip, proto, full, vlan, or ether");
 
@@ -79,18 +80,21 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
         eprintln!("Using {} (idx: {})", dev, if_index);
     }
 
-    let mut tracker = FlowTracker::new(args.max_flows);
-    tracker.param.track_level = track_level;
-    tracker.param.sample_rate = if args.sampling_rate < 2 {
+    let mut param = FlowTrackParameters {
+        max_flows: args.max_flows,
+        ..Default::default()
+    };
+    param.track_level = track_level;
+    param.sample_rate = if args.sampling_rate < 2 {
         0
     } else {
         args.sampling_rate
     };
     // The interface, or the file name with -r (as the C version does).
     if let Some(ref ifname) = capture_dev {
-        tracker.param.interface_name = ifname.clone();
+        param.interface_name = ifname.clone();
     } else if let Some(ref file) = args.pcap_file {
-        tracker.param.interface_name = file.clone();
+        param.interface_name = file.clone();
     }
     if let Some(ref exp_ip_str) = args.exporter_ip {
         // C: getaddrinfo(); a name is resolved to all of its addresses (IPv4 and IPv6), and an
@@ -105,10 +109,10 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
         if resolved.is_empty() {
             eprintln!("getaddrinfo: Name or service not known");
         } else {
-            tracker.param.exporter_addrs = resolved;
+            param.exporter_addrs = resolved;
         }
     }
-    if let Err(msg) = apply_timeouts(&mut tracker, &args.timeouts) {
+    if let Err(msg) = apply_timeouts(&mut param, &args.timeouts) {
         // C: the message of the "general" timeout is written without the usage.
         if msg.contains("must be greater than zero") {
             eprintln!("{msg}");
@@ -118,27 +122,27 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
     }
 
     if let Some(mode) = FlowLookupMode::from_name(&args.flow_lookup) {
-        tracker.set_flow_lookup(mode);
+        param.flow_lookup = mode;
     } else {
         die_usage("Invalid flow lookup mode\n\n");
     }
 
     if let Some(ref mac_str) = args.direction_mac {
         if let Some(mac) = parse_mac_address(mac_str) {
-            tracker.param.direction_mac = Some(mac);
-            tracker.param.direction_mac_set = true;
+            param.direction_mac = Some(mac);
+            param.direction_mac_set = true;
         } else {
             eprintln!("Invalid MAC address {mac_str}");
             std::process::exit(1);
         }
     }
 
-    tracker.param.bidirection = args.bidirection;
-    tracker.param.gauge_clock = args.gauge_clock;
-    tracker.param.max_num_label = args.max_num_label.unwrap_or(0) as u8;
-    tracker.param.include_mpls_octets = args.mpls_octets != "exclude";
+    param.bidirection = args.bidirection;
+    param.gauge_clock = args.gauge_clock;
+    param.max_num_label = args.max_num_label.unwrap_or(0) as u8;
+    param.include_mpls_octets = args.mpls_octets != "exclude";
     if let Some(ref format) = args.time_format {
-        tracker.param.time_format = match format.as_str() {
+        param.time_format = match format.as_str() {
             "sec" => b's',
             "milli" => b'm',
             "micro" => b'M',
@@ -149,7 +153,7 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
     if let Some(ref boot_reinit) = args.boot_time_reinit {
         match parse_boot_time_reinit(boot_reinit) {
             Ok(v) => {
-                tracker.param.boot_time_reinit = v;
+                param.boot_time_reinit = v;
                 // C shows it only when -D comes before -I on the command line.
                 if args.debug {
                     eprintln!("boot_time_reinit is {v} seconds.");
@@ -159,10 +163,10 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
         }
     }
 
-    tracker.param.adjust_time = args.adjust_time;
-    tracker.param.use_thread = args.use_thread;
+    param.adjust_time = args.adjust_time;
+    param.use_thread = args.use_thread;
 
-    (track_level, boottime, if_index, tracker)
+    (track_level, boottime, if_index, param)
 }
 
 fn resolve_ctl_path(args: &RsoftflowdArgs) -> Option<String> {
@@ -272,7 +276,7 @@ fn resolve_and_write_pidfile(args: &RsoftflowdArgs) -> Option<String> {
 
 #[allow(clippy::too_many_arguments)]
 fn run_main_loop(
-    mut tracker: FlowTracker,
+    mut param: FlowTrackParameters,
     targets: NetflowTarget,
     want_v6: bool,
     ctl_path: Option<String>,
@@ -302,8 +306,8 @@ fn run_main_loop(
             match cmd {
                 ControlCommand::Statistics { resp } => {
                     let st = *pcap_stats.lock().unwrap();
-                    rsoftflowd::exporter::export_worker::merge_counters(&mut tracker.param);
-                    let stats_str = render_statistics_of(&tracker, st, Some(layout_run.summary()));
+                    rsoftflowd::exporter::export_worker::merge_counters(&mut param);
+                    let stats_str = render_layout_statistics(&param, st, layout_run.summary());
                     let _ = resp.send(format!("{}{}", prefix, stats_str));
                 }
                 ControlCommand::DumpFlows { resp } => {
@@ -318,7 +322,7 @@ fn run_main_loop(
                     let _ = resp.send(format!("{}Shutting down gracefully...\n", prefix));
                 }
                 ControlCommand::ExpireAll { resp } => {
-                    let count = layout_run.expire(ExpireMode::All, &targets, &mut tracker.param);
+                    let count = layout_run.expire(ExpireMode::All, &targets, &mut param);
                     let _ = resp.send(format!("{}Expired {} flows.\n", prefix, count));
                 }
                 ControlCommand::DeleteAll { resp } => {
@@ -361,7 +365,7 @@ fn run_main_loop(
                     ));
                 }
                 ControlCommand::Timeouts { resp } => {
-                    let timeouts_str = render_timeouts(&tracker);
+                    let timeouts_str = render_timeouts(&param);
                     let _ = resp.send(format!("{}Printing timeouts:\n{}", prefix, timeouts_str));
                 }
                 ControlCommand::Help { resp } => {
@@ -379,7 +383,7 @@ fn run_main_loop(
             log::info!(
                 "stats: tracked={} total_packets={}",
                 layout_run.summary().active_flows,
-                tracker.param.total_packets
+                param.total_packets
             );
         }
 
@@ -390,7 +394,7 @@ fn run_main_loop(
         // As pcap_dispatch(max_flows) of C: a batch is at most `-m` packets.  With
         // -r the batch is complete unless the file ends, so that it does not
         // depend on the speed of the capture thread.
-        let batch_limit = tracker.param.max_flows as usize;
+        let batch_limit = param.max_flows as usize;
         loop {
             // A regular pcap file is read here, packet by packet, without the capture thread.
             if let Some(source) = file_source.as_mut() {
@@ -409,10 +413,9 @@ fn run_main_loop(
                                 orig_len: packet.header.len,
                                 timestamp,
                             };
-                            if select_observed_packet(&mut tracker, &mut selection_processes, &raw)
-                            {
+                            if select_observed_packet(&mut param, &mut selection_processes, &raw) {
                                 layout_cb(
-                                    &mut tracker,
+                                    &mut param,
                                     &mut layout_run,
                                     &mut scratch,
                                     &raw,
@@ -471,9 +474,9 @@ fn run_main_loop(
                             orig_len: raw_event.orig_len,
                             timestamp: raw_event.timestamp,
                         };
-                        if select_observed_packet(&mut tracker, &mut selection_processes, &raw) {
+                        if select_observed_packet(&mut param, &mut selection_processes, &raw) {
                             layout_cb(
-                                &mut tracker,
+                                &mut param,
                                 &mut layout_run,
                                 &mut scratch,
                                 &raw,
@@ -503,10 +506,9 @@ fn run_main_loop(
         // came or the timeout that next_expire() gave has passed.
         let timed_out = expiry_wakeup.is_some_and(|w| Instant::now() >= w);
         // After a read error C leaves the loop at once: no expiry follows.
-        let (flows_held, flow_is_due) =
-            (layout_run.table.flows.len(), layout_run.due(&tracker.param));
+        let (flows_held, flow_is_due) = (layout_run.table.flows.len(), layout_run.due(&param));
         if read_error.is_none()
-            && (flows_held > tracker.param.max_flows as usize
+            && (flows_held > param.max_flows as usize
                 || ((packets_processed_this_loop > 0 || timed_out) && flow_is_due))
         {
             let mode = if pcap_file_mode {
@@ -514,21 +516,21 @@ fn run_main_loop(
             } else {
                 ExpireMode::Normal
             };
-            layout_run.expire_over_limit(mode, &targets, &mut tracker.param);
+            layout_run.expire_over_limit(mode, &targets, &mut param);
         }
 
         // The next timeout of poll(), computed again after every round (C).
         if packets_processed_this_loop > 0 || timed_out || expiry_wakeup.is_none() {
-            let wait = layout_run.next_expire(&tracker.param);
+            let wait = layout_run.next_expire(&param);
             expiry_wakeup = wait.map(|ms| Instant::now() + Duration::from_millis(ms));
         }
 
         // The templates are sent again while there is no data.  With -M the export thread
         // does it.
-        if tracker.param.is_psamp {
-            send_psamp_idle_template(&targets, &tracker.param);
+        if param.is_psamp {
+            send_psamp_idle_template(&targets, &param);
         } else {
-            layout_run.send_idle_template(&targets, &mut tracker.param);
+            layout_run.send_idle_template(&targets, &mut param);
         }
 
         // Small sleep to yield CPU in live mode, unless we processed packets
@@ -548,16 +550,15 @@ fn run_main_loop(
                 exit_status = 1;
             } else {
                 log::warn!("Shutting down on user request");
-                layout_run.expire(ExpireMode::All, &targets, &mut tracker.param);
+                layout_run.expire(ExpireMode::All, &targets, &mut param);
             }
             // -M: everything that was handed over is sent before the counters are read.
-            rsoftflowd::exporter::export_worker::finish(&mut tracker.param);
+            rsoftflowd::exporter::export_worker::finish(&mut param);
             // As C: the statistics go to stdout only when a file is read (-r),
             // not at the end of a live capture.
             if pcap_file_mode {
                 let st = *pcap_stats.lock().unwrap();
-                let final_stats =
-                    render_statistics_body_of(&tracker, st, Some(layout_run.summary()));
+                let final_stats = render_layout_statistics_body(&param, st, layout_run.summary());
                 print!("{}", final_stats);
             }
             break;
@@ -575,15 +576,15 @@ fn run_main_loop(
         let _ = std::fs::remove_file(path);
     }
 
-    if tracker.param.gauge_clock {
+    if param.gauge_clock {
         let total_clocks = cpu_clock() - boottime;
         eprintln!("cpu clocks: {}", total_clocks);
-        if tracker.param.use_thread {
+        if param.use_thread {
             eprintln!("cpu clocks (export): n/a with threaded export");
         } else {
             eprintln!(
                 "cpu clocks (export): {} ({} calls)",
-                tracker.param.export_clocks, tracker.param.export_calls
+                param.export_clocks, param.export_calls
             );
         }
     }
@@ -615,7 +616,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = load_config_or_exit(&mut args);
 
     let rsock = validate_options(&args);
-    let (track_level, boottime, if_index, mut tracker) = init_tracker(&args);
+    let (track_level, boottime, if_index, mut param) = init_tracker(&args);
 
     // The one Observation Point of the configuration file.
     if let Some(id) = config
@@ -623,10 +624,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .flat_map(|c| &c.observation_point)
         .find_map(|p| p.observation_domain_id)
     {
-        tracker.param.observation_domain_id = id;
+        param.observation_domain_id = id;
     }
 
-    tracker.param.report_lack_of_resources = config.is_some();
+    param.report_lack_of_resources = config.is_some();
 
     ipfix_set_template_refresh(
         args.template_refresh_packets,
@@ -649,7 +650,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         args.netflow_version.parse::<u32>().unwrap_or(5)
     };
-    tracker.param.is_psamp = is_psamp;
+    param.is_psamp = is_psamp;
     let want_v6 = args.always_v6 || version == 9 || version == 10;
 
     let layout_run = match config.as_ref().and_then(|config| {
@@ -714,7 +715,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // -F, or flowLookup of the configuration file, which the tracker has taken.
     let mut layout_run = layout_run;
-    layout_run.set_flow_lookup(tracker.flow_lookup);
+    layout_run.set_flow_lookup(param.flow_lookup);
     layout_run.set_packet_limits(
         args.max_packet_size,
         args.max_l4_payload_size.map(|size| size as usize),
@@ -789,7 +790,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             &args,
             capture_dev.as_deref(),
             track_level,
-            tracker.param.max_num_label,
+            param.max_num_label,
             args.full_transport_header_check,
             packet_tx,
             pcap_stats.clone(),
@@ -825,12 +826,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // As C: with ethernet-level tracking and no -H, the direction MAC is that of the capture
     // interface.
     if track_level >= TrackLevel::FullVlanEther
-        && !tracker.param.direction_mac_set
+        && !param.direction_mac_set
         && let Some(ref dev) = capture_dev
     {
         if let Some(mac) = interface_mac(dev) {
-            tracker.param.direction_mac = Some(mac);
-            tracker.param.direction_mac_set = true;
+            param.direction_mac = Some(mac);
+            param.direction_mac_set = true;
             if args.debug {
                 eprintln!(
                     "Auto-detected direction MAC {} from interface {}",
@@ -847,19 +848,14 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // As C: after the flow table is sized, and before the daemon forks.
     if args.debug {
-        tracker.flow_table_report();
+        flow_table_report(param.flow_lookup, param.max_flows);
     }
 
     daemonize_and_init_log(&args);
     let pidfile_path = resolve_and_write_pidfile(&args);
     // The destinations are resolved and their sockets are made before the privileges are
     // dropped: the root directory of the daemon will be empty.
-    setup_export_targets(
-        &args,
-        &mut targets,
-        is_ntopng,
-        &tracker.param.exporter_addrs,
-    );
+    setup_export_targets(&args, &mut targets, is_ntopng, &param.exporter_addrs);
     // As C: only a daemon drops its privileges (-d, -D and -r stay in the foreground).
     if !(args.dont_fork || args.debug || args.pcap_file.is_some()) {
         load_protocol_names();
@@ -899,15 +895,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         log::info!("Exporting flows from {} to [{}]:{}", cap_src, host, serv);
     }
     // As C: the boot time (SysUptime) is the time of the start of the main loop.
-    tracker.param.system_boot_time = TimeVal::now();
+    param.system_boot_time = TimeVal::now();
     // The threads are started here, after the fork of the daemonization.  With -M the export
     // thread takes the sockets (PSAMP sends from the packet path, so it has none).
-    if tracker.param.use_thread && !is_psamp {
-        rsoftflowd::exporter::export_worker::start_layout(
-            &layout_run,
-            &mut targets,
-            &tracker.param,
-        );
+    if param.use_thread && !is_psamp {
+        rsoftflowd::exporter::export_worker::start_layout(&layout_run, &mut targets, &param);
     }
     start_capture();
     if let Some(ref listener) = control_listener
@@ -918,7 +910,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     run_main_loop(
-        tracker,
+        param,
         targets,
         want_v6,
         ctl_path,
@@ -939,6 +931,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(all(test, feature = "softflowd_compat"))]
 mod tests {
     use super::*;
+    use rsoftflowd::common::FlowTracker;
     use rsoftflowd::common::{
         ExpiryReason, FLOW_END_REASON_ACTIVE_TIMEOUT, FLOW_END_REASON_IDLE_TIMEOUT, Flow, FlowKey,
         TimeVal,

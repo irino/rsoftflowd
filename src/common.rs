@@ -9,7 +9,9 @@ use std::net::SocketAddr;
 
 // The flow table is in flow.rs; these names are still found here.
 #[allow(unused_imports)]
-pub use crate::flow::{FlowBuildHasher, FlowHasher, FlowKey, FlowLookupMode, FlowTracker};
+#[cfg(feature = "softflowd_compat")]
+pub use crate::compat::flow::FlowTracker;
+pub use crate::flow::{FlowKey, FlowLookupMode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TrackLevel {
@@ -164,6 +166,8 @@ impl Statistic {
 
 #[derive(Clone, Debug)]
 pub struct FlowTrackParameters {
+    /// `--flow-lookup`, or `flowLookup` of the Cache.
+    pub flow_lookup: FlowLookupMode,
     pub full_l4hdr_check: bool,
     pub num_flows: u32,
     pub max_flows: u32,
@@ -259,9 +263,23 @@ pub struct FlowTrackParameters {
     pub export_calls: u64,
 }
 
+/// So that the packet functions take the parameters, or the fixed flow table that holds them.
+impl AsMut<FlowTrackParameters> for FlowTrackParameters {
+    fn as_mut(&mut self) -> &mut FlowTrackParameters {
+        self
+    }
+}
+
+impl AsRef<FlowTrackParameters> for FlowTrackParameters {
+    fn as_ref(&self) -> &FlowTrackParameters {
+        self
+    }
+}
+
 impl Default for FlowTrackParameters {
     fn default() -> Self {
         FlowTrackParameters {
+            flow_lookup: FlowLookupMode::HashTree,
             full_l4hdr_check: false,
             num_flows: 0,
             max_flows: 8192,

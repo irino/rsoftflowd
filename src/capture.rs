@@ -2,7 +2,7 @@
 // Copyright 2002 Damien Miller <djm@mindrot.org>
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-use crate::common::{FlowTracker, TimeVal, TrackLevel};
+use crate::common::{FlowTrackParameters, TimeVal, TrackLevel};
 #[cfg(feature = "softflowd_compat")]
 pub use crate::compat::capture::{flow_cb, process_parsed_packet, process_raw_packet};
 use crate::exporter::NetflowTarget;
@@ -385,8 +385,8 @@ pub fn interface_mac(ifname: &str) -> Option<[u8; 6]> {
 /// A packet that is not selected is counted in `unselected_packets` and in nothing else, so
 /// that `-s` samples the selected packets only.  As for `-s`, `-a` takes the time of the first
 /// packet that is observed, selected or not.
-pub fn select_observed_packet(
-    tracker: &mut FlowTracker,
+pub fn select_observed_packet<T: AsMut<FlowTrackParameters>>(
+    tracker: &mut T,
     processes: &mut [SelectionProcess],
     raw: &RawPacket<'_>,
 ) -> bool {
@@ -398,27 +398,27 @@ pub fn select_observed_packet(
     {
         return true;
     }
-    if tracker.param.adjust_time
-        && tracker.param.total_packets == 0
-        && tracker.param.non_sampled_packets == 0
-        && tracker.param.unselected_packets == 0
+    if tracker.as_mut().adjust_time
+        && tracker.as_mut().total_packets == 0
+        && tracker.as_mut().non_sampled_packets == 0
+        && tracker.as_mut().unselected_packets == 0
     {
-        tracker.param.system_boot_time = raw.timestamp;
+        tracker.as_mut().system_boot_time = raw.timestamp;
     }
-    tracker.param.unselected_packets += 1;
+    tracker.as_mut().unselected_packets += 1;
     false
 }
 
 /// As `flow_cb()`, for a Layout: the packet is counted in its flow table.
-pub fn layout_cb(
-    tracker: &mut FlowTracker,
+pub fn layout_cb<T: AsMut<FlowTrackParameters>>(
+    tracker: &mut T,
     layout: &mut crate::cache::layout::run::LayoutRun,
     scratch: &mut ParsedPacket,
     raw: &RawPacket<'_>,
     want_v6: bool,
     targets: &NetflowTarget,
 ) {
-    tracker.param.last_packet_time = raw.timestamp;
+    tracker.as_mut().last_packet_time = raw.timestamp;
     packet_cb(
         tracker,
         scratch,
@@ -426,51 +426,51 @@ pub fn layout_cb(
         want_v6,
         targets,
         |tracker, parsed| {
-            layout.count(parsed, &mut tracker.param);
+            layout.count(parsed, tracker.as_mut());
         },
     );
 }
 
 /// What `flow_cb()` does before a parsed packet is tracked: the boot time, the sampling, the
 /// counters, PSAMP, and the parse.  `track` is given each packet that is to be tracked.
-pub(crate) fn packet_cb(
-    tracker: &mut FlowTracker,
+pub(crate) fn packet_cb<T: AsMut<FlowTrackParameters>>(
+    tracker: &mut T,
     scratch: &mut ParsedPacket,
     raw: &RawPacket<'_>,
     want_v6: bool,
     targets: &NetflowTarget,
-    mut track: impl FnMut(&mut FlowTracker, &ParsedPacket),
+    mut track: impl FnMut(&mut T, &ParsedPacket),
 ) {
     // As C: the boot time is the time of the start, and only -a takes the time of the first
     // packet instead.  (-I is looked at when the expiry is scanned.)
-    if tracker.param.adjust_time
-        && tracker.param.total_packets == 0
-        && tracker.param.non_sampled_packets == 0
-        && tracker.param.unselected_packets == 0
+    if tracker.as_mut().adjust_time
+        && tracker.as_mut().total_packets == 0
+        && tracker.as_mut().non_sampled_packets == 0
+        && tracker.as_mut().unselected_packets == 0
     {
-        tracker.param.system_boot_time = raw.timestamp;
+        tracker.as_mut().system_boot_time = raw.timestamp;
     }
 
     // Sampling
-    if tracker.param.sample_rate > 0
-        && !(tracker.param.total_packets + tracker.param.non_sampled_packets)
-            .is_multiple_of(tracker.param.sample_rate as u64)
+    if tracker.as_mut().sample_rate > 0
+        && !(tracker.as_mut().total_packets + tracker.as_mut().non_sampled_packets)
+            .is_multiple_of(tracker.as_mut().sample_rate as u64)
     {
-        tracker.param.non_sampled_packets += 1;
+        tracker.as_mut().non_sampled_packets += 1;
         return;
     }
 
-    tracker.param.total_packets += 1;
-    tracker.param.last_packet_time = raw.timestamp;
+    tracker.as_mut().total_packets += 1;
+    tracker.as_mut().last_packet_time = raw.timestamp;
 
-    if tracker.param.is_psamp {
+    if tracker.as_mut().is_psamp {
         send_psamp(
             raw.data,
             raw.caplen,
             raw.timestamp,
             targets,
-            tracker.param.total_packets,
-            &tracker.param,
+            tracker.as_mut().total_packets,
+            tracker.as_mut(),
         );
         return;
     }
@@ -480,34 +480,34 @@ pub(crate) fn packet_cb(
         raw.data,
         raw.caplen,
         raw.orig_len,
-        tracker.param.track_level,
-        tracker.param.full_l4hdr_check,
+        tracker.as_mut().track_level,
+        tracker.as_mut().full_l4hdr_check,
         raw.timestamp,
         scratch,
     ) {
         Ok(()) => {
             if !want_v6 && scratch.af == 10 {
-                tracker.param.non_ip_packets += 1;
-                tracker.param.total_packets -= 1;
+                tracker.as_mut().non_ip_packets += 1;
+                tracker.as_mut().total_packets -= 1;
                 return;
             }
             track(tracker, scratch);
         }
         Err(ParseError::NonIp) => {
-            tracker.param.non_ip_packets += 1;
-            tracker.param.total_packets -= 1;
+            tracker.as_mut().non_ip_packets += 1;
+            tracker.as_mut().total_packets -= 1;
         }
         Err(ParseError::TooShort) => {
-            tracker.param.bad_packets += 1;
+            tracker.as_mut().bad_packets += 1;
         }
         Err(ParseError::TooShortV6) => {
             // C decides by the family of the datalink header: without -6 an IPv6
             // packet is not IP, however short it is.
             if want_v6 {
-                tracker.param.bad_packets += 1;
+                tracker.as_mut().bad_packets += 1;
             } else {
-                tracker.param.non_ip_packets += 1;
-                tracker.param.total_packets -= 1;
+                tracker.as_mut().non_ip_packets += 1;
+                tracker.as_mut().total_packets -= 1;
             }
         }
     }

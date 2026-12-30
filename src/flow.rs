@@ -8,8 +8,7 @@
 //! Original: `flow.c`.
 #![allow(dead_code)]
 
-use crate::common::{ExpiryKey, Flow, FlowTrackParameters, TrackLevel};
-use std::collections::{BTreeMap, HashMap};
+use crate::common::{ExpiryKey, Flow, TrackLevel};
 use std::hash::{BuildHasher, Hasher};
 use std::net::IpAddr;
 
@@ -287,96 +286,32 @@ impl FlowLookupMode {
     }
 }
 
-pub struct FlowTracker {
-    pub flows: HashMap<FlowKey, Flow, FlowBuildHasher>,
-    pub expiries: BTreeMap<ExpiryKey, std::sync::Arc<FlowKey>>,
-    pub param: FlowTrackParameters,
-    pub flow_lookup: FlowLookupMode,
-    pub flow_slots: HashMap<u32, FlowKey, FlowBuildHasher>,
-    pub nbuckets: u32,
-}
-
-impl FlowTracker {
-    /// Original: `init_flowtrack()` in `flow.c`.
-    pub fn new(max_flows: u32) -> Self {
-        let param = FlowTrackParameters {
-            max_flows,
-            ..Default::default()
-        };
-        // Compute nbuckets as power of two >= max_flows
-        let mut nbuckets = 1024u32;
-        while nbuckets < max_flows && nbuckets < (1 << 24) {
-            nbuckets <<= 1;
-        }
-        FlowTracker {
-            flows: HashMap::default(),
-            expiries: BTreeMap::new(),
-            param,
-            flow_lookup: FlowLookupMode::HashTree,
-            flow_slots: HashMap::default(),
-            nbuckets,
-        }
-    }
-
-    /// Original: `flow_table_init()` in `flow.c`: the number of buckets (Rust needs no allocation).
-    pub fn set_flow_lookup(&mut self, mode: FlowLookupMode) {
-        self.flow_lookup = mode;
-        self.nbuckets = slot_count(mode, self.param.max_flows);
-    }
-
-    /// Prints how the flow table is sized (debug mode, `-D`).
-    ///
-    /// Original: `flow_table_report()` in `flow.c`.  C also tells how many bytes the bucket array
-    /// takes; Rust has no bucket array (the buckets only tell how the flows are spread, for the
-    /// statistics), so the second line says that, and the sizes of the third line are those of
-    /// the Rust structures.
-    pub fn flow_table_report(&self) {
-        eprintln!(
-            "Flow table: mode={} buckets={} (max_flows={}{})",
-            self.flow_lookup.name(),
-            self.nbuckets,
-            self.param.max_flows,
-            if self.nbuckets == 1 << 24 {
-                ", at the cap"
-            } else {
-                ""
-            }
-        );
-        eprintln!("Flow table: no bucket array (the buckets only tell how the flows are spread)");
-        let (flow, expiry) = (
-            std::mem::size_of::<Flow>(),
-            std::mem::size_of::<ExpiryKey>(),
-        );
-        eprintln!(
-            "Flow table: flows at max_flows: {} bytes (FLOW {flow} + EXPIRY {expiry} each)",
-            self.param.max_flows as usize * (flow + expiry)
-        );
-    }
-
-    /// Original: `flow_table_usage()` in `flow.c`.
-    pub fn table_usage(&self) -> (u32, u32) {
-        if self.flow_lookup == FlowLookupMode::Hash {
-            let used = self
-                .flow_slots
-                .values()
-                .filter(|k| self.flows.contains_key(*k))
-                .count() as u32;
-            let maxdepth = if used > 0 { 1 } else { 0 };
-            (used, maxdepth)
-        } else if self.flow_lookup == FlowLookupMode::Tree {
-            let used = self.flows.len() as u32;
-            let maxdepth = used;
-            (used, maxdepth)
+/// Prints how the flow table is sized (debug mode, `-D`).
+///
+/// Original: `flow_table_report()` in `flow.c`.  C also tells how many bytes the bucket array
+/// takes; Rust has no bucket array (the buckets only tell how the flows are spread, for the
+/// statistics), so the second line says that, and the sizes of the third line are those of
+/// the Rust structures.
+pub fn flow_table_report(mode: FlowLookupMode, max_flows: u32) {
+    let nbuckets = slot_count(mode, max_flows);
+    eprintln!(
+        "Flow table: mode={} buckets={} (max_flows={}{})",
+        mode.name(),
+        nbuckets,
+        max_flows,
+        if nbuckets == 1 << 24 {
+            ", at the cap"
         } else {
-            // HashTree
-            let mut counts = HashMap::new();
-            for key in self.flows.keys() {
-                let bucket = key.hash_index(self.nbuckets);
-                *counts.entry(bucket).or_insert(0usize) += 1;
-            }
-            let used = counts.len() as u32;
-            let maxdepth = counts.values().cloned().max().unwrap_or(0) as u32;
-            (used, maxdepth)
+            ""
         }
-    }
+    );
+    eprintln!("Flow table: no bucket array (the buckets only tell how the flows are spread)");
+    let (flow, expiry) = (
+        std::mem::size_of::<Flow>(),
+        std::mem::size_of::<ExpiryKey>(),
+    );
+    eprintln!(
+        "Flow table: flows at max_flows: {} bytes (FLOW {flow} + EXPIRY {expiry} each)",
+        max_flows as usize * (flow + expiry)
+    );
 }

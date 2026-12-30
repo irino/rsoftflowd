@@ -11,4 +11,6 @@ pub mod export_fixed;
 pub mod export_ipfix;
 mod export_template;
 pub mod export_worker;
+pub mod flow;
 pub mod send;
+pub mod stats;

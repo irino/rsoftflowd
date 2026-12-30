@@ -7,7 +7,7 @@
 
 use clap::Parser;
 
-use crate::common::FlowTracker;
+use crate::common::FlowTrackParameters;
 
 /// The value of `-B`: a decimal number of bytes, and not more than C can hold in an int (C reads
 /// it with `parse_int_arg()` between 0 and INT_MAX).
@@ -629,7 +629,10 @@ pub fn parse_boot_time_reinit(s: &str) -> Result<u64, &'static str> {
 ///
 /// Original: `set_timeout()` in `softflowd.c`.  On a wrong option it returns
 /// the message, and the caller prints it and exits with 1.
-pub fn apply_timeouts(tracker: &mut FlowTracker, timeout_specs: &[String]) -> Result<(), String> {
+pub fn apply_timeouts(
+    state: &mut impl AsMut<FlowTrackParameters>,
+    timeout_specs: &[String],
+) -> Result<(), String> {
     for spec in timeout_specs {
         let (name, value) = match spec.split_once('=') {
             Some((name, value)) if !value.is_empty() => (name, value),
@@ -637,17 +640,17 @@ pub fn apply_timeouts(tracker: &mut FlowTracker, timeout_specs: &[String]) -> Re
         };
         let val = parse_duration(value).ok_or_else(|| "Invalid -t timeout.".to_string())?;
         match name {
-            "tcp" => tracker.param.tcp_timeout = val,
-            "tcp.rst" => tracker.param.tcp_rst_timeout = val,
-            "tcp.fin" => tracker.param.tcp_fin_timeout = val,
-            "udp" => tracker.param.udp_timeout = val,
-            "icmp" => tracker.param.icmp_timeout = val,
-            "general" => tracker.param.general_timeout = val,
-            "maxlife" => tracker.param.maximum_lifetime = val,
-            "expint" => tracker.param.expiry_interval = val,
+            "tcp" => state.as_mut().tcp_timeout = val,
+            "tcp.rst" => state.as_mut().tcp_rst_timeout = val,
+            "tcp.fin" => state.as_mut().tcp_fin_timeout = val,
+            "udp" => state.as_mut().udp_timeout = val,
+            "icmp" => state.as_mut().icmp_timeout = val,
+            "general" => state.as_mut().general_timeout = val,
+            "maxlife" => state.as_mut().maximum_lifetime = val,
+            "expint" => state.as_mut().expiry_interval = val,
             _ => return Err("Invalid -t name.".to_string()),
         }
-        if tracker.param.general_timeout == 0 {
+        if state.as_mut().general_timeout == 0 {
             return Err("\"general\" flow timeout must be greater than zero".to_string());
         }
     }
@@ -784,7 +787,7 @@ mod tests {
     }
 
     fn timeouts(specs: &[&str]) -> Result<(), String> {
-        let mut tracker = FlowTracker::new(8192);
+        let mut tracker = FlowTrackParameters::default();
         let specs: Vec<String> = specs.iter().map(|s| s.to_string()).collect();
         apply_timeouts(&mut tracker, &specs)
     }
@@ -980,7 +983,7 @@ mod tests {
 
         // C: `softflowctl timeouts` of `softflowd -d -i lo -t tcp=11 -t tcp.rst=12 ...`
         // prints 11s, 12s, 13s, 14s, 15s, 60s (general=1m), 7200s (maxlife=2h), 18s.
-        let mut tracker = FlowTracker::new(8192);
+        let mut tracker = FlowTrackParameters::default();
         let specs: Vec<String> = [
             "tcp=11",
             "tcp.rst=12",
@@ -995,7 +998,7 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         apply_timeouts(&mut tracker, &specs).unwrap();
-        let p = &tracker.param;
+        let p = &tracker;
         assert_eq!(
             [
                 p.tcp_timeout,

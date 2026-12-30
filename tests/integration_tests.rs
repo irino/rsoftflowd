@@ -16,11 +16,15 @@ mod common;
 #[cfg(feature = "softflowd_compat")]
 use common::make_dummy_flow;
 
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::common::FlowTracker;
 use rsoftflowd::common::{
     FLOW_END_REASON_ACTIVE_TIMEOUT, FLOW_END_REASON_END_OF_FLOW, FLOW_END_REASON_FORCE_END,
-    FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, Flow, FlowKey,
-    FlowTrackParameters, FlowTracker, TimeVal, TrackLevel,
+    FLOW_END_REASON_IDLE_TIMEOUT, FLOW_END_REASON_LACK_OF_RESOURCE, FlowTrackParameters, TimeVal,
+    TrackLevel,
 };
+#[cfg(feature = "softflowd_compat")]
+use rsoftflowd::common::{Flow, FlowKey};
 use rsoftflowd::control::{ControlCommand, start_control_server};
 use rsoftflowd::exporter::{Destination, ExportSocket, NetflowTarget};
 #[cfg(feature = "softflowd_compat")]
@@ -607,6 +611,7 @@ fn test_psamp_sequence_numbers_first_20() {
     assert_eq!(&seq_numbers[0..20], &expected[..]);
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_control_rendering() {
     let tracker = rsoftflowd::common::FlowTracker::new(1024);
@@ -626,6 +631,7 @@ fn test_control_rendering() {
     assert_eq!(dump, "");
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_flow_lookup_modes() {
     let mut tracker = rsoftflowd::common::FlowTracker::new(1024);
@@ -673,6 +679,7 @@ fn run_rsoftflowd_with_timeout(args: &[&str], timeout: Duration) -> std::process
     }
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_packet_counters() {
     let mut tracker = FlowTracker::new(100);
@@ -997,6 +1004,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+#[cfg(feature = "softflowd_compat")]
 #[test]
 fn test_d31_same_address_biflow() {
     let mut tracker = FlowTracker::new(100);

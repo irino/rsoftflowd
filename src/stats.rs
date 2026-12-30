@@ -7,49 +7,13 @@
 //!
 //! Original: `stats.c`.
 use crate::cache::layout::run::LayoutSummary;
-use crate::common::{ExpiryReason, Flow, FlowTracker};
-use crate::format::{format_flow, format_time};
-
-/// Updates the global statistics with a flow that is being expired.
-///
-/// Original: stats.c, update_statistics() and update_expiry_stats()
-pub fn update_statistics(tracker: &mut FlowTracker, flow: &Flow) {
-    tracker.param.flows_expired += 1;
-    tracker.param.flows_pp[flow.key.protocol as usize % 256] += 1;
-
-    let duration_sec = (flow.flow_last.tv_sec - flow.flow_start.tv_sec) as f64
-        + ((flow.flow_last.tv_usec - flow.flow_start.tv_usec) as f64 / 1_000_000.0);
-    let duration_sec = duration_sec.max(0.0);
-
-    let n = tracker.param.flows_expired as f64;
-    tracker.param.duration.update(duration_sec, n);
-
-    let proto_n = tracker.param.flows_pp[flow.key.protocol as usize % 256] as f64;
-    tracker.param.duration_pp[flow.key.protocol as usize % 256].update(duration_sec, proto_n);
-
-    let octets = (flow.octets[0] + flow.octets[1]) as f64;
-    tracker.param.octets.update(octets, n);
-    tracker.param.octets_pp[flow.key.protocol as usize % 256] += octets as u64;
-
-    let packets = (flow.packets[0] + flow.packets[1]) as f64;
-    tracker.param.packets.update(packets, n);
-    tracker.param.packets_pp[flow.key.protocol as usize % 256] += packets as u64;
-
-    // Expiry reasons
-    match flow.expiry_reason {
-        ExpiryReason::General => tracker.param.expired_general += 1,
-        ExpiryReason::Tcp => tracker.param.expired_tcp += 1,
-        ExpiryReason::TcpRst => tracker.param.expired_tcp_rst += 1,
-        ExpiryReason::TcpFin => tracker.param.expired_tcp_fin += 1,
-        ExpiryReason::Udp => tracker.param.expired_udp += 1,
-        ExpiryReason::Icmp => tracker.param.expired_icmp += 1,
-        ExpiryReason::MaxLife => tracker.param.expired_maxlife += 1,
-        ExpiryReason::OverBytes => tracker.param.expired_overbytes += 1,
-        ExpiryReason::Overflows => tracker.param.expired_maxflows += 1,
-        ExpiryReason::Flush => tracker.param.expired_flush += 1,
-        ExpiryReason::Collision => tracker.param.expired_collision += 1,
-    }
-}
+use crate::common::FlowTrackParameters;
+#[cfg(feature = "softflowd_compat")]
+pub use crate::compat::stats::{
+    render_dump_flows, render_statistics, render_statistics_body, render_statistics_body_of,
+    render_statistics_of, update_statistics,
+};
+use crate::format::format_time;
 
 /// Reads the protocols database: the name of the first entry of each number.
 ///
@@ -104,48 +68,43 @@ pub fn load_protocol_names() {
 }
 
 /// The reply of the control socket: the header of control.c, then the statistics.
-pub fn render_statistics(tracker: &FlowTracker, pcap_stats: Option<(u64, u64, u64)>) -> String {
-    render_statistics_of(tracker, pcap_stats, None)
-}
-
-/// As `render_statistics()`, for a run of a Layout when `layout` is given.
-pub fn render_statistics_of(
-    tracker: &FlowTracker,
+/// The statistics of a run of a Layout, with the header.
+pub fn render_layout_statistics(
+    p: &FlowTrackParameters,
     pcap_stats: Option<(u64, u64, u64)>,
-    layout: Option<LayoutSummary>,
+    layout: LayoutSummary,
 ) -> String {
-    let start_time_str = format_time(tracker.param.system_boot_time.tv_sec);
-    format!(
-        "Accumulated statistics since {} UTC:\n{}",
-        start_time_str,
-        render_statistics_body_of(tracker, pcap_stats, layout)
-    )
+    with_header(p, render_layout_statistics_body(p, pcap_stats, layout))
 }
 
-/// The statistics without the header: what C writes at the end of a file (stats.c,
-/// statistics()).
-pub fn render_statistics_body(
-    tracker: &FlowTracker,
+/// The statistics of a run of a Layout, without the header.
+pub fn render_layout_statistics_body(
+    p: &FlowTrackParameters,
     pcap_stats: Option<(u64, u64, u64)>,
+    layout: LayoutSummary,
 ) -> String {
-    render_statistics_body_of(tracker, pcap_stats, None)
+    let active = layout.active_flows;
+    statistics_body(p, p.flow_lookup, pcap_stats, active, Some(layout), None)
 }
 
-/// As `render_statistics_body()`, for a run of a Layout when `layout` is
-/// given: its flows are the active ones, the packets that it does not measure are counted, and
-/// there is no line of the flow table of the command line.
-pub fn render_statistics_body_of(
-    tracker: &FlowTracker,
+pub(crate) fn with_header(p: &FlowTrackParameters, body: String) -> String {
+    let start_time_str = format_time(p.system_boot_time.tv_sec);
+    format!("Accumulated statistics since {start_time_str} UTC:\n{body}")
+}
+
+/// `active` is the number of flows in the table, and `table_line` the line about the fixed
+/// flow table.
+pub(crate) fn statistics_body(
+    p: &FlowTrackParameters,
+    lookup: crate::common::FlowLookupMode,
     pcap_stats: Option<(u64, u64, u64)>,
+    active: usize,
     layout: Option<LayoutSummary>,
+    table_line: Option<String>,
 ) -> String {
     let mut out = String::new();
-    let p = &tracker.param;
 
-    out.push_str(&format!(
-        "Number of active flows: {}\n",
-        layout.map_or(tracker.flows.len(), |c| c.active_flows)
-    ));
+    out.push_str(&format!("Number of active flows: {}\n", active));
     out.push_str(&format!("Packets processed: {}\n", p.total_packets));
     if p.non_sampled_packets > 0 {
         out.push_str(&format!("Packets non-sampled: {}\n", p.non_sampled_packets));
@@ -181,25 +140,8 @@ pub fn render_statistics_body_of(
         p.flows_exported, p.records_sent, p.packets_sent, p.flows_dropped
     ));
 
-    if layout.is_none() && tracker.flow_lookup != crate::common::FlowLookupMode::Tree {
-        // C: flow_table_bytes = buckets * sizeof (pointer)
-        let size_bytes = tracker.nbuckets as usize * 8;
-        let size_kb = size_bytes / 1024;
-        let size_str = if size_kb > 0 {
-            format!("{} KiB", size_kb)
-        } else {
-            format!("{} B", size_bytes)
-        };
-        let (used, maxdepth) = tracker.table_usage();
-        out.push_str(&format!(
-            "Flow table: {}, {} buckets ({}), {} in use, max depth {}, {} collisions\n",
-            tracker.flow_lookup.name(),
-            tracker.nbuckets,
-            size_str,
-            used,
-            maxdepth,
-            p.expired_collision
-        ));
+    if let Some(line) = table_line {
+        out.push_str(&line);
     }
 
     if let Some((recv, drop, ifdrop)) = pcap_stats {
@@ -239,7 +181,7 @@ pub fn render_statistics_body_of(
         out.push_str(&format!("over 2 GiB = {:9}\n", p.expired_overbytes));
         out.push_str(&format!("  maxflows = {:9}\n", p.expired_maxflows));
         out.push_str(&format!("   flushed = {:9}\n", p.expired_flush));
-        if tracker.flow_lookup == crate::common::FlowLookupMode::Hash {
+        if lookup == crate::common::FlowLookupMode::Hash {
             out.push_str(&format!(" collision = {:9}\n", p.expired_collision));
         }
         // A Layout that has no protocolIdentifier key has no statistics by protocol.
@@ -268,8 +210,8 @@ pub fn render_statistics_body_of(
 }
 
 /// Original: `print_timeouts()` in `stats.c`.
-pub fn render_timeouts(tracker: &FlowTracker) -> String {
-    let p = &tracker.param;
+pub fn render_timeouts(state: &impl AsRef<FlowTrackParameters>) -> String {
+    let p = state.as_ref();
     // C (stats.c): the labels are right-aligned to 22 columns.
     let rows = [
         ("TCP timeout", p.tcp_timeout),
@@ -284,39 +226,6 @@ pub fn render_timeouts(tracker: &FlowTracker) -> String {
     rows.iter()
         .map(|(label, secs)| format!("{label:>22}: {secs}s\n"))
         .collect()
-}
-
-/// Original: `dump_flows()` in `stats.c`.
-pub fn render_dump_flows(tracker: &FlowTracker) -> String {
-    let mut out = String::new();
-    let now = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(_) => 0,
-    };
-
-    // As C (stats.c, dump_flows()): in the order of the expiry events, not in the
-    // (random) order of a hash table.
-    for (exp, flow_key) in tracker.expiries.iter() {
-        let Some(flow) = tracker.flows.get(flow_key) else {
-            continue;
-        };
-        out.push_str(&format!("ACTIVE {}\n", format_flow(flow)));
-        let expires_in = exp.expires_at as i64 - now;
-        if expires_in < 0 {
-            out.push_str(&format!(
-                "EXPIRY EVENT for flow {} now{}\n",
-                flow.flow_seq,
-                if exp.expires_at == 0 { " (FORCED)" } else { "" }
-            ));
-        } else {
-            out.push_str(&format!(
-                "EXPIRY EVENT for flow {} in {} seconds\n",
-                flow.flow_seq, expires_in
-            ));
-        }
-        out.push('\n');
-    }
-    out
 }
 
 #[cfg(test)]

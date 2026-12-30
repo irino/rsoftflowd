@@ -4,9 +4,13 @@
 //! flowDirection of the IPFIX records (D33): 0 is ingress and 1 is egress, as in
 //! RFC 7011 and in C.
 
+// These tests use the fixed flow table.
+#![cfg(feature = "softflowd_compat")]
+
 mod common;
 
-use rsoftflowd::common::{FlowTracker, TrackLevel};
+use rsoftflowd::common::FlowTracker;
+use rsoftflowd::common::TrackLevel;
 use rsoftflowd::exporter::export_common::{
     IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, ipfix_flow_direction,
 };
