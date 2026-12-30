@@ -658,14 +658,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|layout| (layout, rsoftflowd::config::apply::path_split(config)))
     }) {
         Some((layout, split)) => {
-            #[cfg(feature = "ntopng")]
             let run = if is_ntopng {
                 Ok(LayoutRun::new_ntopng(&layout))
             } else {
                 LayoutRun::new(&layout, version as u16, split)
             };
-            #[cfg(not(feature = "ntopng"))]
-            let run = LayoutRun::new(&layout, version as u16, split);
             match run {
                 Ok(mut run) => {
                     run.set_if_index(if_index);
@@ -695,14 +692,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 version: if is_psamp { 10 } else { version as u16 },
                 if_index: u32::from(if_index),
             };
-            #[cfg(feature = "ntopng")]
             let run = if is_ntopng {
                 LayoutRun::ntopng(&opts)
             } else {
                 LayoutRun::preset(&opts)
             };
-            #[cfg(not(feature = "ntopng"))]
-            let run = LayoutRun::preset(&opts);
             match run {
                 Ok(run) => run,
                 Err(e) => {

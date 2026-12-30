@@ -642,28 +642,8 @@ fn extended_version_errors_are_reported_at_startup() {
         "{}",
         stderr(&out)
     );
-
-    #[cfg(not(feature = "ntopng"))]
-    for (name, extra) in [
-        ("ext-no-feat-default", r#""ipfixVersion": 0"#),
-        (
-            "ext-no-feat-explicit",
-            r#""ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng""#,
-        ),
-    ] {
-        let text = GOOD.replacen("2055}", &format!("2055, {extra}}}"), 1);
-        let file = ConfigFile::new(name, &text);
-        let out = run(&["--config", &file.path()]);
-        assert_eq!(out.status.code(), Some(1));
-        assert!(
-            stderr(&out).contains("rebuild with --features ntopng"),
-            "{name}: {}",
-            stderr(&out)
-        );
-    }
 }
 
-#[cfg(feature = "ntopng")]
 #[test]
 fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
     for (name, with_layout, extra) in [

@@ -16,7 +16,6 @@ pub mod export_common;
 pub use crate::compat::export_fixed;
 pub mod export_worker;
 pub mod fixed;
-#[cfg(feature = "ntopng")]
 pub mod ntopng;
 pub mod psamp;
 pub mod record;
@@ -29,13 +28,12 @@ pub use export_common::ipfix_resend_template as resend_template;
 pub use export_common::{send_ipfix, send_ipfix_bi, send_netflow_v9};
 #[cfg(feature = "softflowd_compat")]
 pub use export_fixed::{send_netflow_v1, send_netflow_v5};
-#[cfg(all(feature = "ntopng", feature = "softflowd_compat"))]
+#[cfg(feature = "softflowd_compat")]
 pub use ntopng::send_ntopng;
 
 pub enum ExportSocket {
     Udp(UdpSocket),
     Tcp(TcpStream),
-    #[cfg(feature = "ntopng")]
     Zmq {
         context: zmq::Context,
         socket: zmq::Socket,
@@ -52,7 +50,6 @@ impl ExportSocket {
                 s_ref.write_all(buf)?;
                 Ok(buf.len())
             }
-            #[cfg(feature = "ntopng")]
             ExportSocket::Zmq { .. } => Err(std::io::Error::other(
                 "Zmq socket does not support standard send",
             )),
@@ -65,7 +62,6 @@ impl AsRawFd for ExportSocket {
         match self {
             ExportSocket::Udp(s) => s.as_raw_fd(),
             ExportSocket::Tcp(s) => s.as_raw_fd(),
-            #[cfg(feature = "ntopng")]
             ExportSocket::Zmq { socket, .. } => socket.as_raw_fd(),
         }
     }

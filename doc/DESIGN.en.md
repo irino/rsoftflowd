@@ -660,8 +660,8 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 #### Test Method
 
 - d1: build the TLV payload from a `FlowRecord` and from a fixed-table `Flow` with the same contents, and compare byte for byte (IPv4, IPv6, VLAN, MAC, one direction).
-- d2: open a ZMQ receiving socket in the test, process a pcap with `-v ntopng`, and check the number and contents of what arrives (`--features ntopng`).
-- Run `cargo test --features ntopng,softflowd_compat`. Add a CI configuration with `libzmq`.
+- d2: open a ZMQ receiving socket in the test, process a pcap with `-v ntopng`, and check the number and contents of what arrives.
+- Run `cargo test --features softflowd_compat`.
 - **Acceptance**: d1 and d2 pass.
 
 ### 6.7 WP1e1 / WP1e2: NetFlow v9 Timestamp Rejection Test & `flow_lookup`
@@ -720,7 +720,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Mutual exclusion with `ipfixVersion != 0`**:
   - **Option A (Recommended, preserves RFC 6728 schema paths)**: Augment `leaf extendedVersion` (`type string`, `default "ntopng"`) onto the 3 containers, enforce at runtime (and annotate with YANG `when "../ipfix:ipfixVersion = 0"`) that setting `extendedVersion` when `ipfixVersion != 0` is an error.
   - **Option B (YANG `choice`)**: Deviate standard `ipfixVersion` as `not-supported` and augment a `choice` switching between `ipfixVersion` and `extendedVersion` (changes standard JSON schema paths).
-- **Runtime behavior (`src/config/apply.rs`)**: `ipfixVersion == Some(0)` and `extended_version_or_default() == "ntopng"` selects `0x7fff0001`; other `extendedVersion` values, `ipfixVersion != 0` with explicit `extendedVersion`, missing `--features ntopng`, or mismatched values across destinations are rejected with errors.
+- **Runtime behavior (`src/config/apply.rs`)**: `ipfixVersion == Some(0)` and `extended_version_or_default() == "ntopng"` selects `0x7fff0001`; other `extendedVersion` values, `ipfixVersion != 0` with explicit `extendedVersion`, or mismatched values across destinations are rejected with errors.
 - **Why `when`, not `must`**: `extendedVersion` has a `default`, so a `must` also applies to the default in use and rejects every configuration with `ipfixVersion` 10 (including the omitted one). With `when`, the default is not in use while the condition is false, and only an explicit value is an error.
 - **`when` check in `pyang-rust` (to consider)**: `validate()` does not check `when` today, so the check in `apply.rs` above is needed. Consider adding to `pyang-rust` a `when` check limited to the form `../sibling-leaf = constant`, not the whole of XPath (an omitted sibling is evaluated with its `default`; unsupported expressions stay in the "not checked" list).
 - **Acceptance**: `generated.rs` is generated without errors. Unit tests pass showing that `ipfixVersion: 0` with `extendedVersion` omitted or `"ntopng"` selects ntopng, and that `"unknown"`, or an explicit value with a non-zero `ipfixVersion`, is an error.
@@ -731,7 +731,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Status**: WP4b1 (1 / 5) `[x]`, WP4b2 (ntopng) `[x]` / **Commit**: `e8c2dd7`, `a39f927`
 - Requires WP1c and WP1d.
 - `ipfixVersion` 1 / 5 exports NetFlow v1 / v5; 0 with `extendedVersion` `"ntopng"` (also when omitted) exports ntopng. 9 / 10 are unchanged.
-- An unknown `extendedVersion` with `ipfixVersion` 0, different values among destinations, or ntopng in a build without the `ntopng` feature are errors at startup.
+- An unknown `extendedVersion` with `ipfixVersion` 0, or different values among destinations, are errors at startup. The ntopng export is part of the normal build (there is no `ntopng` feature any more; `zmq-sys` builds libzmq from source, so a C++ compiler is needed).
 - Remove the refusal of `extendedVersion` in `unsupported.rs`.
 - **Test**: with `--config`, set 1 / 5 / 0, with and without `cacheLayout`, and check what the collector (the ZMQ receiver for ntopng) gets. Test each error above.
 

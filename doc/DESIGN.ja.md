@@ -670,8 +670,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 #### テスト方法
 
 - d1: `FlowRecord` と、同じ内容の固定テーブルの `Flow` から TLV ペイロードを作り、バイト単位で比べる（IPv4、IPv6、VLAN、MAC、片方向）。
-- d2: ZMQ の受信ソケットをテスト内に作り、pcap を `-v ntopng` で処理して、受信した件数と内容を確認する（`--features ntopng`）。
-- 実行: `cargo test --features ntopng,softflowd_compat`。CI に `libzmq` のある構成を追加する。
+- d2: ZMQ の受信ソケットをテスト内に作り、pcap を `-v ntopng` で処理して、受信した件数と内容を確認する。
+- 実行: `cargo test --features softflowd_compat`。
 - **受け入れ条件**: d1、d2 が通る。
 
 ### 6.7 WP1e1 / WP1e2: NetFlow v9 時刻 IE 拒否テスト確認＆ `flow_lookup`（`tree`/`hash-tree`/`hash`）実装
@@ -774,7 +774,6 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
      - `ipfixVersion == Some(0)` かつ `extended_version_or_default() == "ntopng"` のとき ntopng（`0x7fff0001`）を選択。
      - `ipfixVersion == Some(0)` で `extendedVersion` が `"ntopng"` 以外ならエラー。
      - `ipfixVersion != Some(0)`（省略時 default 10 を含む）で `extendedVersion.is_some()` ならエラー。
-     - `--features ntopng` 無効ビルドで ntopng が要求された場合はエラー。
      - 複数宛先間で `extendedVersion` が異なる場合はエラー。
 - **`must` ではなく `when` を使う理由**: `extendedVersion` は `default` を持つため、`must` は省略時の既定値にも適用され、`ipfixVersion` が 10（省略時を含む）の設定をすべて拒否する。`when` なら条件が偽のとき既定値は有効にならず、明示指定だけがエラーになる。
 - **`pyang-rust` の `when` 検査（検討）**: 現状の `validate()` は `when` を検査しないため、上記の `apply.rs` の検査が必要である。`pyang-rust` 側には、XPath 全体ではなく `../兄弟leaf = 定数` の形に限った `when` 検査の追加を検討する（兄弟 leaf の省略時は `default` 値で評価し、未対応の式はこれまでどおり「検査しない」一覧に出す）。
@@ -786,7 +785,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **状態**: WP4b1（1 / 5）`[x]`, WP4b2（ntopng）`[x]` / **Commit**: `e8c2dd7`, `a39f927`
 - 前提は WP1c、WP1d。
 - `ipfixVersion` が 1 / 5 なら NetFlow v1 / v5、0 で `extendedVersion` が `"ntopng"`（省略時を含む）なら ntopng を出力する。9 / 10 は現状どおり。
-- `ipfixVersion` が 0 で `extendedVersion` が未知の値、宛先間で値が異なる場合、`ntopng` feature のないビルドで ntopng を指定した場合は起動エラーにする。
+- `ipfixVersion` が 0 で `extendedVersion` が未知の値、または宛先間で値が異なる場合は起動エラーにする。ntopng 出力は通常ビルドに含まれる（`ntopng` feature は廃止。`zmq-sys` が libzmq をソースからビルドするため C++ コンパイラが必要）。
 - `unsupported.rs` の `extendedVersion` の拒否を外す。
 - **テスト**: `--config` で 1 / 5 / 0 を指定し、`cacheLayout` あり・なしのそれぞれで、コレクタ（ntopng は ZMQ の受信側）が受ける値を確認する。上の各エラーもテストする。
 

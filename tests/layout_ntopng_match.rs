@@ -5,7 +5,7 @@
 //! fixed flow table (design 6.6).
 
 // These tests use the fixed flow table and the ntopng exporter.
-#![cfg(all(feature = "softflowd_compat", feature = "ntopng"))]
+#![cfg(feature = "softflowd_compat")]
 
 use rsoftflowd::cache::layout::preset::PresetOptions;
 use rsoftflowd::cache::layout::run::LayoutRun;

@@ -122,22 +122,16 @@ pub struct RsoftflowdArgs {
     )]
     pub debug: bool,
 
-    /// NetFlow export packet version (1|5|9|10|psamp)
+    /// NetFlow export packet version (1|5|9|10|psamp|ntopng)
     #[arg(overrides_with = "netflow_version", 
         short = 'v',
         long = "netflow-version",
         value_name = "version",
         default_value = "5",
         value_parser = clap::builder::PossibleValuesParser::new([
-            "1", "5", "9", "10", "psamp",
-            #[cfg(feature = "ntopng")]
-            "ntopng",
+            "1", "5", "9", "10", "psamp", "ntopng",
         ]),
-        help = if cfg!(feature = "ntopng") {
-            "NetFlow export packet version (1|5|9|10|psamp|ntopng)"
-        } else {
-            "NetFlow export packet version (1|5|9|10|psamp)"
-        }
+        help = "NetFlow export packet version (1|5|9|10|psamp|ntopng)"
     )]
     pub netflow_version: String,
 

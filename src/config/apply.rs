@@ -170,9 +170,7 @@ pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>
     let layout = compiled?;
     let mut errors = Vec::new();
     match args.netflow_version.as_str() {
-        "1" | "5" | "9" | "10" => {}
-        #[cfg(feature = "ntopng")]
-        "ntopng" => {}
+        "1" | "5" | "9" | "10" | "ntopng" => {}
         version => errors.push(format!(
             "cache: a cacheLayout needs NetFlow v1, v5, v9, IPFIX (ipfixVersion 10) or ntopng, not {version}"
         )),
@@ -368,17 +366,10 @@ fn apply_exporter(
     match first.version {
         Some(0) => match first.extended_version.as_deref().unwrap_or("ntopng") {
             "ntopng" => {
-                #[cfg(feature = "ntopng")]
                 {
                     warnings.overrides(args, "netflow_version", "-v");
                     args.netflow_version = "ntopng".to_string();
                 }
-                #[cfg(not(feature = "ntopng"))]
-                errors.push(
-                    "exportingProcess: ntopng is not supported in this build \
-                     (rebuild with --features ntopng)"
-                        .to_string(),
-                );
             }
             extended => errors.push(format!(
                 "exportingProcess: extendedVersion {extended} is not supported"
@@ -678,13 +669,7 @@ mod tests {
             r#", "ipfixVersion": 0"#,
             r#", "ipfixVersion": 0, "rsoftflowd:extendedVersion": "ntopng""#,
         ] {
-            #[cfg(feature = "ntopng")]
             assert_eq!(with(leaves), Ok("ntopng".to_string()), "{leaves}");
-            #[cfg(not(feature = "ntopng"))]
-            {
-                let errors = with(leaves).unwrap_err();
-                assert!(errors[0].contains("ntopng"), "{leaves}: {errors:?}");
-            }
         }
 
         let unknown =
@@ -707,7 +692,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "ntopng")]
     #[test]
     fn a_cache_layout_accepts_ntopng_from_ipfix_version_0() {
         let ntopng = WITH_LAYOUT.replace(

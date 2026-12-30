@@ -8,7 +8,6 @@ use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 
 /// The time given to a ZeroMQ subscriber after the connection.
-#[cfg(feature = "ntopng")]
 const ZMQ_SUBSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Create the export targets and sockets.
@@ -29,7 +28,6 @@ pub fn setup_export_targets(
                 continue;
             }
             if is_ntopng {
-                #[cfg(feature = "ntopng")]
                 {
                     let context = zmq::Context::new();
                     match context.socket(zmq::PUB) {
@@ -57,11 +55,6 @@ pub fn setup_export_targets(
                             std::process::exit(1);
                         }
                     }
-                }
-                #[cfg(not(feature = "ntopng"))]
-                {
-                    eprintln!("ntopng export not enabled\n");
-                    std::process::exit(1);
                 }
             } else {
                 let normalized = match crate::cli_errors::normalize_collector_addr(addr_str) {

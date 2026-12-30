@@ -36,7 +36,6 @@ pub enum LayoutRunEncoder {
     /// ntopng TLV over ZeroMQ.
     /// With the Layout of the configuration file, whose fields are the items of a record;
     /// none for the preset, whose flows keep their endpoints.
-    #[cfg(feature = "ntopng")]
     Ntopng(Option<Layout>),
 }
 
@@ -56,7 +55,6 @@ pub struct LayoutRun {
 
 impl LayoutRun {
     /// The preset Layout with the ntopng export.  It has the fields of the preset of IPFIX.
-    #[cfg(feature = "ntopng")]
     pub fn ntopng(options: &PresetOptions) -> Result<Self, String> {
         let options = PresetOptions {
             version: 10,
@@ -73,7 +71,6 @@ impl LayoutRun {
     }
 
     /// A configured Layout with the ntopng export.
-    #[cfg(feature = "ntopng")]
     pub fn new_ntopng(layout: &Layout) -> Self {
         LayoutRun {
             table: LayoutFlowTable::new(layout),
@@ -144,7 +141,6 @@ impl LayoutRun {
         match &mut self.encoder {
             LayoutRunEncoder::Template(encoder) => encoder.if_index = u32::from(if_index),
             LayoutRunEncoder::Fixed(encoder) => encoder.if_index = u32::from(if_index),
-            #[cfg(feature = "ntopng")]
             LayoutRunEncoder::Ntopng(_) => {}
         }
     }
@@ -257,7 +253,6 @@ impl LayoutRun {
                     send_layout_flows(encoder, &refs, targets, param, &mut self.clock)
                 }
                 LayoutRunEncoder::Fixed(encoder) => encoder.build_and_send(&refs, targets, param),
-                #[cfg(feature = "ntopng")]
                 LayoutRunEncoder::Ntopng(layout) => crate::exporter::ntopng::send_layout_ntopng(
                     &refs,
                     layout.as_ref(),

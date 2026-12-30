@@ -916,7 +916,6 @@ fn test_track_level_names() {
 }
 
 #[cfg(feature = "softflowd_compat")]
-#[cfg(feature = "ntopng")]
 #[test]
 fn test_ntopng_exporter() {
     let sub_socket = zmq::Context::new().socket(zmq::SUB).unwrap();

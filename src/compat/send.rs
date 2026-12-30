@@ -33,16 +33,7 @@ pub fn send_flows(mut sp: SendParameter) -> i32 {
                 send_ipfix(&mut sp)
             }
         }
-        0x7fff0001 => {
-            #[cfg(feature = "ntopng")]
-            {
-                crate::exporter::ntopng::send_ntopng(&mut sp)
-            }
-            #[cfg(not(feature = "ntopng"))]
-            {
-                -1
-            }
-        }
+        0x7fff0001 => crate::exporter::ntopng::send_ntopng(&mut sp),
         _ => -1,
     };
     if gauge_clock {
