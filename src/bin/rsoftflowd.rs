@@ -433,7 +433,6 @@ fn run_main_loop(
                                 Some((st.received as u64, st.dropped as u64, st.if_dropped as u64));
                         }
                         log::info!("Shutting down after pcap EOF");
-                        layout_run.expire(ExpireMode::All, &targets, &mut tracker.param);
                         channel_disconnected = true;
                         break;
                     }

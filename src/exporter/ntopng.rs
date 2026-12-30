@@ -2,6 +2,7 @@
 // Copyright 2018 Alastair D'Silva <alastair@d-silva.org>
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
+use crate::cache::layout::compile::Layout;
 use crate::cache::layout::table::LayoutFlow;
 #[cfg(feature = "softflowd_compat")]
 use crate::common::Flow;
@@ -199,11 +200,11 @@ fn send_ntopng_message(
 
     for dest in &target.destinations {
         if let ExportSocket::Zmq { ref socket, .. } = dest.socket {
-            for _ in 0..2 {
-                if socket.send(&header[..], zmq::SNDMORE).is_ok() {
-                    let _ = socket.send(&payload, 0);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+            if let Err(e) = socket.send(&header[..], zmq::SNDMORE) {
+                log::warn!("ntopng: zmq_send failed: {}", e);
+            }
+            if let Err(e) = socket.send(&payload, 0) {
+                log::warn!("ntopng: zmq_send failed: {}", e);
             }
         }
     }
@@ -254,12 +255,13 @@ fn send_records(
 /// Exports the flows of a Layout.
 pub fn send_layout_ntopng(
     flows: &[&LayoutFlow],
+    layout: Option<&Layout>,
     target: &NetflowTarget,
     param: &mut FlowTrackParameters,
 ) -> i32 {
     let records: Vec<FlowRecord> = flows
         .iter()
-        .map(|flow| FlowRecord::from_layout_flow(flow, &[], None))
+        .map(|flow| FlowRecord::from_layout_flow(flow, &[], layout))
         .collect();
     let packets = send_records(param.track_level, &records, target, param);
     param.flows_exported += records.len() as u64;

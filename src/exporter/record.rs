@@ -90,6 +90,9 @@ pub(crate) mod element {
     pub const SOURCE_IPV6: u16 = 27;
     pub const DESTINATION_IPV6: u16 = 28;
     pub const IP_VERSION: u16 = 60;
+    pub const SOURCE_MAC: u16 = 56;
+    pub const VLAN_ID: u16 = 58;
+    pub const DESTINATION_MAC: u16 = 80;
     /// flowStartSysUpTime and flowStart{Seconds,Milliseconds,Microseconds,Nanoseconds}.
     pub const FLOW_START_TIMES: [u16; 5] = [22, 150, 152, 154, 156];
     /// flowEndSysUpTime and flowEnd{Seconds,Milliseconds,Microseconds,Nanoseconds}.
@@ -171,6 +174,15 @@ fn from_layout_fields(flow: &LayoutFlow, layout: &Layout) -> FlowRecord {
         }
         if let Some([tos]) = array(value_of(flow, layout, element::IP_CLASS_OF_SERVICE, of)) {
             rec.tos[of] = tos;
+        }
+    }
+    // The items that only ntopng has.
+    for of in 0..2 {
+        if let Some(vlan) = array(value_of(flow, layout, element::VLAN_ID, of)) {
+            rec.vlan_id[of] = u16::from_be_bytes(vlan);
+        }
+        if let Some(mac) = array(end(element::SOURCE_MAC, element::DESTINATION_MAC, of)) {
+            rec.ethermac[of] = mac;
         }
     }
     if let Some([protocol]) = array(value_of(flow, layout, element::PROTOCOL, side)) {

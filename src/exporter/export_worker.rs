@@ -117,9 +117,12 @@ impl LayoutExportWorker {
                                 enc.build_and_send(&flow_refs, &target, &mut param)
                             }
                             #[cfg(feature = "ntopng")]
-                            LayoutRunEncoder::Ntopng => {
+                            LayoutRunEncoder::Ntopng(layout) => {
                                 crate::exporter::ntopng::send_layout_ntopng(
-                                    &flow_refs, &target, &mut param,
+                                    &flow_refs,
+                                    layout.as_ref(),
+                                    &target,
+                                    &mut param,
                                 )
                             }
                         };

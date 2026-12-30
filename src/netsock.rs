@@ -7,6 +7,10 @@ use crate::opts::RsoftflowdArgs;
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 
+/// The time given to a ZeroMQ subscriber after the connection.
+#[cfg(feature = "ntopng")]
+const ZMQ_SUBSCRIBE_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// Create the export targets and sockets.
 ///
 /// Original: netsock.c (`connsock()`), softflowd.c target setup, `parse_hostports()` (`options.c`),
@@ -40,8 +44,9 @@ pub fn setup_export_targets(
                                 log::error!("Failed to connect ZMQ socket {}: {}", connect_str, e);
                                 std::process::exit(1);
                             }
-                            std::thread::sleep(std::time::Duration::from_millis(100));
-                            std::thread::sleep(std::time::Duration::from_millis(200));
+                            // A PUB socket drops the messages that are sent before the
+                            // subscription has arrived, as with a file that is read at once.
+                            std::thread::sleep(ZMQ_SUBSCRIBE_WAIT);
                             targets.destinations.push(Destination {
                                 socket: ExportSocket::Zmq { context, socket },
                                 arg: addr_str.to_string(),

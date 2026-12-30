@@ -728,7 +728,10 @@ fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
                 }
                 line.clear();
             }
-            std::thread::sleep(std::time::Duration::from_millis(1000));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            // The subscriber takes up the connection, and subscribes, only when it is used.
+            let _ = receiver.recv_multipart(zmq::DONTWAIT);
+            std::thread::sleep(std::time::Duration::from_millis(500));
             // Keep draining stderr in the background so the child never blocks on pipe writes.
             std::thread::spawn(move || {
                 let mut rest = String::new();
@@ -765,5 +768,11 @@ fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
         assert!(parts[1].len() > 2, "{name}");
         // TLV payload header: TLV_VERSION = 1, TLV_FORMAT_TLV = 1.
         assert_eq!(&parts[1][..2], &[1, 1], "{name}");
+        // The destination address of the flows is in the record.
+        assert!(
+            parts[1].windows(8).any(|w| w == b"10.0.1.1"),
+            "{name}: {:?}",
+            parts[1]
+        );
     }
 }

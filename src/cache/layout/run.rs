@@ -34,8 +34,10 @@ pub enum LayoutRunEncoder {
     Template(LayoutEncoder),
     Fixed(FixedEncoder),
     /// ntopng TLV over ZeroMQ.
+    /// With the Layout of the configuration file, whose fields are the items of a record;
+    /// none for the preset, whose flows keep their endpoints.
     #[cfg(feature = "ntopng")]
-    Ntopng,
+    Ntopng(Option<Layout>),
 }
 
 /// The numbers that the text of the statistics shows for a Layout.
@@ -65,7 +67,7 @@ impl LayoutRun {
         let layout = preset_layout(&options).map_err(|errs| errs.join("; "))?;
         Ok(LayoutRun {
             table: LayoutFlowTable::new(&layout),
-            encoder: LayoutRunEncoder::Ntopng,
+            encoder: LayoutRunEncoder::Ntopng(None),
             clock: LayoutClock::new(),
         })
     }
@@ -75,7 +77,7 @@ impl LayoutRun {
     pub fn new_ntopng(layout: &Layout) -> Self {
         LayoutRun {
             table: LayoutFlowTable::new(layout),
-            encoder: LayoutRunEncoder::Ntopng,
+            encoder: LayoutRunEncoder::Ntopng(Some(layout.clone())),
             clock: LayoutClock::new(),
         }
     }
@@ -143,7 +145,7 @@ impl LayoutRun {
             LayoutRunEncoder::Template(encoder) => encoder.if_index = u32::from(if_index),
             LayoutRunEncoder::Fixed(encoder) => encoder.if_index = u32::from(if_index),
             #[cfg(feature = "ntopng")]
-            LayoutRunEncoder::Ntopng => {}
+            LayoutRunEncoder::Ntopng(_) => {}
         }
     }
 
@@ -256,9 +258,12 @@ impl LayoutRun {
                 }
                 LayoutRunEncoder::Fixed(encoder) => encoder.build_and_send(&refs, targets, param),
                 #[cfg(feature = "ntopng")]
-                LayoutRunEncoder::Ntopng => {
-                    crate::exporter::ntopng::send_layout_ntopng(&refs, targets, param)
-                }
+                LayoutRunEncoder::Ntopng(layout) => crate::exporter::ntopng::send_layout_ntopng(
+                    &refs,
+                    layout.as_ref(),
+                    targets,
+                    param,
+                ),
             };
             if res < 0 {
                 log::error!("Failed to export {} flows", len);
