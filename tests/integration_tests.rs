@@ -707,6 +707,7 @@ fn test_process_raw_packet_non_ip_and_too_short() {
 
     // Non-IP packet (Ethernet frame with unknown ethertype 0x0000)
     let non_ip_raw = rsoftflowd::capture::RawPacketEvent {
+        source: 0,
         linktype: rsoftflowd::packet_parser::DLT_EN10MB,
         data: vec![0; 14],
         caplen: 14,
@@ -733,6 +734,7 @@ fn test_process_raw_packet_non_ip_and_too_short() {
     short_data.extend_from_slice(&[0x08, 0x00]); // IPv4 ethertype
     short_data.push(0x45); // IPv4 version, IHL=5 but truncated
     let too_short_raw = rsoftflowd::capture::RawPacketEvent {
+        source: 0,
         linktype: rsoftflowd::packet_parser::DLT_EN10MB,
         data: short_data.clone(),
         caplen: short_data.len() as u32,

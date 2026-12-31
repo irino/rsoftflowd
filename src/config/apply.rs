@@ -6,10 +6,12 @@
 //! What the file says wins over the command line, with a warning.  What the file does not say
 //! is left to the command line.
 
-use super::generated::{Direction, Ipfix, IpfixCache, IpfixCacheFlowLookup, IpfixExportingProcess};
+use super::generated::{
+    Direction, Ipfix, IpfixCache, IpfixCacheFlowLookup, IpfixExportingProcess, IpfixObservationPoint,
+};
 use super::pipeline;
 use crate::cache::layout::compile::{Layout, compile_cache};
-use crate::opts::RsoftflowdArgs;
+use crate::opts::{InputOptions, RsoftflowdArgs};
 use crate::wire::ip_udp_header_size;
 
 /// The warnings that the changes made.
@@ -66,52 +68,133 @@ fn apply_collector(
     args.recv_buffer_size = Some(collector.receive_buffer_size_or_default());
 }
 
-/// Changes `args` as the Observation Point of `config` says.  `resolve()` has checked that
-/// there is exactly one.
+/// `-i` of an `ifName`: it is "[idx:]interface", so a name with a colon needs an index
+/// before it.
+fn interface_spec(name: &str) -> String {
+    if name.contains(':') {
+        format!("0:{name}")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The settings of one Observation Point that change how its input is read.
+fn apply_point(
+    point: &IpfixObservationPoint,
+    args: &mut RsoftflowdArgs,
+    warnings: &mut Warnings,
+    errors: &mut Vec<String>,
+) {
+    let file = point.offline_file.as_ref();
+    let interface = point.if_name.first();
+    if file.is_some() || interface.is_some() {
+        warnings.overrides(args, "interface", "-i");
+        warnings.overrides(args, "pcap_file", "-r");
+        warnings.overrides(args, "recv_port", "-R");
+        args.recv_port = None;
+        args.pcap_file = file.cloned();
+        args.interface = interface
+            .filter(|_| file.is_none())
+            .map(|name| interface_spec(name));
+    }
+    if let Some(promiscuous) = point.promiscuous {
+        warnings.overrides(args, "no_promisc", "-N");
+        args.no_promisc = !promiscuous;
+    }
+    if let Some(length) = point.snap_length {
+        warnings.overrides(args, "capture_length", "-C");
+        match u32::try_from(length) {
+            Ok(length) => args.capture_length = Some(length),
+            Err(_) => errors.push(format!("observationPoint: snapLength {length} is negative")),
+        }
+    }
+    if matches!(
+        point.direction,
+        Some(Direction::Ingress | Direction::Egress)
+    ) {
+        warnings.0.push(
+            "observationPoint: direction is not supported yet, both directions are observed"
+                .to_string(),
+        );
+    }
+}
+
+/// Changes `args` as the Observation Points that feed a Cache say: with one input as the
+/// options do, with several in `args.inputs`.
+fn apply_points(
+    config: &Ipfix,
+    path: &pipeline::Path,
+    args: &mut RsoftflowdArgs,
+    warnings: &mut Warnings,
+    errors: &mut Vec<String>,
+) {
+    let points: Vec<&IpfixObservationPoint> = path
+        .points
+        .iter()
+        .filter_map(|used| {
+            config
+                .observation_point
+                .iter()
+                .find(|p| p.name.as_deref() == Some(used.name.as_str()))
+        })
+        .collect();
+    if let [point] = points.as_slice()
+        && (point.offline_file.is_some() || point.if_name.len() < 2)
+    {
+        apply_point(point, args, warnings, errors);
+        return;
+    }
+    let given = args.clone();
+    let mut inputs = Vec::new();
+    for (index, point) in points.iter().enumerate() {
+        let mut of_point = given.clone();
+        apply_point(point, &mut of_point, warnings, errors);
+        let mut input = InputOptions {
+            point: index,
+            interface: None,
+            pcap_file: None,
+            no_promisc: of_point.no_promisc,
+            capture_length: of_point.capture_length,
+        };
+        if let Some(file) = &point.offline_file {
+            input.pcap_file = Some(file.clone());
+            inputs.push(input);
+        } else if point.if_name.is_empty() {
+            errors.push(format!(
+                "observationPoint \"{}\": ifName or offlineFile is needed when there are several inputs",
+                path.points[index].name
+            ));
+        } else {
+            for name in &point.if_name {
+                inputs.push(InputOptions {
+                    interface: Some(interface_spec(name)),
+                    ..input.clone()
+                });
+            }
+        }
+    }
+    let files = inputs.iter().filter(|i| i.pcap_file.is_some()).count();
+    if files > 0 && files < inputs.len() {
+        errors.push("observationPoint: offlineFile and ifName cannot be used together".to_string());
+    }
+    // What is looked at for the input as a whole is taken from the first one.
+    if let Some(first) = inputs.first() {
+        args.recv_port = None;
+        args.interface = first.interface.clone();
+        args.pcap_file = first.pcap_file.clone();
+        args.no_promisc = first.no_promisc;
+        args.capture_length = first.capture_length;
+    }
+    args.inputs = inputs;
+}
+
+/// Changes `args` as `config` says.
 pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, Vec<String>> {
     let mut warnings = Warnings::default();
     let mut errors = Vec::new();
-    for point in &config.observation_point {
-        let file = point.offline_file.as_ref();
-        let interface = point.if_name.first();
-        if file.is_some() || interface.is_some() {
-            warnings.overrides(args, "interface", "-i");
-            warnings.overrides(args, "pcap_file", "-r");
-            warnings.overrides(args, "recv_port", "-R");
-            args.recv_port = None;
-            args.pcap_file = file.cloned();
-            // -i is "[idx:]interface", so a name with a colon needs an index before it.
-            args.interface = interface.filter(|_| file.is_none()).map(|name| {
-                if name.contains(':') {
-                    format!("0:{name}")
-                } else {
-                    name.clone()
-                }
-            });
-        }
-        if let Some(promiscuous) = point.promiscuous {
-            warnings.overrides(args, "no_promisc", "-N");
-            args.no_promisc = !promiscuous;
-        }
-        if let Some(length) = point.snap_length {
-            warnings.overrides(args, "capture_length", "-C");
-            match u32::try_from(length) {
-                Ok(length) => args.capture_length = Some(length),
-                Err(_) => errors.push(format!("observationPoint: snapLength {length} is negative")),
-            }
-        }
-        if matches!(
-            point.direction,
-            Some(Direction::Ingress | Direction::Egress)
-        ) {
-            warnings.0.push(
-                "observationPoint: direction is not supported yet, both directions are observed"
-                    .to_string(),
-            );
-        }
-    }
-    apply_collector(config, args, &mut warnings, &mut errors);
     let path = pipeline::resolve(config)?;
+    apply_points(config, &path, args, &mut warnings, &mut errors);
+    apply_collector(config, args, &mut warnings, &mut errors);
     // Each Cache, and each of its Exporting Processes, changes its own copy of the options,
     // so that what one says is not seen by the next.
     let observed = args.clone();
@@ -119,7 +202,15 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
     for cache_path in &path.caches {
         let mut of_cache = observed.clone();
         apply_path(config, cache_path, &mut of_cache, &mut warnings, &mut errors);
-        if cache_path.selection_processes.len() > 1 {
+        let several_of_a_point = path.points.iter().any(|point| {
+            point
+                .selection_processes
+                .iter()
+                .filter(|name| cache_path.selection_processes.contains(name))
+                .count()
+                > 1
+        });
+        if several_of_a_point {
             warnings.0.push(format!(
                 "cache \"{}\": a packet that several of its Selection Processes select is counted once for each",
                 cache_path.name

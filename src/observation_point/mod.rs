@@ -57,6 +57,7 @@ pub fn setup_packet_capture(
     _track_level: TrackLevel,
     _max_num_label: u8,
     _full_l4hdr: bool,
+    source: usize,
     packet_tx: Sender<PacketEvent>,
     pcap_stats: Arc<Mutex<Option<(u64, u64, u64)>>>,
     graceful_shutdown: &'static AtomicBool,
@@ -181,6 +182,7 @@ pub fn setup_packet_capture(
                         // The statistics of a file are read once, at its end: libpcap has
                         // none for a file, so a call for each packet only builds an error.
                         let raw_event = RawPacketEvent {
+                            source,
                             linktype,
                             data,
                             caplen,
@@ -235,6 +237,7 @@ pub fn setup_packet_capture(
                         refresh_pcap_stats(&mut capture, &pcap_stats_clone, &mut last_stats);
 
                         let raw_event = RawPacketEvent {
+                            source,
                             linktype,
                             data,
                             caplen,
@@ -262,8 +265,86 @@ pub fn setup_packet_capture(
     (pcap_file_mode, file_source, start, capture_linktype)
 }
 
+/// Several files read as one input, the oldest packet first.
+pub struct MergedFiles {
+    files: Vec<MergedFile>,
+}
+
+struct MergedFile {
+    source: usize,
+    file: FileSource,
+    stats: SharedPcapStats,
+    /// The next packet of the file.
+    next: Option<RawPacketEvent>,
+    ended: bool,
+}
+
+impl MergedFiles {
+    /// Each item is the index of the input, the file and where its statistics go.
+    pub fn new(files: Vec<(usize, FileSource, SharedPcapStats)>) -> Self {
+        MergedFiles {
+            files: files
+                .into_iter()
+                .map(|(source, file, stats)| MergedFile {
+                    source,
+                    file,
+                    stats,
+                    next: None,
+                    ended: false,
+                })
+                .collect(),
+        }
+    }
+
+    /// The oldest of the next packets of the files; `None` when all have ended.  Packets of
+    /// the same time are given in the order of the files.
+    pub fn next_packet(&mut self) -> Result<Option<RawPacketEvent>, String> {
+        for merged in &mut self.files {
+            if merged.ended || merged.next.is_some() {
+                continue;
+            }
+            match merged.file.capture.next_packet() {
+                Ok(packet) => {
+                    #[allow(clippy::unnecessary_cast)]
+                    let timestamp = TimeVal {
+                        tv_sec: packet.header.ts.tv_sec as i64,
+                        tv_usec: packet.header.ts.tv_usec as i32,
+                    };
+                    merged.next = Some(RawPacketEvent {
+                        source: merged.source,
+                        linktype: merged.file.linktype,
+                        data: packet.data.to_vec(),
+                        caplen: packet.header.caplen,
+                        orig_len: packet.header.len,
+                        timestamp,
+                    });
+                }
+                Err(pcap::Error::NoMorePackets) => {
+                    merged.ended = true;
+                    if let Ok(st) = merged.file.capture.stats() {
+                        *merged.stats.lock().unwrap() =
+                            Some((st.received as u64, st.dropped as u64, st.if_dropped as u64));
+                    }
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        let oldest = self
+            .files
+            .iter_mut()
+            .filter(|merged| merged.next.is_some())
+            .min_by_key(|merged| {
+                merged
+                    .next
+                    .as_ref()
+                    .map(|p| (p.timestamp.tv_sec, p.timestamp.tv_usec))
+            });
+        Ok(oldest.and_then(|merged| merged.next.take()))
+    }
+}
+
 /// received, dropped, dropped by the interface
-type SharedPcapStats = Arc<Mutex<Option<(u64, u64, u64)>>>;
+pub type SharedPcapStats = Arc<Mutex<Option<(u64, u64, u64)>>>;
 
 /// Copy the libpcap counters for the control socket and the final statistics, at
 /// most once a second (the call is a system call).

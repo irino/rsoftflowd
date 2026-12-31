@@ -17,10 +17,6 @@ pub fn check(config: &Ipfix) -> Vec<String> {
             errors.push(format!("{place}: {name} is not supported"));
         }
     };
-    for point in &config.observation_point {
-        let place = "observationPoint";
-        refuse(point.if_name.len() > 1, place, "more than one ifName");
-    }
     for exporter in &config.exporting_process {
         let place = "exportingProcess";
         let fallback = exporter

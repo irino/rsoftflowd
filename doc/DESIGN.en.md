@@ -176,18 +176,18 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | --- | --- | --- | --- |
 | B1 | Path construction by references | `src/config/pipeline.rs`; a SelectionProcess without `cache` is not used (warning), a Cache without `exportingProcess` only measures and counts (WP8b) | Done |
 | B2 | 1 ObservationPoint → N SelectionProcesses | In parallel, not chained (WP8b) | Done |
-| B3 | N ObservationPoints → 1 SelectionProcess | Per-observation-point Selector state (Selection Sequence) | Todo |
+| B3 | N ObservationPoints → 1 SelectionProcess | Selector instances (Selection Sequence) per ObservationPoint (WP9) | Done |
 | B4 | N SelectionProcesses → 1 Cache | RFC 6728 section 3.1; a packet selected by several is counted once for each (warning) (WP8b) | Done |
 | B5 | Multiple Caches | Flow table, expiry, statistics and export state per Cache (WP8b) | Done |
 | B6 | 1 Cache → N ExportingProcesses | Destinations, version, Template state, sequence numbers and source addresses per ExportingProcess (WP8a, `src/exporter/process.rs`); needs a `cacheLayout` | Done |
-| B7 | Observation Domain separation | MUST NOT merge packets with different `observationDomainId` into one flow | Todo |
+| B7 | Observation Domain separation | A flow table and export state per (Cache, `observationDomainId`) (`MUST`, WP9) | Done |
 
 ### C. ObservationPoint
 
 | ID | Item | Status & Details | State |
 | --- | --- | --- | --- |
 | C1 | Single `ifName` | Overrides `-i` (prepends `0:` if name contains `:`) | Done |
-| C2 | Multiple `ifName` / ObservationPoints | Currently single input only | Todo |
+| C2 | Several `ifName`, several ObservationPoints | Captured together; several `offlineFile` are read in time order (WP9) | Done |
 | C3 | `offlineFile` (goflowd ext) | Overrides `-r` (takes precedence over `ifName`) | Done |
 | C4 | `promiscuous` (goflowd ext) | Overrides `-N` (YANG default `false`) | Done |
 | C5 | `snapLength` (goflowd ext) | Overrides `-C` (YANG default `1518`) | Done |
@@ -527,7 +527,7 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
 | [x] | **WP8a** | Stage 5: 1 Cache → N ExportingProcesses (B6) | `src/config/`, `src/cache/run.rs`, `src/exporter/process.rs` | |
 | [x] | **WP8b** | Stage 5: multiple Caches and SelectionProcesses (B1, B2, B4, B5, E8) | `src/config/`, `src/bin/rsoftflowd.rs`, `src/cache/run.rs`, `src/capture.rs` | |
-| [ ] | **WP9** | Stage 6: multiple ObservationPoints (B3, B7, C2) | `src/observation_point/`, `src/selector/` | |
+| [x] | **WP9** | Stage 6: multiple ObservationPoints (B3, B7, C2) | `src/config/`, `src/observation_point/`, `src/bin/rsoftflowd.rs` | |
 | [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | Deferred: RFC 7011 transports (SCTP reconnect / PMTU / TLS & DTLS via `rtc-dtls` / PR-SCTP) | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
@@ -781,8 +781,15 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.16 WP9: Stage 6 — Multiple ObservationPoints (B3, B7, C2)
 
-- **Status**: `[ ]` / **Commit**: `_______`
-- Per-ObservationPoint Selector state (Selection Sequence), flow separation by `observationDomainId` (B7 `MUST`), and multi-interface capture.
+- **Status**: `[x]` / **Commit**: `_______`
+- Each ObservationPoint has its own Selector instances, so states and counters are separate (B3). Several `ifName` of one ObservationPoint share one Selection Sequence.
+- There is a flow table per (Cache, `observationDomainId`) (B7); without `observationDomainId` it is 0. ObservationPoints of the same Domain share the table.
+  - Each Domain has its own Transport Session of the ExportingProcesses (socket, sequence numbers, Templates).
+  - `maxFlows` applies to each Domain, not to the Cache as a whole.
+  - `-M` and `-v psamp` cannot be used with two or more Domains.
+- With two or more inputs every ObservationPoint needs `ifName` or `offlineFile`, and the two cannot be mixed. Several `offlineFile` must be regular files and are read in the order of the packet times (C2).
+- Flows do not record the interface they came from. In a flow table fed by several interfaces, `ingressInterface` / `egressInterface` and the interface of the Options Data are 0 / empty.
+- The `ifName` of one ObservationPoint need the same data link type. The MAC address of `-H` is detected only with one input.
 
 ### 6.17 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
 

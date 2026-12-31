@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
-//! The paths from an Observation Point to the Exporting Processes (RFC 6728 section 3).
+//! The paths from the Observation Points to the Exporting Processes (RFC 6728 section 3).
 //!
-//! rsoftflowd has one input.  Its Observation Point can refer to several Selection Processes,
-//! each of which feeds at most one Cache; a Cache can be fed by several of them and can have
-//! several Exporting Processes.  A Selection Process without cache and a Cache without
-//! Exporting Process are allowed (RFC 6728 sections 3 and 4).  A second Observation Point is
-//! refused.
+//! An Observation Point can refer to several Selection Processes, and a Selection Process can
+//! be referred to by several Observation Points.  Each Selection Process feeds at most one
+//! Cache; a Cache can be fed by several of them and can have several Exporting Processes.  A
+//! Selection Process without cache and a Cache without Exporting Process are allowed
+//! (RFC 6728 sections 3 and 4).
 
 use super::generated::Ipfix;
 
@@ -17,8 +17,42 @@ pub struct Path {
     /// The Caches that are fed, in the order in which the Observation Point reaches them; at
     /// least one.
     pub caches: Vec<CachePath>,
+    /// The Observation Points that feed a Cache, at least one.
+    pub points: Vec<PointPath>,
     /// What is configured and is not on a path, for the warnings.
     pub unused: Vec<String>,
+}
+
+/// One Observation Point that feeds at least one Cache.
+#[derive(Debug, PartialEq)]
+pub struct PointPath {
+    pub name: String,
+    /// `observationDomainId`; 0 when it is not given.
+    pub observation_domain_id: u32,
+    /// Its Selection Processes that have a Cache.  Each of them is one Selection Sequence.
+    pub selection_processes: Vec<String>,
+}
+
+impl Path {
+    /// The pairs of a Cache (its index in `caches`) and an Observation Domain that feeds it.
+    /// Each pair has its own flow table: packets of different Observation Domains are never
+    /// in the same Flow (RFC 6728 section 3.1).
+    pub fn units(&self) -> Vec<(usize, u32)> {
+        let mut units: Vec<(usize, u32)> = Vec::new();
+        for (index, cache) in self.caches.iter().enumerate() {
+            for point in &self.points {
+                let unit = (index, point.observation_domain_id);
+                let feeds = point
+                    .selection_processes
+                    .iter()
+                    .any(|name| cache.selection_processes.contains(name));
+                if feeds && !units.contains(&unit) {
+                    units.push(unit);
+                }
+            }
+        }
+        units
+    }
 }
 
 /// One Cache with what feeds it and what it feeds.
@@ -31,18 +65,6 @@ pub struct CachePath {
     pub exporting_processes: Vec<String>,
 }
 
-/// The one item of `items`, or an error that says how many there are.
-fn only<'a, T>(items: &'a [T], what: &str, errors: &mut Vec<String>) -> Option<&'a T> {
-    if items.len() != 1 {
-        errors.push(format!(
-            "{what}: {} given, exactly 1 is supported",
-            items.len()
-        ));
-        return None;
-    }
-    items.first()
-}
-
 /// Follows the references of `config`, which `validate()` has checked.
 pub fn resolve(config: &Ipfix) -> Result<Path, Vec<String>> {
     let mut errors = Vec::new();
@@ -51,35 +73,56 @@ pub fn resolve(config: &Ipfix) -> Result<Path, Vec<String>> {
 }
 
 fn follow(config: &Ipfix, errors: &mut Vec<String>) -> Option<Path> {
-    let point = only(&config.observation_point, "observationPoint", errors)?;
-    if point.selection_process.is_empty() {
+    if config.observation_point.is_empty() {
+        errors.push("observationPoint: 0 given, at least 1 is needed".to_string());
+        return None;
+    }
+    if config
+        .observation_point
+        .iter()
+        .all(|point| point.selection_process.is_empty())
+    {
         errors.push(
             "selectionProcess of the observationPoint: 0 given, at least 1 is needed".to_string(),
         );
         return None;
     }
     let mut caches: Vec<CachePath> = Vec::new();
-    for name in &point.selection_process {
-        let process = config
-            .selection_process
-            .iter()
-            .find(|p| p.name.as_ref() == Some(name))?;
-        let Some(cache_name) = &process.cache else {
-            continue;
-        };
-        if let Some(path) = caches.iter_mut().find(|c| &c.name == cache_name) {
-            path.selection_processes.push(name.clone());
-            continue;
+    let mut points: Vec<PointPath> = Vec::new();
+    for point in &config.observation_point {
+        let mut fed = Vec::new();
+        for name in &point.selection_process {
+            let process = config
+                .selection_process
+                .iter()
+                .find(|p| p.name.as_ref() == Some(name))?;
+            let Some(cache_name) = &process.cache else {
+                continue;
+            };
+            fed.push(name.clone());
+            if let Some(path) = caches.iter_mut().find(|c| &c.name == cache_name) {
+                if !path.selection_processes.contains(name) {
+                    path.selection_processes.push(name.clone());
+                }
+                continue;
+            }
+            let cache = config
+                .cache
+                .iter()
+                .find(|c| c.name.as_ref() == Some(cache_name))?;
+            caches.push(CachePath {
+                name: cache_name.clone(),
+                selection_processes: vec![name.clone()],
+                exporting_processes: cache.exporting_process.clone(),
+            });
         }
-        let cache = config
-            .cache
-            .iter()
-            .find(|c| c.name.as_ref() == Some(cache_name))?;
-        caches.push(CachePath {
-            name: cache_name.clone(),
-            selection_processes: vec![name.clone()],
-            exporting_processes: cache.exporting_process.clone(),
-        });
+        if !fed.is_empty() {
+            points.push(PointPath {
+                name: point.name.clone().unwrap_or_default(),
+                observation_domain_id: point.observation_domain_id.unwrap_or(0),
+                selection_processes: fed,
+            });
+        }
     }
     if caches.is_empty() {
         errors.push(
@@ -119,5 +162,15 @@ fn follow(config: &Ipfix, errors: &mut Vec<String>) -> Option<Path> {
         config.exporting_process.iter().map(|e| &e.name).collect(),
         &used_exporters,
     );
-    Some(Path { caches, unused })
+    let used_points: Vec<String> = points.iter().map(|p| p.name.clone()).collect();
+    note(
+        "observationPoint",
+        config.observation_point.iter().map(|p| &p.name).collect(),
+        &used_points,
+    );
+    Some(Path {
+        caches,
+        points,
+        unused,
+    })
 }

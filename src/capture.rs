@@ -17,6 +17,8 @@ use std::thread;
 
 #[derive(Debug)]
 pub struct RawPacketEvent {
+    /// The index of the input that the packet was read from.
+    pub source: usize,
     pub linktype: i32,
     pub data: Vec<u8>,
     pub caplen: u32,
@@ -68,6 +70,7 @@ pub fn spawn_psamp_receiver(
                     }
                     for frame in input.frames {
                         let raw_event = RawPacketEvent {
+                            source: 0,
                             linktype: 1, // LINKTYPE_ETHERNET
                             caplen: frame.data.len() as u32,
                             orig_len: frame.orig_len,

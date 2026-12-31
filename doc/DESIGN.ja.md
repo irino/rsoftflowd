@@ -178,18 +178,18 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | --- | --- | --- | --- |
 | B1 | 参照をたどった経路の組み立て | `src/config/pipeline.rs`。`cache` なしの SelectionProcess は使わず（警告）、`exportingProcess` なしの Cache は計測と統計だけを行う（WP8b） | 済 |
 | B2 | 1 ObservationPoint → 複数 SelectionProcess | 並列処理（直列につながない）。WP8b | 済 |
-| B3 | 複数 ObservationPoint → 1 SelectionProcess | 観測点ごとに Selector 状態（Selection Sequence）を分離 | 未 |
+| B3 | 複数 ObservationPoint → 1 SelectionProcess | 観測点ごとに Selector のインスタンス（Selection Sequence）を持つ（WP9） | 済 |
 | B4 | 複数 SelectionProcess → 1 Cache | RFC 6728 3.1 節。複数が選んだパケットは、それぞれの分として数える（警告）。WP8b | 済 |
 | B5 | 複数 Cache | フローテーブル・期限管理・統計・送信状態を Cache ごとに保持（WP8b） | 済 |
 | B6 | 1 Cache → 複数 ExportingProcess | 宛先・版・Template 状態・シーケンス番号・送信元アドレスを ExportingProcess ごとに分離（WP8a、`src/exporter/process.rs`）。`cacheLayout` が必要 | 済 |
-| B7 | Observation Domain の分離 | 異なる `observationDomainId` のパケットを同一フローにまとめない（MUST） | 未 |
+| B7 | Observation Domain の分離 | (Cache, `observationDomainId`) ごとにフロー表と送信状態を分ける（MUST、WP9） | 済 |
 
 ### C. ObservationPoint
 
 | ID | 項目 | 現状と詳細 | 状態 |
 | --- | --- | --- | --- |
 | C1 | `ifName`（1 つ） | `-i` を上書き（コロンを含む名前は `0:` を前置） | 済 |
-| C2 | `ifName`（複数）、複数 ObservationPoint | 現在は入力 1 つのみ | 未 |
+| C2 | `ifName`（複数）、複数 ObservationPoint | 同時にキャプチャ。複数の `offlineFile` は時刻順に読む（WP9） | 済 |
 | C3 | `offlineFile`（goflowd 拡張） | `-r` を上書き（`ifName` より優先） | 済 |
 | C4 | `promiscuous`（goflowd 拡張） | `-N` を上書き（YANG default `false`） | 済 |
 | C5 | `snapLength`（goflowd 拡張） | `-C` を上書き（YANG default `1518`） | 済 |
@@ -532,7 +532,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
 | [x] | **WP8a** | 段階 5: 1 Cache → 複数 ExportingProcess（B6） | `src/config/`, `src/cache/run.rs`, `src/exporter/process.rs` | |
 | [x] | **WP8b** | 段階 5: 複数 Cache・複数 SelectionProcess（B1, B2, B4, B5, E8） | `src/config/`, `src/bin/rsoftflowd.rs`, `src/cache/run.rs`, `src/capture.rs` | |
-| [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B3, B7, C2） | `src/observation_point/`, `src/selector/` | |
+| [x] | **WP9** | 段階 6: 複数 ObservationPoint（B3, B7, C2） | `src/config/`, `src/observation_point/`, `src/bin/rsoftflowd.rs` | |
 | [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | 段階 7: `immediateCache`（PSAMP 統合）・`permanentCache`・Options 等 + `--collector` の YANG `collectingProcess` マッピング（H1） | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | 後回し: RFC 7011 トランスポート拡張（SCTP 再接続 / PMTU / TLS・DTLS (`rtc-dtls`) / PR-SCTP） | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
@@ -837,10 +837,15 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.16 WP9: 段階 6（複数 ObservationPoint: B3, B7, C2）
 
-- **状態**: `[ ]` / **Commit**: `_______`
-- 複数 ObservationPoint → 1 SelectionProcess での Selector 状態（Selection Sequence）の観測点別分離（B3）。
-- 異なる `observationDomainId` のパケットを同一フローにまとめない（B7, MUST）。
-- 複数 `ifName` / 複数 ObservationPoint 同時キャプチャ（C2）。
+- **状態**: `[x]` / **Commit**: `_______`
+- 観測点ごとに SelectionProcess の Selector を別々に作り、状態と統計を分ける（B3）。1 つの観測点の複数 `ifName` は、1 つの Selection Sequence を共有する。
+- フロー表は (Cache, `observationDomainId`) ごとに持つ（B7）。`observationDomainId` がなければ 0。同じ Domain の観測点は同じフロー表を使う。
+  - Domain ごとに ExportingProcess の Transport Session（ソケット、連番、Template）が分かれる。
+  - `maxFlows` は Domain ごとに適用する（Cache 全体の上限ではない）。
+  - Domain が 2 つ以上の場合、`-M` と `-v psamp` は使えない。
+- 入力が 2 つ以上の場合、すべての観測点に `ifName` か `offlineFile` が必要で、混在はできない。複数の `offlineFile` は通常ファイルに限り、パケットの時刻順に読む（C2）。
+- フローは受信インタフェースを記録しない。複数のインタフェースから入力されるフロー表では、`ingressInterface` / `egressInterface` と Options Data のインタフェースは 0 / 空になる。
+- 同じ観測点の `ifName` はデータリンク型が同じであること。`-H` の MAC アドレス自動検出は入力が 1 つの場合のみ。
 
 ### 6.17 WP10: 段階 7 & `collectingProcess` マッピング（E1, E4, G5, G9〜G12, H1）
 

@@ -43,6 +43,8 @@ use rsoftflowd::exporter::process::{ExportState, ExportingProcess};
 use rsoftflowd::exporter::psamp::send_psamp_idle_template;
 use rsoftflowd::format::format_ethermac;
 use rsoftflowd::netsock::setup_export_targets;
+use rsoftflowd::observation_point::{MergedFiles, SharedPcapStats};
+use rsoftflowd::opts::InputOptions;
 use rsoftflowd::opts::{
     RsoftflowdArgs, apply_timeouts, parse_boot_time_reinit, parse_interface_spec, parse_mac_address,
 };
@@ -215,24 +217,41 @@ fn template_settings(args: &RsoftflowdArgs) -> TemplateSettings {
     }
 }
 
-/// One Cache with what feeds it and where it exports to: its own flow table, counters,
-/// selection states and Exporting Processes.
+/// The flow table of one Cache for one Observation Domain, with what feeds it and where it
+/// exports to: its own counters, selection states and Exporting Processes.
 struct Metering {
-    /// The name in the configuration file.
-    name: String,
+    /// The line before what is shown of it, when there are several.
+    title: String,
     param: FlowTrackParameters,
     run: LayoutRun,
     targets: NetflowTarget,
-    /// The Selection Processes whose output enters the Cache; none without a configuration.
-    selection: Vec<SelectionProcess>,
+    /// The Selection Sequences whose output enters the Cache: for each Observation Point,
+    /// its own instances of the Selection Processes.  Without a configuration file there is
+    /// one Observation Point with none.
+    selection: Vec<PointSelection>,
     want_v6: bool,
     expiry_wakeup: Option<Instant>,
 }
 
-/// Gives a packet to every Cache, once for each of its Selection Processes that selects it.
-fn feed_packet(caches: &mut [Metering], scratch: &mut ParsedPacket, raw: &RawPacket<'_>) {
+struct PointSelection {
+    /// The index of the Observation Point.
+    point: usize,
+    processes: Vec<SelectionProcess>,
+}
+
+/// Gives a packet of the Observation Point `point` to every Cache that it feeds, once for
+/// each of the Selection Processes that selects it.
+fn feed_packet(
+    caches: &mut [Metering],
+    scratch: &mut ParsedPacket,
+    raw: &RawPacket<'_>,
+    point: usize,
+) {
     for cache in caches {
-        for _ in 0..count_selections(&mut cache.param, &mut cache.selection, raw) {
+        let Some(sequences) = cache.selection.iter_mut().find(|s| s.point == point) else {
+            continue;
+        };
+        for _ in 0..count_selections(&mut cache.param, &mut sequences.processes, raw) {
             layout_cb(
                 &mut cache.param,
                 &mut cache.run,
@@ -248,10 +267,18 @@ fn feed_packet(caches: &mut [Metering], scratch: &mut ParsedPacket, raw: &RawPac
 /// The line before what is shown of one Cache, when there are several.
 fn cache_title(caches: &[Metering], cache: &Metering) -> String {
     if caches.len() > 1 {
-        format!("Cache \"{}\":\n", cache.name)
+        cache.title.clone()
     } else {
         String::new()
     }
+}
+
+/// The sums of the libpcap counters of the inputs; `None` while none has been read.
+fn total_pcap_stats(stats: &[SharedPcapStats]) -> Option<(u64, u64, u64)> {
+    stats
+        .iter()
+        .filter_map(|input| *input.lock().unwrap())
+        .reduce(|a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
 }
 
 /// The statistics of all Caches, without the header.
@@ -263,6 +290,21 @@ fn statistics_of(caches: &[Metering], pcap_stats: Option<(u64, u64, u64)>) -> St
                 + &render_layout_statistics_body(&c.param, pcap_stats, c.run.summary())
         })
         .collect()
+}
+
+/// The interface index and the name of one of several inputs, as `init_tracker()` gives them
+/// for one.
+fn input_interface(input: &InputOptions) -> (u16, String) {
+    let Some(spec) = input.interface.as_deref() else {
+        return (0, input.pcap_file.clone().unwrap_or_default());
+    };
+    let (given, name) = parse_interface_spec(spec);
+    let index = if spec.contains(':') {
+        given
+    } else {
+        nix::net::if_::if_nametoindex(name.as_str()).unwrap_or(1) as u16
+    };
+    (index, name)
 }
 
 /// The encoder of an Exporting Process after the first one of its Cache.
@@ -522,12 +564,15 @@ fn run_main_loop(
     ctl_path: Option<String>,
     control_listener: Option<UnixListener>,
     pcap_file_mode: bool,
-    pcap_stats: Arc<Mutex<Option<(u64, u64, u64)>>>,
+    pcap_stats: Vec<SharedPcapStats>,
     packet_rx: std::sync::mpsc::Receiver<PacketEvent>,
     pidfile_path: Option<String>,
     boottime: libc::clock_t,
     cmd_rx: std::sync::mpsc::Receiver<ControlCommand>,
     mut file_source: Option<FileSource>,
+    mut merged_files: Option<MergedFiles>,
+    // The Observation Point of each input.
+    input_points: Vec<usize>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut stop_gather = false;
     // The parsed packet that every packet is written into, as C passes one flow structure.
@@ -542,7 +587,7 @@ fn run_main_loop(
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
                 ControlCommand::Statistics { resp } => {
-                    let st = *pcap_stats.lock().unwrap();
+                    let st = total_pcap_stats(&pcap_stats);
                     rsoftflowd::exporter::export_worker::merge_counters(&mut caches[0].param);
                     let stats_str = with_header(&caches[0].param, statistics_of(&caches, st));
                     let _ = resp.send(format!("{}{}", prefix, stats_str));
@@ -670,7 +715,7 @@ fn run_main_loop(
                                 orig_len: packet.header.len,
                                 timestamp,
                             };
-                            feed_packet(&mut caches, &mut scratch, &raw);
+                            feed_packet(&mut caches, &mut scratch, &raw, input_points[0]);
                         }
                         packets_processed_this_loop += 1;
                         if packets_processed_this_loop >= batch_limit {
@@ -680,7 +725,7 @@ fn run_main_loop(
                     Err(pcap::Error::NoMorePackets) => {
                         // The statistics of a file are read once, at its end.
                         if let Ok(st) = source.capture.stats() {
-                            *pcap_stats.lock().unwrap() =
+                            *pcap_stats[0].lock().unwrap() =
                                 Some((st.received as u64, st.dropped as u64, st.if_dropped as u64));
                         }
                         log::info!("Shutting down after pcap EOF");
@@ -694,7 +739,17 @@ fn run_main_loop(
                 }
                 continue;
             }
-            let next = if pcap_file_mode {
+            // Several files are read here too, merged by the time of their packets.
+            let next = if let Some(files) = merged_files.as_mut() {
+                match files.next_packet() {
+                    Ok(Some(event)) => Ok(PacketEvent::Raw(event)),
+                    Ok(None) => {
+                        log::info!("Shutting down after pcap EOF");
+                        Err(std::sync::mpsc::TryRecvError::Disconnected)
+                    }
+                    Err(message) => Ok(PacketEvent::ReadError(message)),
+                }
+            } else if pcap_file_mode {
                 packet_rx
                     .recv_timeout(Duration::from_millis(50))
                     .map_err(|e| match e {
@@ -722,7 +777,8 @@ fn run_main_loop(
                             orig_len: raw_event.orig_len,
                             timestamp: raw_event.timestamp,
                         };
-                        feed_packet(&mut caches, &mut scratch, &raw);
+                        let point = input_points[raw_event.source];
+                        feed_packet(&mut caches, &mut scratch, &raw, point);
                     }
                     packets_processed_this_loop += 1;
                     if packets_processed_this_loop >= batch_limit {
@@ -807,7 +863,7 @@ fn run_main_loop(
             // As C: the statistics go to stdout only when a file is read (-r),
             // not at the end of a live capture.
             if pcap_file_mode {
-                let st = *pcap_stats.lock().unwrap();
+                let st = total_pcap_stats(&pcap_stats);
                 print!("{}", statistics_of(&caches, st));
             }
             break;
@@ -871,15 +927,6 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rsock = validate_options(&args);
     let (track_level, boottime, if_index, mut param) = init_tracker(&args);
 
-    // The one Observation Point of the configuration file.
-    let observation_domain_id = config
-        .iter()
-        .flat_map(|c| &c.observation_point)
-        .find_map(|p| p.observation_domain_id);
-    if let Some(id) = observation_domain_id {
-        param.observation_domain_id = id;
-    }
-
     param.report_lack_of_resources = config.is_some();
 
     ipfix_set_template_refresh(
@@ -909,25 +956,91 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(rsoftflowd::config::apply::path_splits)
         .unwrap_or_default();
 
-    // One entry for each Cache; without a configuration file there is one.
+    // The inputs: those of `args.inputs`, or the one of `-i`, `-r` or `-R`.
+    let inputs = if args.inputs.is_empty() {
+        vec![InputOptions {
+            point: 0,
+            interface: args.interface.clone(),
+            pcap_file: args.pcap_file.clone(),
+            no_promisc: args.no_promisc,
+            capture_length: args.capture_length,
+        }]
+    } else {
+        args.inputs.clone()
+    };
+    // The interface index and the name of each input.
+    let interfaces: Vec<(u16, String)> = if inputs.len() == 1 {
+        vec![(if_index, param.interface_name.clone())]
+    } else {
+        inputs.iter().map(input_interface).collect()
+    };
+
+    // One entry for each Cache and Observation Domain; without a configuration file there
+    // is one.
     let cache_args: Vec<&RsoftflowdArgs> =
         std::iter::once(&args).chain(&args.more_caches).collect();
+    let units = path.as_ref().map_or_else(|| vec![(0, 0)], |p| p.units());
+    if units.len() > 1 && (param.use_thread || is_psamp) {
+        eprintln!("rsoftflowd: -M and PSAMP cannot be used with several Observation Domains");
+        std::process::exit(1);
+    }
+    let several_domains = units.iter().any(|unit| unit.1 != units[0].1);
     let mut first_param = Some(param);
     let mut caches = Vec::new();
     let mut encoders = Vec::new();
-    for (index, &of_cache) in cache_args.iter().enumerate() {
-        let param = match first_param.take() {
+    for (unit, &(index, domain)) in units.iter().enumerate() {
+        let of_cache = cache_args[index];
+        let mut param = match first_param.take() {
             Some(param) => param,
             None => {
                 validate_exporter_options(of_cache);
                 let (_, _, _, mut param) = init_tracker(of_cache);
-                if let Some(id) = observation_domain_id {
-                    param.observation_domain_id = id;
-                }
                 param.report_lack_of_resources = true;
                 param
             }
         };
+        param.observation_domain_id = domain;
+
+        // The Observation Points of the domain that feed the Cache.
+        let points: Vec<usize> = path.as_ref().map_or_else(
+            || vec![0],
+            |p| {
+                p.points
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, point)| {
+                        point.observation_domain_id == domain
+                            && point
+                                .selection_processes
+                                .iter()
+                                .any(|name| p.caches[index].selection_processes.contains(name))
+                    })
+                    .map(|(at, _)| at)
+                    .collect()
+            },
+        );
+        // The flows do not record their interface: it is known with one input only.
+        let mut of_unit = inputs
+            .iter()
+            .zip(&interfaces)
+            .filter(|(input, _)| points.contains(&input.point))
+            .map(|(_, interface)| interface);
+        let (if_index, interface_name) = match (of_unit.next(), of_unit.next()) {
+            (Some(only), None) => only.clone(),
+            _ => (0, String::new()),
+        };
+        param.interface_name = interface_name;
+
+        let mut title = String::new();
+        if let Some(cache) = path.as_ref().map(|p| &p.caches[index]) {
+            let domain = if several_domains {
+                format!(" (Observation Domain {domain})")
+            } else {
+                String::new()
+            };
+            title = format!("Cache \"{}\"{domain}:\n", cache.name);
+        }
+
         let layout = layouts.get(index).and_then(Option::as_ref);
         let split = |exporter: usize| {
             splits
@@ -939,7 +1052,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut run = new_layout_run(of_cache, layout, split(0), track_level, if_index);
         // -F, or flowLookup of the configuration file, which the tracker has taken.
         run.set_flow_lookup(param.flow_lookup);
-        if index > 0 {
+        // The settings of the whole program are those of the first unit.
+        if unit > 0 {
             run.set_first_settings(template_settings(of_cache), max_l4_payload(of_cache));
         }
         // `check_layout()` has seen that there is a cacheLayout when there are several.
@@ -963,11 +1077,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .chain(&of_cache.more_exporters)
                 .any(|a| matches!(export_version(a), 9 | 10));
         caches.push(Metering {
-            name: path
-                .as_ref()
-                .and_then(|p| p.caches.get(index))
-                .map(|c| c.name.clone())
-                .unwrap_or_default(),
+            title,
             targets: NetflowTarget {
                 destinations: Vec::new(),
                 version: export_version(of_cache),
@@ -975,7 +1085,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             param,
             run,
-            selection: Vec::new(),
+            selection: points
+                .iter()
+                .map(|&point| PointSelection {
+                    point,
+                    processes: Vec::new(),
+                })
+                .collect(),
             want_v6,
             expiry_wakeup: None,
         });
@@ -1001,80 +1117,135 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let pcap_stats = Arc::new(Mutex::new(None));
     let (packet_tx, packet_rx) = channel::<PacketEvent>();
 
-    let capture_dev = if let Some(ref if_spec) = args.interface {
-        let (_, name) = parse_interface_spec(if_spec);
-        if name.is_empty() {
-            eprintln!("Wrong interface is specified.\n");
-            std::process::exit(1);
-        }
-        Some(name)
-    } else {
-        None
-    };
-
-    // The source is opened before the daemonization and before the privileges
-    // are dropped, as the C version does.  The thread that reads it is started
+    // The sources are opened before the daemonization and before the privileges
+    // are dropped, as the C version does.  The threads that read them are started
     // after the daemonization and the start-up log lines below (a thread does not
     // survive a fork).
     // As C: -R is the source only when neither -i nor -r is given.  Otherwise its socket
     // stays bound (in `rsock`) and is not read.
-    let (pcap_file_mode, file_source, start_capture, linktype): (
-        bool,
-        Option<FileSource>,
-        CaptureStart,
-        i32,
-    ) = if let Some(socket) = rsock
-        .as_ref()
-        .filter(|_| args.interface.is_none() && args.pcap_file.is_none())
-    {
-        let socket = socket
-            .try_clone()
-            .expect("Failed to duplicate the PSAMP receive socket");
-        (
-            false,
-            None,
-            Box::new(move || spawn_psamp_receiver(socket, packet_tx, &GRACEFUL_SHUTDOWN)),
-            rsoftflowd::packet_parser::DLT_EN10MB,
-        )
+    let mut pcap_file_mode = false;
+    let mut pcap_stats: Vec<SharedPcapStats> = Vec::new();
+    let mut file_sources: Vec<(usize, FileSource, SharedPcapStats)> = Vec::new();
+    let mut start_captures: Vec<CaptureStart> = Vec::new();
+    let mut linktypes = Vec::new();
+    let mut capture_devs = Vec::new();
+    for (source, input) in inputs.iter().enumerate() {
+        let mut of_input = args.clone();
+        of_input.interface = input.interface.clone();
+        of_input.pcap_file = input.pcap_file.clone();
+        of_input.no_promisc = input.no_promisc;
+        of_input.capture_length = input.capture_length;
+        let capture_dev = input.interface.as_deref().map(|if_spec| {
+            let (_, name) = parse_interface_spec(if_spec);
+            if name.is_empty() {
+                eprintln!("Wrong interface is specified.\n");
+                std::process::exit(1);
+            }
+            name
+        });
+        let stats: SharedPcapStats = Arc::new(Mutex::new(None));
+        pcap_stats.push(stats.clone());
+        if let Some(socket) = rsock
+            .as_ref()
+            .filter(|_| input.interface.is_none() && input.pcap_file.is_none())
+        {
+            let socket = socket
+                .try_clone()
+                .expect("Failed to duplicate the PSAMP receive socket");
+            let packet_tx = packet_tx.clone();
+            start_captures.push(Box::new(move || {
+                spawn_psamp_receiver(socket, packet_tx, &GRACEFUL_SHUTDOWN)
+            }));
+            linktypes.push(rsoftflowd::packet_parser::DLT_EN10MB);
+        } else {
+            let (file_mode, file_source, start, linktype) = setup_packet_capture(
+                &of_input,
+                capture_dev.as_deref(),
+                track_level,
+                caches[0].param.max_num_label,
+                args.full_transport_header_check,
+                source,
+                packet_tx.clone(),
+                stats.clone(),
+                &GRACEFUL_SHUTDOWN,
+            );
+            pcap_file_mode |= file_mode;
+            // Merged by time, which needs files that are read here.
+            if inputs.len() > 1 && file_mode && file_source.is_none() {
+                eprintln!("rsoftflowd: several offlineFile have to be regular files");
+                std::process::exit(1);
+            }
+            if let Some(file) = file_source {
+                file_sources.push((source, file, stats));
+            }
+            start_captures.push(start);
+            linktypes.push(linktype);
+        }
+        capture_devs.push(capture_dev);
+    }
+    // The channel ends when the threads that read do.
+    drop(packet_tx);
+    let (file_source, merged_files) = if inputs.len() > 1 && !file_sources.is_empty() {
+        (None, Some(MergedFiles::new(file_sources)))
     } else {
-        setup_packet_capture(
-            &args,
-            capture_dev.as_deref(),
-            track_level,
-            caches[0].param.max_num_label,
-            args.full_transport_header_check,
-            packet_tx,
-            pcap_stats.clone(),
-            &GRACEFUL_SHUTDOWN,
-        )
+        (file_sources.pop().map(|(_, file, _)| file), None)
     };
 
     if let (Some(cfg), Some(path)) = (config.as_ref(), path.as_ref()) {
-        match rsoftflowd::selector::build(cfg) {
-            Ok(mut processes) => {
-                // Only the Selection Processes on a path see the packets.
-                for (cache, cache_path) in caches.iter_mut().zip(&path.caches) {
-                    for name in &cache_path.selection_processes {
-                        let Some(at) = processes.iter().position(|p| p.name() == name) else {
-                            continue;
-                        };
-                        let mut process = processes.swap_remove(at);
-                        if let Err(e) = process.set_datalink(linktype) {
-                            eprintln!("{e}");
-                            std::process::exit(1);
-                        }
-                        cache.selection.push(process);
+        for (at, point) in path.points.iter().enumerate() {
+            // Each Observation Point has its own instances of the Selectors (RFC 6728
+            // section 3.1).
+            let mut processes = match rsoftflowd::selector::build(cfg) {
+                Ok(processes) => processes,
+                Err(errors) => {
+                    for e in errors {
+                        eprintln!("{e}");
                     }
+                    std::process::exit(1);
+                }
+            };
+            // Only the Selection Processes of the Observation Point see its packets.
+            processes.retain(|p| point.selection_processes.iter().any(|n| n == p.name()));
+            for process in &mut processes {
+                let mut datalinks = inputs
+                    .iter()
+                    .zip(&linktypes)
+                    .filter(|(input, _)| input.point == at)
+                    .map(|(_, linktype)| *linktype);
+                let Some(linktype) = datalinks.next() else {
+                    continue;
+                };
+                if datalinks.any(|other| other != linktype) {
+                    eprintln!(
+                        "rsoftflowd: the interfaces of the observationPoint \"{}\" have different data link types",
+                        point.name
+                    );
+                    std::process::exit(1);
+                }
+                if let Err(e) = process.set_datalink(linktype) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
                 }
             }
-            Err(errors) => {
-                for e in errors {
-                    eprintln!("{e}");
+            for process in processes {
+                let name = process.name().to_string();
+                let Some(index) = path
+                    .caches
+                    .iter()
+                    .position(|c| c.selection_processes.contains(&name))
+                else {
+                    continue;
+                };
+                let unit = units
+                    .iter()
+                    .position(|&unit| unit == (index, point.observation_domain_id));
+                if let Some(sequences) =
+                    unit.and_then(|u| caches[u].selection.iter_mut().find(|s| s.point == at))
+                {
+                    sequences.processes.push(process);
                 }
-                std::process::exit(1);
             }
         }
     }
@@ -1083,7 +1254,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // interface.
     if track_level >= TrackLevel::FullVlanEther
         && !caches[0].param.direction_mac_set
-        && let Some(ref dev) = capture_dev
+        && let [Some(dev)] = capture_devs.as_slice()
     {
         if let Some(mac) = interface_mac(dev) {
             for cache in &mut caches {
@@ -1115,14 +1286,16 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pidfile_path = resolve_and_write_pidfile(&args);
     // The destinations are resolved and their sockets are made before the privileges are
     // dropped: the root directory of the daemon will be empty.
-    let several_caches = caches.len() > 1;
-    let more_args = std::iter::once(&args).chain(&args.more_caches);
-    for (index, ((cache, of_cache), encoders)) in
-        caches.iter_mut().zip(more_args).zip(encoders).enumerate()
-    {
+    let several_units = caches.len() > 1;
+    for ((cache, &(index, _)), encoders) in caches.iter_mut().zip(&units).zip(encoders) {
+        let of_cache = if index == 0 {
+            &args
+        } else {
+            &args.more_caches[index - 1]
+        };
         let layout = layouts.get(index).and_then(Option::as_ref);
         connect(cache, of_cache, layout, encoders);
-        if several_caches {
+        if several_units {
             cache
                 .run
                 .isolate_exporter_state(&cache.param.exporter_addrs);
@@ -1154,10 +1327,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Maximum L4 payload size {size} exceeds {IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE} octets: make sure that IPFIX messages fit in the path MTU (RFC 7011)"
         );
     }
-    let cap_src = args
-        .pcap_file
-        .as_deref()
-        .unwrap_or_else(|| args.interface.as_deref().unwrap_or(""));
+    let cap_src = inputs
+        .iter()
+        .filter_map(|input| input.pcap_file.as_deref().or(input.interface.as_deref()))
+        .collect::<Vec<_>>()
+        .join(", ");
     let addresses = std::iter::once(&args)
         .chain(&args.more_caches)
         .flat_map(|c| std::iter::once(c).chain(&c.more_exporters))
@@ -1188,7 +1362,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             &cache.param,
         );
     }
-    start_capture();
+    for start in start_captures {
+        start();
+    }
     if let Some(ref listener) = control_listener
         && let Err(e) = spawn_control_server(listener, cmd_tx)
     {
@@ -1207,6 +1383,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         boottime,
         cmd_rx,
         file_source,
+        merged_files,
+        inputs.iter().map(|input| input.point).collect(),
     )
 }
 

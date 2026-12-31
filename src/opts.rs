@@ -19,6 +19,21 @@ fn parse_pcap_buffer_size(value: &str) -> Result<usize, String> {
     Ok(size)
 }
 
+/// One of several inputs: an interface or a file of an Observation Point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputOptions {
+    /// The index of the Observation Point in `Path::points`.
+    pub point: usize,
+    /// As `-i`: `[idx:]interface`.
+    pub interface: Option<String>,
+    /// As `-r`.
+    pub pcap_file: Option<String>,
+    /// As `-N`.
+    pub no_promisc: bool,
+    /// As `-C`.
+    pub capture_length: Option<u32>,
+}
+
 /// Traffic flow monitoring daemon rewritten in Rust.
 ///
 /// softflowd is a flow-based network traffic monitor. It listens on a network
@@ -50,6 +65,11 @@ pub struct RsoftflowdArgs {
     /// The options of the second and later Caches of the configuration file.
     #[arg(skip)]
     pub more_caches: Vec<RsoftflowdArgs>,
+
+    /// The inputs of the Observation Points of the configuration file, when there are two or
+    /// more; otherwise `interface` and `pcap_file` are the input.
+    #[arg(skip)]
+    pub inputs: Vec<InputOptions>,
 
     /// The Cache of these options has no Exporting Process.
     #[arg(skip)]
