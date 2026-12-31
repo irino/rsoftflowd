@@ -87,6 +87,8 @@ pub struct Field {
 /// `rsoftflowd.yang`, and `counterWatermark` of its Cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// `exportInterval` of a `permanentCache`, whose flows do not expire.
+    pub export_interval: Option<u32>,
     /// An `immediateCache`: each packet is one record, so there is no flow key.
     pub immediate: bool,
     /// `direction`.
@@ -115,6 +117,7 @@ impl From<TableMode> for Settings {
     fn from(mode: TableMode) -> Self {
         Settings {
             immediate: false,
+            export_interval: None,
             mode,
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
@@ -128,6 +131,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             immediate: false,
+            export_interval: None,
             mode: TableMode::Uni,
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
@@ -143,6 +147,8 @@ pub struct Layout {
     pub fields: Vec<Field>,
     /// The Layout of an `immediateCache`.
     pub immediate: bool,
+    /// The seconds between the Flow Records of a `permanentCache`.
+    pub export_interval: Option<u32>,
     pub mode: TableMode,
     /// IPv4 packets are measured with the mapped addresses.  It is true only when the leaf is true
     /// and the Layout has an IPv6 address element as a flow key; then the address family is a
@@ -353,6 +359,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
         Ok(Layout {
             fields,
             immediate: settings.immediate,
+            export_interval: settings.export_interval,
             mode,
             ipv4_map_ipv6: settings.ipv4_map_ipv6 && has_v6_keys,
             icmp_type_code_as_destination_transport_port: settings
@@ -367,9 +374,12 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
     }
 }
 
+/// `exportInterval` of a `permanentCache` that has none (RFC 6728 leaves it to the device).
+const DEFAULT_EXPORT_INTERVAL: u32 = 60;
+
 /// The fields and the settings (`direction`, `ipv4MapIPv6` and
 /// `icmpTypeCodeAsDestinationTransportPort`) of the `cacheLayout` of `cache`, or `None` when the
-/// Cache has no Layout (a `permanentCache` is not in the model).  A
+/// Cache has no Layout.  A
 /// setting is the one of the file or its default in `rsoftflowd.yang`.
 pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
     macro_rules! specs {
@@ -389,6 +399,7 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
                     .collect();
                 let settings = Settings {
                     immediate: false,
+                    export_interval: None,
                     mode: TableMode::from(&layout.direction_or_default()),
                     ipv4_map_ipv6: layout.ipv4_map_ipv6_or_default(),
                     icmp_type_code_as_destination_transport_port: layout
@@ -405,6 +416,16 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
     }
     if let Some(c) = &cache.natural_cache {
         return specs!(c.cache_layout);
+    }
+    if let Some(c) = &cache.permanent_cache {
+        let interval = c.export_interval.unwrap_or(DEFAULT_EXPORT_INTERVAL).max(1);
+        return specs!(c.cache_layout).map(|(fields, settings)| {
+            let settings = Settings {
+                export_interval: Some(interval),
+                ..settings
+            };
+            (fields, settings)
+        });
     }
     // An immediateCache has none of the leaves that rsoftflowd adds for a flow key.
     if let Some(c) = &cache.immediate_cache {
@@ -803,6 +824,7 @@ mod tests {
     fn mapping(mode: TableMode, ipv4_map_ipv6: bool) -> Settings {
         Settings {
             immediate: false,
+            export_interval: None,
             mode,
             ipv4_map_ipv6,
             icmp_type_code_as_destination_transport_port: false,

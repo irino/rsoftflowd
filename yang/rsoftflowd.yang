@@ -120,6 +120,11 @@ module rsoftflowd {
     uses layoutExtension;
   }
 
+  augment "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:permanentCache/"
+        + "ipfix:permanentCache/ipfix:cacheLayout" {
+    uses layoutExtension;
+  }
+
   augment "/ipfix:ipfix/ipfix:cache" {
     leaf flowLookup {
       type enumeration {
@@ -286,10 +291,6 @@ module rsoftflowd {
     deviate not-supported;
   }
 
-  deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:permanentCache" {
-    description "No Cache that keeps its flows.";
-    deviate not-supported;
-  }
   deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:timeoutCache/"
           + "ipfix:timeoutCache/ipfix:exportInterval" {
     description "exportInterval is for a permanentCache.";

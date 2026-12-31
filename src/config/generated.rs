@@ -4,6 +4,7 @@
 // Not checked: when on ietf-ipfix-psamp:isFlowKey ((local-name(../../..) != 'immediateCache') and ((count(../ieEnterpriseNumber) = 0) or (../ieEnterpriseNumber != 29305)))
 // Not checked: when on ietf-ipfix-psamp:activeTimeout ((local-name(..) = 'timeoutCache') or (local-name(..) = 'naturalCache'))
 // Not checked: when on ietf-ipfix-psamp:idleTimeout ((local-name(..) = 'timeoutCache') or (local-name(..) = 'naturalCache'))
+// Not checked: when on ietf-ipfix-psamp:exportInterval (local-name(..) = 'permanentCache')
 
 use pyang_rust_runtime as rt;
 #[allow(unused_imports)]
@@ -970,6 +971,11 @@ pub struct IpfixCache {
     /// TCP RST) of the Flow; generation of Flow Records.
     #[serde(rename = "naturalCache", skip_serializing_if = "Option::is_none")]
     pub natural_cache: Option<IpfixCacheNaturalCache>,
+    /// No flow expiration, periodical export with
+    /// time interval exportInterval; generation of Flow
+    /// Records.
+    #[serde(rename = "permanentCache", skip_serializing_if = "Option::is_none")]
+    pub permanent_cache: Option<IpfixCachePermanentCache>,
     /// Records are exported by all Exporting Processes
     /// in the list.
     #[serde(
@@ -1050,6 +1056,9 @@ impl rt::Validate for IpfixCache {
         if let Some(v) = &self.natural_cache {
             v.validate_into(&rt::join(path, "naturalCache"), errors);
         }
+        if let Some(v) = &self.permanent_cache {
+            v.validate_into(&rt::join(path, "permanentCache"), errors);
+        }
         if let Some(v) = &self.counter_watermark {
             let leaf_path = rt::join(path, "counterWatermark");
             rt::check_range(errors, &leaf_path, *v, &[(1, 100)], "1..100");
@@ -1064,6 +1073,9 @@ impl rt::Validate for IpfixCache {
             }
             if self.natural_cache.is_some() {
                 present.push("naturalCache");
+            }
+            if self.permanent_cache.is_some() {
+                present.push("permanentCache");
             }
             rt::check_choice(errors, path, "CacheType", &present, true);
         }
@@ -1694,6 +1706,268 @@ impl IpfixCacheNaturalCacheCacheLayoutCacheField {
 }
 
 impl rt::Validate for IpfixCacheNaturalCacheCacheLayoutCacheField {
+    fn item_label(&self) -> Option<String> {
+        self.name.as_ref().map(|v| rt::key_part("name", v))
+    }
+
+    fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        if self.name.is_none() {
+            rt::missing(errors, &rt::join(path, "name"));
+        }
+        if let Some(v) = &self.name {
+            let leaf_path = rt::join(path, "name");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
+            rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
+        }
+        if let Some(v) = &self.ie_name {
+            let leaf_path = rt::join(path, "ieName");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
+            rt::check_patterns(errors, &leaf_path, v, &[(r"\S+", false)]);
+        }
+        if let Some(v) = &self.ie_id {
+            let leaf_path = rt::join(path, "ieId");
+            rt::check_range(errors, &leaf_path, *v, &[(1, 32767)], "1..32767");
+        }
+        {
+            let mut present: Vec<&str> = Vec::new();
+            if self.ie_name.is_some() {
+                present.push("ieName");
+            }
+            if self.ie_id.is_some() {
+                present.push("ieId");
+            }
+            rt::check_choice(errors, path, "nameOrId", &present, true);
+        }
+    }
+}
+
+/// No flow expiration, periodical export with
+/// time interval exportInterval; generation of Flow
+/// Records.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpfixCachePermanentCache {
+    /// This parameter configures the maximum number of
+    /// Flows in the Cache, which is the maximum number of Flows
+    /// that can be measured simultaneously.
+    /// The Monitoring Device MUST ensure that sufficient resources
+    /// are available to store the configured maximum number of
+    /// Flows.
+    /// If the maximum number of Flows is measured, an additional
+    /// Flow can be measured only if an existing entry is removed.
+    /// However, traffic that pertains to existing Flows can
+    /// continue to be measured.
+    #[serde(rename = "maxFlows", skip_serializing_if = "Option::is_none")]
+    pub max_flows: Option<u32>,
+    /// This parameter configures the time in
+    /// seconds after which a Flow is expired even though packets
+    /// matching this Flow are still received by the Cache.
+    /// The parameter value zero indicates infinity, meaning that
+    /// there is no active timeout.
+    /// If not configured by the user, the Monitoring Device sets
+    /// this parameter.
+    /// Note that this parameter corresponds to
+    /// ipfixMeteringProcessCacheActiveTimeout in the IPFIX
+    /// MIB module.
+    #[serde(rename = "activeTimeout", skip_serializing_if = "Option::is_none")]
+    pub active_timeout: Option<u32>,
+    /// This parameter configures the time in
+    /// seconds after which a Flow is expired if no more packets
+    /// matching this Flow are received by the Cache.
+    /// The parameter value zero indicates infinity, meaning that
+    /// there is no idle timeout.
+    /// If not configured by the user, the Monitoring Device sets
+    /// this parameter.
+    /// Note that this parameter corresponds to
+    /// ipfixMeteringProcessCacheIdleTimeout in the IPFIX
+    /// MIB module.
+    #[serde(rename = "idleTimeout", skip_serializing_if = "Option::is_none")]
+    pub idle_timeout: Option<u32>,
+    /// This parameter configures the interval (in
+    /// seconds) for periodical export of Flow Records.
+    /// If not configured by the user, the Monitoring Device sets
+    /// this parameter.
+    #[serde(rename = "exportInterval", skip_serializing_if = "Option::is_none")]
+    pub export_interval: Option<u32>,
+    /// Cache Layout parameters.
+    #[serde(rename = "cacheLayout", skip_serializing_if = "Option::is_none")]
+    pub cache_layout: Option<IpfixCachePermanentCacheCacheLayout>,
+}
+
+impl rt::Validate for IpfixCachePermanentCache {
+    fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        if let Some(v) = &self.cache_layout {
+            v.validate_into(&rt::join(path, "cacheLayout"), errors);
+        }
+    }
+}
+
+/// Cache Layout parameters.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpfixCachePermanentCacheCacheLayout {
+    /// Superset of fields that are included in the
+    /// Packet Reports or Flow Records generated by the Cache.
+    #[serde(rename = "cacheField", default, skip_serializing_if = "Vec::is_empty")]
+    pub cache_field: Vec<IpfixCachePermanentCacheCacheLayoutCacheField>,
+    /// Whether the flow is of one direction or of both.  A
+    /// unidirectional Layout with a Reverse Information Element is
+    /// warned about; nothing is stored for the Reverse field.
+    #[serde(
+        rename(serialize = "rsoftflowd:direction", deserialize = "direction"),
+        alias = "rsoftflowd:direction",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub direction: Option<LayoutDirection>,
+    /// If true, a Layout that has the IPv6 address Information
+    /// Elements measures IPv4 packets too, and keeps the address as
+    /// an IPv4-mapped IPv6 address (::ffff:a.b.c.d).  The address
+    /// family is a part of the flow key.  To measure only IPv6,
+    /// set this leaf to false.  It has no meaning in a Layout that has
+    /// only the IPv4 address Information Elements.
+    /// The IPFIX information model does not define this: the IE
+    /// sourceIPv6Address is the address in the IPv6 header of the
+    /// packet.
+    #[serde(
+        rename(serialize = "rsoftflowd:ipv4MapIPv6", deserialize = "ipv4MapIPv6"),
+        alias = "rsoftflowd:ipv4MapIPv6",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ipv4_map_ipv6: Option<bool>,
+    /// If true, a Layout that has destinationTransportPort measures
+    /// ICMP and ICMPv6 packets too, with the value type * 256 + code
+    /// as the destination port (the way of NetFlow v1 and v5).  If
+    /// false, such packets have no value for it and are not measured.
+    /// The IPFIX information model does not define this: the IE
+    /// destinationTransportPort is the port of the transport protocol
+    /// header, and the type and the code of ICMP have the IEs
+    /// icmpTypeCodeIPv4 and icmpTypeCodeIPv6.
+    #[serde(
+        rename(
+            serialize = "rsoftflowd:icmpTypeCodeAsDestinationTransportPort",
+            deserialize = "icmpTypeCodeAsDestinationTransportPort"
+        ),
+        alias = "rsoftflowd:icmpTypeCodeAsDestinationTransportPort",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icmp_type_code_as_destination_transport_port: Option<bool>,
+}
+
+impl IpfixCachePermanentCacheCacheLayout {
+    /// The value of `direction`, or its YANG default.
+    pub fn direction_or_default(&self) -> LayoutDirection {
+        match &self.direction {
+            Some(v) => v.clone(),
+            None => LayoutDirection::Bidirectional,
+        }
+    }
+
+    /// The value of `ipv4MapIPv6`, or its YANG default.
+    pub fn ipv4_map_ipv6_or_default(&self) -> bool {
+        match &self.ipv4_map_ipv6 {
+            Some(v) => *v,
+            None => true,
+        }
+    }
+
+    /// The value of `icmpTypeCodeAsDestinationTransportPort`, or its YANG default.
+    pub fn icmp_type_code_as_destination_transport_port_or_default(&self) -> bool {
+        match &self.icmp_type_code_as_destination_transport_port {
+            Some(v) => *v,
+            None => true,
+        }
+    }
+}
+
+impl rt::Validate for IpfixCachePermanentCacheCacheLayout {
+    fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        rt::check_count(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.len(),
+            1,
+            None,
+        );
+        rt::check_unique(
+            errors,
+            &rt::join(path, "cacheField"),
+            self.cache_field.iter().map(|i| i.item_label()),
+        );
+        for (i, v) in self.cache_field.iter().enumerate() {
+            v.validate_into(
+                &rt::item_path(path, "cacheField", v.item_label(), i),
+                errors,
+            );
+        }
+    }
+}
+
+/// Superset of fields that are included in the
+/// Packet Reports or Flow Records generated by the Cache.
+/// YANG list key: name
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpfixCachePermanentCacheCacheLayoutCacheField {
+    /// Key of this list.
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Name of the Information Element.
+    #[serde(rename = "ieName", skip_serializing_if = "Option::is_none")]
+    pub ie_name: Option<String>,
+    /// Identifier of the Information Element.
+    #[serde(rename = "ieId", skip_serializing_if = "Option::is_none")]
+    pub ie_id: Option<u16>,
+    /// Length of the field in which the Information
+    /// Element is encoded.  A value of 65535 specifies a
+    /// variable-length Information Element.  For Information
+    /// Elements of integer and float type, the field length MAY
+    /// be set to a smaller value than the standard length of
+    /// the abstract data type if the rules of reduced size
+    /// encoding are fulfilled.
+    /// If not configured by the user, this parameter is set by
+    /// the Monitoring Device.
+    #[serde(rename = "ieLength", skip_serializing_if = "Option::is_none")]
+    pub ie_length: Option<u16>,
+    /// If this parameter is zero, the Information
+    /// Element is registered in the IANA registry of IPFIX
+    /// Information Elements.
+    /// If this parameter is configured with a non-zero private
+    /// enterprise number, the Information Element is
+    /// enterprise-specific.
+    /// If the enterprise number is set to 29305, this field
+    /// contains a Reverse Information Element.  In this case,
+    /// the Cache MUST generate Data Records in accordance to
+    /// RFC 5103.
+    #[serde(rename = "ieEnterpriseNumber", skip_serializing_if = "Option::is_none")]
+    pub ie_enterprise_number: Option<u32>,
+    /// If present, this is a flow key.
+    #[serde(rename = "isFlowKey", skip_serializing_if = "Option::is_none")]
+    pub is_flow_key: Option<pyang_rust_runtime::Empty>,
+}
+
+impl IpfixCachePermanentCacheCacheLayoutCacheField {
+    /// The value of `ieEnterpriseNumber`, or its YANG default.
+    pub fn ie_enterprise_number_or_default(&self) -> u32 {
+        match &self.ie_enterprise_number {
+            Some(v) => *v,
+            None => 0,
+        }
+    }
+}
+
+impl rt::Validate for IpfixCachePermanentCacheCacheLayoutCacheField {
     fn item_label(&self) -> Option<String> {
         self.name.as_ref().map(|v| rt::key_part("name", v))
     }

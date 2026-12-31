@@ -79,6 +79,8 @@ pub enum Outcome {
     NotMatching,
     /// The packet is larger than the counter of the Layout can hold, so it is not measured.
     TooLarge,
+    /// The packet is of a new flow and the `permanentCache` is full.
+    Full,
 }
 
 /// The counts of a table.
@@ -88,6 +90,8 @@ pub struct LayoutStats {
     pub not_matching: u64,
     pub too_large: u64,
     pub flows_created: u64,
+    /// The packets of new flows that a full `permanentCache` did not take.
+    pub not_created: u64,
     pub flows_expired: u64,
     /// The flows that were made due at once because the table was over its limit.
     pub flows_force_expired: u64,
@@ -101,6 +105,8 @@ struct Plan {
     mode: TableMode,
     /// Each packet is one record.
     immediate: bool,
+    /// The flows stay, and are reported every this many seconds.
+    export_interval: Option<u32>,
     /// The Information Element of each key field.
     keys: Vec<u16>,
     /// The places in `keys` of the two ends of each pair of directional Key Fields.
@@ -148,6 +154,17 @@ fn watermark(limit: u64, percent: u8) -> u64 {
     (hundreds * percent)
         .saturating_add(rest * percent / 100)
         .min(limit)
+}
+
+/// The record of what a flow of a `permanentCache` has counted, whose counters then start
+/// at 0 again: they are delta counters.
+fn report_of(flow: &mut LayoutFlow) -> LayoutFlow {
+    let mut report = flow.clone();
+    report.flow_end_reason = FLOW_END_REASON_ACTIVE_TIMEOUT;
+    flow.octets = [0, 0];
+    flow.packets = [0, 0];
+    flow.tcp_flags = [0, 0];
+    report
 }
 
 /// The time that the expiry is judged by: the time of the last packet with `-a` (adjust_time),
@@ -223,6 +240,7 @@ impl Plan {
         Plan {
             mode: layout.mode,
             immediate: layout.immediate,
+            export_interval: layout.export_interval,
             keys,
             swaps,
             order,
@@ -258,6 +276,8 @@ pub struct LayoutFlowTable {
     pub pending: Vec<LayoutFlow>,
     pub stats: LayoutStats,
     next_flow_seq: u64,
+    /// When the flows of a `permanentCache` are reported next, in seconds.
+    next_export: Option<u32>,
     /// The key that last took each slot, only with `flowLookup` hash.
     slots: Option<HashMap<u32, Arc<[u8]>>>,
 }
@@ -271,13 +291,16 @@ impl LayoutFlowTable {
             pending: Vec::new(),
             stats: LayoutStats::default(),
             next_flow_seq: 1,
+            next_export: None,
             slots: None,
         }
     }
 
     /// `tree` and `hash-tree` are the same here, as the map resolves its own collisions.
     pub fn set_flow_lookup(&mut self, mode: FlowLookupMode) {
-        self.slots = (mode == FlowLookupMode::Hash).then(HashMap::new);
+        // A collision would expire a flow, which a permanentCache does not do.
+        let slots = mode == FlowLookupMode::Hash && self.plan.export_interval.is_none();
+        self.slots = slots.then(HashMap::new);
     }
 
     /// Gives the slot of a new flow to `key`, and expires the flow that held it.
@@ -398,7 +421,23 @@ impl LayoutFlowTable {
                 || flow.packets[side] >= self.plan.packet_limit
         });
         if overflows {
-            self.expire_now(&bytes, ExpiryReason::OverBytes);
+            self.counters_are_full(&bytes);
+        }
+        if let Some(interval) = self.plan.export_interval {
+            if self.flows.len() >= param.max_flows as usize
+                && !self.flows.contains_key(bytes.as_slice())
+            {
+                if self.stats.not_created == 0 {
+                    log::warn!(
+                        "permanentCache is full ({} flows): new flows are not measured",
+                        param.max_flows
+                    );
+                }
+                self.stats.not_created += 1;
+                return Outcome::Full;
+            }
+            self.next_export
+                .get_or_insert_with(|| current_sec(param).saturating_add(interval));
         }
 
         let key: Arc<[u8]> = match self.flows.get_key_value(bytes.as_slice()) {
@@ -477,7 +516,11 @@ impl LayoutFlowTable {
         };
 
         let flow = self.flows.get_mut(&*key).expect("the flow was just made");
-        if flow.packets[side] == 0 {
+        // The values of the first packet stay when the counters of a permanentCache are
+        // reported and set to 0.
+        if flow.packets[side] == 0
+            && (self.plan.export_interval.is_none() || flow.first[side].iter().all(Option::is_none))
+        {
             for (place, &id) in self.plan.firsts.iter().enumerate() {
                 flow.first[side][place] = extract_with(id, packet, self.plan.options);
             }
@@ -493,8 +536,8 @@ impl LayoutFlowTable {
         self.stats.packets += 1;
         // Above the watermark the flow is expired with this packet in it.
         if over_watermark {
-            self.expire_now(&key, ExpiryReason::OverBytes);
-        } else {
+            self.counters_are_full(&key);
+        } else if self.plan.export_interval.is_none() {
             self.update_expiry(&key, param);
         }
         Outcome::Counted
@@ -545,6 +588,53 @@ impl LayoutFlowTable {
         Outcome::Counted
     }
 
+    /// A counter of the flow of `key` cannot take more: the flow is expired, or in a
+    /// `permanentCache` reported now.
+    fn counters_are_full(&mut self, key: &[u8]) {
+        if self.plan.export_interval.is_none() {
+            self.expire_now(key, ExpiryReason::OverBytes);
+        } else if let Some(flow) = self.flows.get_mut(key) {
+            self.pending.push(report_of(flow));
+            self.stats.flows_expired += 1;
+            self.stats.expired[ExpiryReason::OverBytes as usize] += 1;
+        }
+    }
+
+    /// The Flow Records of a `permanentCache` at `now_sec`: of the flows that have packets
+    /// since their last record.  With `ExpireMode::All` the flows are removed.
+    fn scan_permanent(&mut self, mode: ExpireMode, now_sec: u32, interval: u32) -> Vec<LayoutFlow> {
+        let mut out = std::mem::take(&mut self.pending);
+        let flush = mode == ExpireMode::All;
+        if !flush && self.next_export.is_none_or(|next| now_sec < next) {
+            return out;
+        }
+        let waiting = out.len();
+        for flow in self.flows.values_mut() {
+            if flow.packets != [0, 0] {
+                out.push(report_of(flow));
+            }
+        }
+        // The order of the map is random.
+        out[waiting..].sort_by_key(|flow| flow.flow_seq);
+        let reason = if flush {
+            ExpiryReason::Flush
+        } else {
+            ExpiryReason::General
+        };
+        for flow in &mut out[waiting..] {
+            flow.expiry_reason = reason;
+        }
+        self.stats.flows_expired += (out.len() - waiting) as u64;
+        self.stats.expired[reason as usize] += (out.len() - waiting) as u64;
+        if flush {
+            self.flows.clear();
+            self.next_export = None;
+        } else {
+            self.next_export = Some(now_sec.saturating_add(interval));
+        }
+        out
+    }
+
     /// Expires the flow of `key` at once, if the table holds it, for lack of resources: the
     /// size of its counters, or its slot.
     fn expire_now(&mut self, key: &[u8], reason: ExpiryReason) {
@@ -575,6 +665,9 @@ impl LayoutFlowTable {
         now_sec: u32,
         param: &FlowTrackParameters,
     ) -> Vec<LayoutFlow> {
+        if let Some(interval) = self.plan.export_interval {
+            return self.scan_permanent(mode, now_sec, interval);
+        }
         let mut out = std::mem::take(&mut self.pending);
         while let Some((_, key)) = self.expiries.pop_expired(mode, now_sec) {
             let Some(mut flow) = self.flows.remove(&*key) else {
@@ -648,8 +741,14 @@ impl LayoutFlowTable {
     /// Original: `next_expire()` in `expire.rs`
     pub fn next_expire(&self, now_sec: u32, param: &FlowTrackParameters) -> Option<u64> {
         // A Packet Report is not held.
-        if self.plan.immediate && !self.pending.is_empty() {
+        if (self.plan.immediate || self.plan.export_interval.is_some()) && !self.pending.is_empty()
+        {
             return Some(0);
+        }
+        if self.plan.export_interval.is_some() {
+            return self
+                .next_export
+                .map(|next| u64::from(next.saturating_sub(now_sec)) * 1000);
         }
         self.expiries.next_expire(now_sec, param.expiry_interval)
     }
@@ -1828,5 +1927,67 @@ mod interface_tests {
     #[test]
     fn a_non_key_interface_is_that_of_the_first_packet() {
         assert_eq!(interfaces_of_the_flows(false), [Some(3)]);
+    }
+}
+
+#[cfg(test)]
+mod permanent_tests {
+    use super::*;
+    use crate::cache::layout::compile::{FieldSpec, Settings, compile};
+
+    fn table() -> LayoutFlowTable {
+        let field = |name: &str, ie: &str, key: bool| FieldSpec {
+            name: name.to_string(),
+            ie_name: Some(ie.to_string()),
+            is_flow_key: key,
+            ..Default::default()
+        };
+        let layout = compile(
+            &[
+                field("s", "sourceIPv4Address", true),
+                field("o", "octetDeltaCount", false),
+            ],
+            Settings {
+                export_interval: Some(10),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        LayoutFlowTable::new(&layout)
+    }
+
+    fn packet(source: &str) -> ParsedPacket {
+        ParsedPacket {
+            af: libc::AF_INET as u16,
+            src_ip: source.parse().unwrap(),
+            dst_ip: "10.0.0.9".parse().unwrap(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_flows_are_reported_every_interval_with_delta_counters_and_stay() {
+        let mut table = table();
+        // The time of the expiry is that of the last packet.
+        let mut param = FlowTrackParameters {
+            max_flows: 1,
+            adjust_time: true,
+            ..Default::default()
+        };
+        param.last_packet_time.tv_sec = 1000;
+        table.process(&packet("10.0.0.1"), 100, &param);
+        table.process(&packet("10.0.0.1"), 50, &param);
+        // The table is full: a new flow is not taken.
+        assert_eq!(table.process(&packet("10.0.0.2"), 1, &param), Outcome::Full);
+        assert_eq!(table.stats.not_created, 1);
+        assert!(table.scan(ExpireMode::Normal, 1009, &param).is_empty());
+        let octets = |flows: Vec<LayoutFlow>| flows.iter().map(|f| f.octets[0]).collect::<Vec<_>>();
+        assert_eq!(octets(table.scan(ExpireMode::Normal, 1010, &param)), [150]);
+        assert_eq!(table.flows.len(), 1);
+        // Nothing to report without packets; then the packets since the last record.
+        assert!(table.scan(ExpireMode::Normal, 1020, &param).is_empty());
+        table.process(&packet("10.0.0.1"), 7, &param);
+        assert_eq!(octets(table.scan(ExpireMode::All, 1021, &param)), [7]);
+        assert!(table.flows.is_empty());
     }
 }

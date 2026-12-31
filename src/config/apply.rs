@@ -358,9 +358,9 @@ fn check_cache_layout(
         return Ok(Vec::new());
     };
     let Some(compiled) = compile_cache(cache) else {
-        if cache.immediate_cache.is_some() {
+        if cache.immediate_cache.is_some() || cache.permanent_cache.is_some() {
             return Err(vec![
-                "cache: an immediateCache needs a cacheLayout".to_string(),
+                "cache: an immediateCache or a permanentCache needs a cacheLayout".to_string(),
             ]);
         }
         if several {
@@ -623,6 +623,8 @@ fn apply_cache(
         (c.max_flows, c.active_timeout, c.idle_timeout, false)
     } else if let Some(c) = &cache.natural_cache {
         (c.max_flows, c.active_timeout, c.idle_timeout, true)
+    } else if let Some(c) = &cache.permanent_cache {
+        (c.max_flows, None, None, true)
     } else {
         return;
     };

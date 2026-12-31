@@ -215,7 +215,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | E1 | `immediateCache` (PSAMP) | One record of the `cacheLayout` IEs per packet, including `observationTime*` 322–325 (WP10b). Packet sections (312–315), `digestHashValue`, `selectionSequenceId` and the Selection Sequence Options remain (WP10b2) | Partial |
 | E2 | `timeoutCache` | Ignores TCP FIN/RST (`tcp.rst=0`, `tcp.fin=0`) | Done |
 | E3 | `naturalCache` | TCP FIN/RST expiry with grace period | Done |
-| E4 | `permanentCache`, `exportInterval` | Periodic export without eviction; drop new flows when full, log once when full, count drops | Todo |
+| E4 | `permanentCache`, `exportInterval` | The flows stay and are exported periodically; a full Cache takes no new flow, logs it once and counts it (WP10c) | Done |
 | E5 | `maxFlows` | Overrides `-m`; proactive eviction (`flowEndReason = 5`) | Done |
 | E6 | `activeTimeout`, `idleTimeout` | In seconds (`0` = infinite); falls back to CLI/defaults | Done |
 | E7 | Cache state (`activeFlows`, etc.) | Handle together with E8 | Excluded |
@@ -798,7 +798,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **WP10a `[x]`** (`9abb020`): a `collectingProcess` with one `udpCollector` is the input of `-R` (`localPort`, 4739 by default, and the added leaf `receiveBufferSize`, 4 MiB by default). It cannot be used with `ifName` / `offlineFile` of the `observationPoint`. The rest (`--collector`, addresses, Template management) stays in WP10.
 - **WP10b `[x]`**: `immediateCache`: one record per packet, exported at the next scan. It needs a `cacheLayout`, which cannot have `isFlowKey` or Reverse IEs; `maxFlows` and `-t` are not used.
 - **WP10b2 `[ ]`**: the rest of the PSAMP Packet Report (RFC 5476): packet sections, `digestOutput` of `filterHash`, `selectionSequenceId` and Report Interpretation, then the replacement of `-v psamp`.
-- Enable `permanentCache` / `exportInterval`.
+- **WP10c `[x]`**: `permanentCache`. Every `exportInterval` (60 s by default) the flows with packets since their last record are exported and their delta counters start at 0 again. `flowStart*` stays that of the flow, `flowEndReason` is 2 (active timeout). It needs a `cacheLayout`, and `flowLookup: hash` does not expire on a slot collision. A flow whose counter is full is reported at once and stays. At the end and with `expire-all` all flows are exported and removed.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
 

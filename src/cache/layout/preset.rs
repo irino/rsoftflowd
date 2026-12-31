@@ -137,6 +137,7 @@ pub fn preset_layout(options: &PresetOptions) -> Result<Layout, Vec<String>> {
     let cache_layout = IpfixCacheTimeoutCacheCacheLayout::default();
     let settings = Settings {
         immediate: false,
+        export_interval: None,
         mode: TableMode::from(&cache_layout.direction_or_default()),
         ipv4_map_ipv6: cache_layout.ipv4_map_ipv6_or_default(),
         icmp_type_code_as_destination_transport_port: cache_layout

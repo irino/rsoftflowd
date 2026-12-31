@@ -125,6 +125,12 @@ pub(crate) fn statistics_body(
             "Packets not matching the cacheLayout: {}\n",
             c.not_matching
         ));
+        if c.not_created > 0 {
+            out.push_str(&format!(
+                "Packets of flows not created (permanentCache full): {}\n",
+                c.not_created
+            ));
+        }
         if c.too_large > 0 {
             out.push_str(&format!(
                 "Packets too large for the cacheLayout: {}\n",

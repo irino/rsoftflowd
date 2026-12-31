@@ -46,6 +46,7 @@ pub struct LayoutSummary {
     pub active_flows: usize,
     pub not_matching: u64,
     pub too_large: u64,
+    pub not_created: u64,
 }
 
 pub struct LayoutRun {
@@ -213,6 +214,7 @@ impl LayoutRun {
             active_flows: self.table.flows.len() + self.table.pending.len(),
             not_matching: self.table.stats.not_matching,
             too_large: self.table.stats.too_large,
+            not_created: self.table.stats.not_created,
         }
     }
 
