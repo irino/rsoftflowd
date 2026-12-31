@@ -245,12 +245,14 @@ fn feed_packet(
     caches: &mut [Metering],
     scratch: &mut ParsedPacket,
     raw: &RawPacket<'_>,
-    point: usize,
+    input: (usize, u32),
 ) {
+    let (point, interface) = input;
     for cache in caches {
         let Some(sequences) = cache.selection.iter_mut().find(|s| s.point == point) else {
             continue;
         };
+        cache.param.input_interface = Some(interface);
         for _ in 0..count_selections(&mut cache.param, &mut sequences.processes, raw) {
             layout_cb(
                 &mut cache.param,
@@ -571,8 +573,8 @@ fn run_main_loop(
     cmd_rx: std::sync::mpsc::Receiver<ControlCommand>,
     mut file_source: Option<FileSource>,
     mut merged_files: Option<MergedFiles>,
-    // The Observation Point of each input.
-    input_points: Vec<usize>,
+    // The Observation Point and the interface index of each input.
+    inputs: Vec<(usize, u32)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut stop_gather = false;
     // The parsed packet that every packet is written into, as C passes one flow structure.
@@ -715,7 +717,7 @@ fn run_main_loop(
                                 orig_len: packet.header.len,
                                 timestamp,
                             };
-                            feed_packet(&mut caches, &mut scratch, &raw, input_points[0]);
+                            feed_packet(&mut caches, &mut scratch, &raw, inputs[0]);
                         }
                         packets_processed_this_loop += 1;
                         if packets_processed_this_loop >= batch_limit {
@@ -777,8 +779,8 @@ fn run_main_loop(
                             orig_len: raw_event.orig_len,
                             timestamp: raw_event.timestamp,
                         };
-                        let point = input_points[raw_event.source];
-                        feed_packet(&mut caches, &mut scratch, &raw, point);
+                        let input = inputs[raw_event.source];
+                        feed_packet(&mut caches, &mut scratch, &raw, input);
                     }
                     packets_processed_this_loop += 1;
                     if packets_processed_this_loop >= batch_limit {
@@ -1384,7 +1386,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         cmd_rx,
         file_source,
         merged_files,
-        inputs.iter().map(|input| input.point).collect(),
+        inputs
+            .iter()
+            .zip(&interfaces)
+            .map(|(input, interface)| (input.point, u32::from(interface.0)))
+            .collect(),
     )
 }
 

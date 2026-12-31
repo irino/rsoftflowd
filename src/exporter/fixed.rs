@@ -95,6 +95,7 @@ impl FixedEncoder {
         let mut j = 0;
 
         for layout_flow in flows {
+            let interface = layout_flow.interface.unwrap_or(self.if_index) as u16;
             let rec =
                 FlowRecord::from_layout_flow(layout_flow, &self.first_ies, self.layout.as_ref());
             if rec.af != libc::AF_INET as u16 {
@@ -138,10 +139,8 @@ impl FixedEncoder {
                 record[member!(source_address)].copy_from_slice(&src_ip);
                 record[member!(destination_address)].copy_from_slice(&dst_ip);
                 record[member!(next_hop)].fill(0); // nextHop
-                record[member!(input_interface)]
-                    .copy_from_slice(&(self.if_index as u16).to_be_bytes());
-                record[member!(output_interface)]
-                    .copy_from_slice(&(self.if_index as u16).to_be_bytes());
+                record[member!(input_interface)].copy_from_slice(&interface.to_be_bytes());
+                record[member!(output_interface)].copy_from_slice(&interface.to_be_bytes());
                 record[member!(packets)].copy_from_slice(
                     &u32::try_from(rec.packets[k])
                         .unwrap_or(u32::MAX)

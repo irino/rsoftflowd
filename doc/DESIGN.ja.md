@@ -844,7 +844,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
   - `maxFlows` は Domain ごとに適用する（Cache 全体の上限ではない）。
   - Domain が 2 つ以上の場合、`-M` と `-v psamp` は使えない。
 - 入力が 2 つ以上の場合、すべての観測点に `ifName` か `offlineFile` が必要で、混在はできない。複数の `offlineFile` は通常ファイルに限り、パケットの時刻順に読む（C2）。
-- フローは受信インタフェースを記録しない。複数のインタフェースから入力されるフロー表では、`ingressInterface` / `egressInterface` と Options Data のインタフェースは 0 / 空になる。
+- `ingressInterface` / `egressInterface`（どちらも受信インタフェースの番号）は、`cacheLayout` のフローキーにするとインタフェースごとに別のフローになる。非キーなら最初のパケットの値を出力する（Flexible NetFlow の `match` / `collect` と同じ）。`bidirectional` でキーにすると、別のインタフェースで受信した逆方向は別のフローになる。`offlineFile` を 2 つ以上読む場合の番号は 0。
+- Options Data のインタフェース番号と名前は、フロー表への入力インタフェースが 1 つでなければ 0 / 空。
 - 同じ観測点の `ifName` はデータリンク型が同じであること。`-H` の MAC アドレス自動検出は入力が 1 つの場合のみ。
 
 ### 6.17 WP10: 段階 7 & `collectingProcess` マッピング（E1, E4, G5, G9〜G12, H1）

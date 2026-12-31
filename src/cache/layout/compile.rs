@@ -153,8 +153,13 @@ pub struct Layout {
     pub warnings: Vec<String>,
 }
 
+/// ingressInterface and egressInterface are not in the packet: the caller gives the interface.
+/// As a key field each interface has its own flows; as a non-key field the value is that of
+/// the first packet of the flow (as `match` and `collect` of Flexible NetFlow).
+pub(crate) const INTERFACES: [u16; 2] = [10, 14];
+
 fn is_key_element(id: u16) -> bool {
-    PACKET_IES.contains(&id) && id != 6
+    (PACKET_IES.contains(&id) && id != 6) || INTERFACES.contains(&id)
 }
 
 fn is_supported(id: u16) -> bool {
@@ -880,8 +885,11 @@ mod tests {
             field("dir", "flowDirection", false),
         ];
         assert!(compile(&ok, TableMode::Uni).is_ok());
+        for name in ["ingressInterface", "egressInterface"] {
+            assert!(compile(&[field("x", name, true)], TableMode::Uni).is_ok());
+        }
+        assert!(compile(&[field("x", "flowDirection", true)], TableMode::Uni).is_err());
         for name in ["ingressInterface", "egressInterface", "flowDirection"] {
-            assert!(compile(&[field("x", name, true)], TableMode::Uni).is_err());
             let rev = FieldSpec {
                 name: "rx".to_string(),
                 ie_name: Some(name.to_string()),

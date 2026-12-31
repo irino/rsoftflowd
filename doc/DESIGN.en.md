@@ -788,7 +788,8 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
   - `maxFlows` applies to each Domain, not to the Cache as a whole.
   - `-M` and `-v psamp` cannot be used with two or more Domains.
 - With two or more inputs every ObservationPoint needs `ifName` or `offlineFile`, and the two cannot be mixed. Several `offlineFile` must be regular files and are read in the order of the packet times (C2).
-- Flows do not record the interface they came from. In a flow table fed by several interfaces, `ingressInterface` / `egressInterface` and the interface of the Options Data are 0 / empty.
+- `ingressInterface` / `egressInterface` (both the number of the receiving interface) as a flow key of the `cacheLayout` give each interface its own flows; as non-key fields they export that of the first packet (as `match` / `collect` of Flexible NetFlow). As a key in a `bidirectional` Cache, the reverse direction received on another interface is another flow. With two or more `offlineFile` the number is 0.
+- The interface number and name of the Options Data are 0 / empty unless one interface feeds the flow table.
 - The `ifName` of one ObservationPoint need the same data link type. The MAC address of `-H` is detected only with one input.
 
 ### 6.17 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)

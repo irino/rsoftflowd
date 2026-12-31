@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use crate::cache::layout::compile::{AGGREGATES, Layout, TableMode};
+use crate::cache::layout::compile::{AGGREGATES, INTERFACES, Layout, TableMode};
 use crate::cache::layout::extract::{ExtractOptions, Value, extract, extract_with};
 use crate::cache::layout::pairs::{PAIRS, PairClass};
 use crate::cache::queue::ExpiryQueue;
@@ -51,6 +51,8 @@ pub struct LayoutFlow {
     /// For each side, the values of the first packet of that side, for the non-key fields that
     /// export it (`LayoutFlowTable::firsts()` gives the Information Element of each place).
     pub first: [Vec<Option<Value>>; 2],
+    /// The interface of the first packet, when the caller tells it.
+    pub interface: Option<u32>,
     /// The side of the first packet (RFC 5103, Initiator); 0 in a `Uni` table.
     pub initiator: u8,
     pub expiry_key: Option<ExpiryKey>,
@@ -335,7 +337,12 @@ impl LayoutFlowTable {
     ) -> Outcome {
         let mut values = Vec::with_capacity(self.plan.keys.len());
         for &id in &self.plan.keys {
-            let value = match extract_with(id, packet, self.plan.options) {
+            let found = if INTERFACES.contains(&id) {
+                Some(Value::U32(param.input_interface.unwrap_or(0)))
+            } else {
+                extract_with(id, packet, self.plan.options)
+            };
+            let value = match found {
                 Some(v) => v,
                 None => {
                     if self.plan.zero_missing_keys {
@@ -449,6 +456,7 @@ impl LayoutFlowTable {
                             vec![None; self.plan.firsts.len()],
                             vec![None; self.plan.firsts.len()],
                         ],
+                        interface: param.input_interface,
                         initiator: side as u8,
                         expiry_key: None,
                         expiry_reason: ExpiryReason::General,
@@ -1713,5 +1721,57 @@ mod tests {
         let mut off6 = table_with(&specs6, false);
         assert_eq!(off6.process(&icmp6, 60, &p), Outcome::NotMatching);
         assert_eq!(off6.stats.not_matching, 1);
+    }
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::*;
+    use crate::cache::layout::compile::{FieldSpec, compile};
+
+    /// The interfaces of the flows after a packet on each of the interfaces 3 and 4.
+    fn interfaces_of_the_flows(interface_is_key: bool) -> Vec<Option<u32>> {
+        let field = |name: &str, ie: &str, key: bool| FieldSpec {
+            name: name.to_string(),
+            ie_name: Some(ie.to_string()),
+            is_flow_key: key,
+            ..Default::default()
+        };
+        let layout = compile(
+            &[
+                field("s", "sourceIPv4Address", true),
+                field("i", "ingressInterface", interface_is_key),
+            ],
+            TableMode::Uni,
+        )
+        .unwrap();
+        let mut table = LayoutFlowTable::new(&layout);
+        let mut param = FlowTrackParameters {
+            max_flows: 100,
+            ..Default::default()
+        };
+        let packet = ParsedPacket {
+            af: libc::AF_INET as u16,
+            src_ip: "10.0.0.1".parse().unwrap(),
+            dst_ip: "10.0.0.2".parse().unwrap(),
+            ..Default::default()
+        };
+        for interface in [3, 4] {
+            param.input_interface = Some(interface);
+            assert_eq!(table.process(&packet, 100, &param), Outcome::Counted);
+        }
+        let mut interfaces: Vec<_> = table.flows.values().map(|f| f.interface).collect();
+        interfaces.sort();
+        interfaces
+    }
+
+    #[test]
+    fn each_interface_has_its_own_flows_when_it_is_a_key_field() {
+        assert_eq!(interfaces_of_the_flows(true), [Some(3), Some(4)]);
+    }
+
+    #[test]
+    fn a_non_key_interface_is_that_of_the_first_packet() {
+        assert_eq!(interfaces_of_the_flows(false), [Some(3)]);
     }
 }

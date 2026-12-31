@@ -663,7 +663,8 @@ impl LayoutEncoder {
                 Source::StartNanoseconds => write_uint(nanoseconds(flow.flow_start), length, out),
                 Source::EndNanoseconds => write_uint(nanoseconds(flow.flow_last), length, out),
                 Source::IngressInterface | Source::EgressInterface => {
-                    write_uint(u128::from(self.if_index), length, out)
+                    let interface = flow.interface.unwrap_or(self.if_index);
+                    write_uint(u128::from(interface), length, out)
                 }
                 Source::FlowDirection { src_mac, dst_mac } => {
                     out.push(flow_direction(flow, forward, src_mac, dst_mac, param))
