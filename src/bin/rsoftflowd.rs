@@ -893,7 +893,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The threads are started here, after the fork of the daemonization.  With -M the export
     // thread takes the sockets (PSAMP sends from the packet path, so it has none).
     if param.use_thread && !is_psamp {
-        rsoftflowd::exporter::export_worker::start_layout(&layout_run, &mut targets, &param);
+        rsoftflowd::exporter::export_worker::start_layout(&mut layout_run, &mut targets, &param);
     }
     start_capture();
     if let Some(ref listener) = control_listener

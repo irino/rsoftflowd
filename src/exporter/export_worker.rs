@@ -20,8 +20,8 @@ use crate::cache::run::LayoutRunEncoder;
 use crate::common::{FlowTrackParameters, TimeVal};
 #[cfg(feature = "softflowd_compat")]
 pub use crate::compat::export_worker::{ExportWorker, start, worker};
-use crate::exporter::export_common::ipfix_idle_templates;
-use crate::exporter::layout::{LayoutClock, send_layout_flows};
+use crate::exporter::layout::LayoutClock;
+use crate::exporter::process::Fanout;
 use crate::exporter::{Destination, NetflowTarget};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
@@ -86,6 +86,8 @@ pub struct LayoutExportWorker {
 impl LayoutExportWorker {
     pub fn spawn(
         encoder: &LayoutRunEncoder,
+        mut clock: LayoutClock,
+        mut fanout: Fanout,
         destinations: Vec<Destination>,
         version: u32,
         is_loadbalance: bool,
@@ -101,7 +103,6 @@ impl LayoutExportWorker {
             is_loadbalance,
         };
         let encoder = encoder.clone();
-        let mut clock = LayoutClock::new();
         let handle = std::thread::spawn(move || {
             loop {
                 match rx.recv_timeout(Duration::from_millis(200)) {
@@ -109,33 +110,15 @@ impl LayoutExportWorker {
                         param.system_boot_time = batch.system_boot_time;
                         param.last_packet_time = batch.last_packet_time;
                         let flow_refs: Vec<&LayoutFlow> = batch.flows.iter().collect();
-                        let res = match &encoder {
-                            LayoutRunEncoder::Template(enc) => {
-                                send_layout_flows(enc, &flow_refs, &target, &mut param, &mut clock)
-                            }
-                            LayoutRunEncoder::Fixed(enc) => {
-                                enc.build_and_send(&flow_refs, &target, &mut param)
-                            }
-                            LayoutRunEncoder::Ntopng(layout) => {
-                                crate::exporter::ntopng::send_layout_ntopng(
-                                    &flow_refs,
-                                    layout.as_ref(),
-                                    &target,
-                                    &mut param,
-                                )
-                            }
-                        };
+                        let res =
+                            fanout.send(&encoder, &mut clock, &target, &flow_refs, &mut param);
                         if res < 0 {
                             param.flows_dropped += batch.flows.len() as u64 * 2;
                         }
                     }
                     Err(RecvTimeoutError::Timeout) => {
-                        if let LayoutRunEncoder::Template(enc) = &encoder
-                            && ipfix_idle_templates()
-                            && clock.timed_out()
-                        {
-                            let _ = send_layout_flows(enc, &[], &target, &mut param, &mut clock);
-                        }
+                        let _ =
+                            fanout.send_idle_templates(&encoder, &mut clock, &target, &mut param);
                     }
                     Ok(LayoutMessage::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 }
@@ -187,14 +170,17 @@ impl LayoutExportWorker {
 
 static LAYOUT_WORKER: OnceLock<LayoutExportWorker> = OnceLock::new();
 
+/// Moves the sockets and the state of the Exporting Processes to the export thread.
 pub fn start_layout(
-    layout: &crate::cache::run::LayoutRun,
+    layout: &mut crate::cache::run::LayoutRun,
     targets: &mut NetflowTarget,
     param: &FlowTrackParameters,
 ) {
     let destinations = std::mem::take(&mut targets.destinations);
     let worker = LayoutExportWorker::spawn(
         &layout.encoder,
+        std::mem::take(&mut layout.clock),
+        std::mem::take(&mut layout.fanout),
         destinations,
         targets.version,
         targets.is_loadbalance,

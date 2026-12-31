@@ -17,6 +17,7 @@ pub mod export_worker;
 pub mod fixed;
 pub mod layout;
 pub mod ntopng;
+pub mod process;
 pub mod psamp;
 pub mod record;
 pub mod zmq_pub;
@@ -70,6 +71,11 @@ pub struct NetflowTarget {
 /// `send_multi_destinations()` in `sender.c`: with `-l` it chooses the destination of the next
 /// packet, so it is one counter for the whole program, not one for each call.
 static PACKETS_SENT: AtomicU64 = AtomicU64::new(0);
+
+/// The counter of `-l`, for `process`, which keeps one for each Exporting Process.
+pub(crate) fn swap_packets_sent(value: &mut u64) {
+    *value = PACKETS_SENT.swap(*value, Ordering::Relaxed);
+}
 
 impl NetflowTarget {
     /// Sends the packet to every destination, or with `-l` to the next one in turn.

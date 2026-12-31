@@ -14,10 +14,10 @@ use crate::cache::layout::table::{Endpoints, LayoutFlow, LayoutFlowTable, Outcom
 use crate::common::{ExpiryReason, FlowTrackParameters};
 use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
-use crate::exporter::export_common::ipfix_idle_templates;
 use crate::exporter::fixed::FixedEncoder;
 use crate::exporter::layout::preset_encoder;
-use crate::exporter::layout::{LayoutClock, LayoutEncoder, TemplateIds, send_layout_flows};
+use crate::exporter::layout::{LayoutClock, LayoutEncoder, TemplateIds};
+use crate::exporter::process::{ExportingProcess, Fanout};
 use crate::flow::FlowLookupMode;
 use crate::format::{FlowText, format_flow_fields};
 use crate::packet_parser::ParsedPacket;
@@ -50,8 +50,11 @@ pub struct LayoutSummary {
 
 pub struct LayoutRun {
     pub table: LayoutFlowTable,
+    /// The encoder of the first Exporting Process.
     pub encoder: LayoutRunEncoder,
-    clock: LayoutClock,
+    pub(crate) clock: LayoutClock,
+    /// The other Exporting Processes.
+    pub(crate) fanout: Fanout,
 }
 
 impl LayoutRun {
@@ -68,6 +71,7 @@ impl LayoutRun {
             table: LayoutFlowTable::new(&layout),
             encoder: LayoutRunEncoder::Ntopng(None),
             clock: LayoutClock::new(),
+            fanout: Fanout::default(),
         })
     }
 
@@ -77,6 +81,7 @@ impl LayoutRun {
             table: LayoutFlowTable::new(layout),
             encoder: LayoutRunEncoder::Ntopng(Some(layout.clone())),
             clock: LayoutClock::new(),
+            fanout: Fanout::default(),
         }
     }
 
@@ -88,6 +93,7 @@ impl LayoutRun {
                 table: LayoutFlowTable::new(&layout),
                 encoder: LayoutRunEncoder::Fixed(fixed),
                 clock: LayoutClock::new(),
+                fanout: Fanout::default(),
             });
         }
         let (layout, encoder) = preset_encoder(options)?;
@@ -95,13 +101,29 @@ impl LayoutRun {
             table: LayoutFlowTable::new(&layout),
             encoder: LayoutRunEncoder::Template(encoder),
             clock: LayoutClock::new(),
+            fanout: Fanout::default(),
         })
     }
 
     /// `version` is the NetFlow or IPFIX version of the export (1, 5, 9, 10).  `split` is
     /// `splitSharedInformationElements` of the Exporting Process.
     pub fn new(layout: &Layout, version: u16, split: bool) -> Result<Self, String> {
-        let encoder = if version == 1 || version == 5 {
+        let encoder = Self::encoder(layout, version, split)?;
+        let mut run = LayoutRun {
+            table: LayoutFlowTable::new(layout),
+            encoder,
+            clock: LayoutClock::new(),
+            fanout: Fanout::default(),
+        };
+        if matches!(run.encoder, LayoutRunEncoder::Fixed(_)) {
+            run.cap_fixed_counters(layout);
+        }
+        Ok(run)
+    }
+
+    /// The encoder of a configured Layout for the NetFlow or IPFIX `version`.
+    pub fn encoder(layout: &Layout, version: u16, split: bool) -> Result<LayoutRunEncoder, String> {
+        Ok(if version == 1 || version == 5 {
             LayoutRunEncoder::Fixed(FixedEncoder::new(layout, version, 0))
         } else {
             LayoutRunEncoder::Template(LayoutEncoder::new(
@@ -110,17 +132,28 @@ impl LayoutRun {
                 version,
                 split,
             )?)
-        };
-        let mut table = LayoutFlowTable::new(layout);
-        if matches!(encoder, LayoutRunEncoder::Fixed(_)) {
-            // The counters of NetFlow v1 / v5 have 4 octets.
-            table.cap_counters(u64::from(u32::MAX), layout.counter_watermark);
-        }
-        Ok(LayoutRun {
-            table,
-            encoder,
-            clock: LayoutClock::new(),
         })
+    }
+
+    /// The counters of NetFlow v1 / v5 have 4 octets.
+    fn cap_fixed_counters(&mut self, layout: &Layout) {
+        self.table
+            .cap_counters(u64::from(u32::MAX), layout.counter_watermark);
+    }
+
+    /// Adds another Exporting Process of the Cache; `first_addrs` are the source addresses of
+    /// the first one.  With NetFlow v1 / v5 the flows expire before their counters are over
+    /// 4 octets, for all Exporting Processes.
+    pub fn add_exporting_process(
+        &mut self,
+        layout: &Layout,
+        first_addrs: &[std::net::SocketAddr],
+        process: ExportingProcess,
+    ) {
+        if matches!(process.encoder, LayoutRunEncoder::Fixed(_)) {
+            self.cap_fixed_counters(layout);
+        }
+        self.fanout.push(first_addrs, process);
     }
 
     /// The size of the datagrams of NetFlow v1 / v5: `maxPacketSize` and
@@ -139,10 +172,12 @@ impl LayoutRun {
 
     /// Sets the interface index for `ingressInterface` (10) and `egressInterface` (14).
     pub fn set_if_index(&mut self, if_index: u16) {
-        match &mut self.encoder {
-            LayoutRunEncoder::Template(encoder) => encoder.if_index = u32::from(if_index),
-            LayoutRunEncoder::Fixed(encoder) => encoder.if_index = u32::from(if_index),
-            LayoutRunEncoder::Ntopng(_) => {}
+        for encoder in std::iter::once(&mut self.encoder).chain(self.fanout.encoders_mut()) {
+            match encoder {
+                LayoutRunEncoder::Template(encoder) => encoder.if_index = u32::from(if_index),
+                LayoutRunEncoder::Fixed(encoder) => encoder.if_index = u32::from(if_index),
+                LayoutRunEncoder::Ntopng(_) => {}
+            }
         }
     }
 
@@ -210,10 +245,10 @@ impl LayoutRun {
 
     /// Sends the Template alone when it is old enough (RFC 7011 section 8.4).
     pub fn send_idle_template(&mut self, targets: &NetflowTarget, param: &mut FlowTrackParameters) {
-        if let LayoutRunEncoder::Template(encoder) = &self.encoder
-            && ipfix_idle_templates()
-            && self.clock.timed_out()
-            && send_layout_flows(encoder, &[], targets, param, &mut self.clock) < 0
+        if self
+            .fanout
+            .send_idle_templates(&self.encoder, &mut self.clock, targets, param)
+            < 0
         {
             log::error!("Unable to send templates");
         }
@@ -249,18 +284,9 @@ impl LayoutRun {
             layout_worker.submit(flows, param);
         } else {
             let refs: Vec<&LayoutFlow> = flows.iter().collect();
-            let res = match &self.encoder {
-                LayoutRunEncoder::Template(encoder) => {
-                    send_layout_flows(encoder, &refs, targets, param, &mut self.clock)
-                }
-                LayoutRunEncoder::Fixed(encoder) => encoder.build_and_send(&refs, targets, param),
-                LayoutRunEncoder::Ntopng(layout) => crate::exporter::ntopng::send_layout_ntopng(
-                    &refs,
-                    layout.as_ref(),
-                    targets,
-                    param,
-                ),
-            };
+            let res = self
+                .fanout
+                .send(&self.encoder, &mut self.clock, targets, &refs, param);
             if res < 0 {
                 log::error!("Failed to export {} flows", len);
             }
@@ -481,6 +507,61 @@ mod tests {
             assert_eq!(param.packets_pp[17] > 0, counted);
             param = FlowTrackParameters::default();
         }
+    }
+
+    #[test]
+    fn every_exporting_process_gets_the_records_with_its_own_sequence_numbers() {
+        use crate::exporter::process::{ExportState, ExportingProcess};
+
+        let layout = layout(WITH_PROTOCOL);
+        let mut run = LayoutRun::new(&layout, 10, false).unwrap();
+        let (first, ipfix) = target();
+        let mut receivers = vec![ipfix];
+        for version in [9u16, 10] {
+            let (mut targets, receiver) = target();
+            targets.version = u32::from(version);
+            receivers.push(receiver);
+            run.add_exporting_process(
+                &layout,
+                &[],
+                ExportingProcess {
+                    encoder: LayoutRun::encoder(&layout, version, false).unwrap(),
+                    targets,
+                    clock: LayoutClock::new(),
+                    state: ExportState::new(Vec::new()),
+                },
+            );
+        }
+        let mut param = FlowTrackParameters {
+            max_flows: 100,
+            ..Default::default()
+        };
+        // (version, Sequence Number) of the message of each receiver.
+        let mut sequences = Vec::new();
+        let mut buf = [0u8; 1500];
+        for secs in [1000, 2000] {
+            run.count(&udp_packet(secs), &mut param);
+            run.expire(ExpireMode::All, &first, &mut param);
+            for receiver in &receivers {
+                receiver.recv_from(&mut buf).unwrap();
+                let version = u16::from_be_bytes([buf[0], buf[1]]);
+                let at = if version == 9 { 12 } else { 8 };
+                sequences.push((
+                    version,
+                    u32::from_be_bytes(buf[at..at + 4].try_into().unwrap()),
+                ));
+            }
+        }
+        // IPFIX counts the Data Records (with the Options Data Record of the first message),
+        // NetFlow v9 the messages.
+        assert_eq!(
+            sequences,
+            [(10, 0), (9, 1), (10, 0), (10, 2), (9, 2), (10, 2)]
+        );
+        // The counters are the sums, and the flows are counted as expired once.
+        assert_eq!(param.flows_exported, 6);
+        assert_eq!(param.packets_sent, 6);
+        assert_eq!(param.flows_expired, 2);
     }
 
     #[test]

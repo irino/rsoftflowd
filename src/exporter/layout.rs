@@ -21,8 +21,8 @@ use crate::exporter::export_common::{
     IPFIX_FLOWDIRECTION_EGRESS, IPFIX_FLOWDIRECTION_INGRESS, IPFIX_OPTION_TEMPLATE_SET_ID,
     IPFIX_TEMPLATE_SET_ID, NETFLOW9_OPTION_TEMPLATE_SET_ID, NETFLOW9_TEMPLATE_SET_ID,
     conv_unix_to_ntp, export_build_flow_header, interface_name_field,
-    ipfix_get_max_l4_payload_size, template_initial_count, template_refresh_packets,
-    template_refresh_seconds, template_resend_generation,
+    ipfix_get_max_l4_payload_size, ipfix_idle_templates, template_initial_count,
+    template_refresh_packets, template_refresh_seconds, template_resend_generation,
 };
 
 /// The first Template ID that a Layout can have (RFC 7011: 256 and up are Data Sets).
@@ -236,6 +236,9 @@ pub struct LayoutEncoder {
     pub if_index: u32,
     /// The Template ID for Options Template / Data.
     pub option_template_id: u16,
+    /// The largest L4 payload of a message of this Exporting Process; `None` for the one of
+    /// `--max-l4-payload-size`.
+    pub max_payload: Option<usize>,
     /// By IPV4, ICMPV4, IPV6, ICMPv6; a Layout that is not split has the first only.
     variants: [Option<Variant>; 4],
     /// `None` when the Layout is not split.
@@ -363,6 +366,7 @@ impl LayoutEncoder {
             orientation: Orientation::Initiator,
             if_index: 0,
             option_template_id: ids.option_id,
+            max_payload: None,
             variants,
             axes: split.then_some(axes),
         })
@@ -934,6 +938,21 @@ pub struct LayoutClock {
     left: i32,
     sent_at: Option<std::time::Instant>,
     resend_seen: u64,
+    /// The settings of an Exporting Process; `None` for those of the command line.
+    settings: Option<TemplateSettings>,
+}
+
+/// When an Exporting Process sends its Template again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TemplateSettings {
+    /// `templateRefreshPacket`.
+    pub refresh_packets: i32,
+    /// `templateRefreshTimeout` in seconds; 0 for none.
+    pub refresh_seconds: u32,
+    /// The messages with the Template before the first data.
+    pub initial_count: u32,
+    /// Whether the Template is sent while there is no data.
+    pub idle: bool,
 }
 
 impl LayoutClock {
@@ -942,7 +961,22 @@ impl LayoutClock {
             left: 0,
             sent_at: None,
             resend_seen: template_resend_generation(),
+            settings: None,
         }
+    }
+
+    /// A clock with its own settings instead of those of the command line.
+    pub fn with_settings(settings: TemplateSettings) -> Self {
+        LayoutClock {
+            settings: Some(settings),
+            ..Self::new()
+        }
+    }
+
+    /// Whether the Template is sent while there is no data.
+    pub fn idle(&self) -> bool {
+        self.settings
+            .map_or_else(ipfix_idle_templates, |settings| settings.idle)
     }
 }
 
@@ -955,7 +989,9 @@ impl Default for LayoutClock {
 impl LayoutClock {
     /// Whether the Template was sent and `--template-refresh-seconds` passed since then.
     pub fn timed_out(&self) -> bool {
-        let seconds = template_refresh_seconds();
+        let seconds = self
+            .settings
+            .map_or_else(template_refresh_seconds, |s| s.refresh_seconds);
         seconds > 0
             && self
                 .sent_at
@@ -969,13 +1005,16 @@ impl TemplateClock for LayoutClock {
     }
     fn copies(&mut self) -> u32 {
         if self.sent_at.is_none() {
-            template_initial_count()
+            self.settings
+                .map_or_else(template_initial_count, |s| s.initial_count)
         } else {
             1
         }
     }
     fn sent(&mut self) {
-        self.left = template_refresh_packets();
+        self.left = self
+            .settings
+            .map_or_else(template_refresh_packets, |s| s.refresh_packets);
         self.sent_at = Some(std::time::Instant::now());
         self.resend_seen = template_resend_generation();
     }
@@ -1000,7 +1039,9 @@ pub fn send_layout_flows(
         flows,
         param,
         clock,
-        ipfix_get_max_l4_payload_size(),
+        encoder
+            .max_payload
+            .unwrap_or_else(ipfix_get_max_l4_payload_size),
         to_every,
         &mut sequence,
     );
