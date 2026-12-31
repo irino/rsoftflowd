@@ -317,11 +317,6 @@ module rsoftflowd {
     deviate not-supported;
   }
   deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
-          + "ipfix:DestinationParameters/ipfix:udpExporter/ipfix:udpExporter/ipfix:sendBufferSize" {
-    description "The send buffer is not set.";
-    deviate not-supported;
-  }
-  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
           + "ipfix:DestinationParameters/ipfix:udpExporter/ipfix:udpExporter/ipfix:rateLimit" {
     description "No rate limit.";
     deviate not-supported;
@@ -332,11 +327,6 @@ module rsoftflowd {
     deviate not-supported;
   }
   deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
-          + "ipfix:DestinationParameters/ipfix:tcpExporter/ipfix:tcpExporter/ipfix:sendBufferSize" {
-    description "The send buffer is not set.";
-    deviate not-supported;
-  }
-  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
           + "ipfix:DestinationParameters/ipfix:tcpExporter/ipfix:tcpExporter/ipfix:rateLimit" {
     description "No rate limit.";
     deviate not-supported;
@@ -344,11 +334,6 @@ module rsoftflowd {
   deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
           + "ipfix:DestinationParameters/ipfix:sctpExporter/ipfix:sctpExporter/ipfix:transportLayerSecurity" {
     description "No transport layer security.";
-    deviate not-supported;
-  }
-  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
-          + "ipfix:DestinationParameters/ipfix:sctpExporter/ipfix:sctpExporter/ipfix:sendBufferSize" {
-    description "The send buffer is not set.";
     deviate not-supported;
   }
   deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"

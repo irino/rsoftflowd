@@ -2204,6 +2204,11 @@ pub struct IpfixExportingProcessDestinationSctpExporter {
     /// of IF-MIB.
     #[serde(rename = "ifName", skip_serializing_if = "Option::is_none")]
     pub if_name: Option<String>,
+    /// Size of the socket send buffer.
+    /// If not configured by the user, this parameter is set by
+    /// the Monitoring Device.
+    #[serde(rename = "sendBufferSize", skip_serializing_if = "Option::is_none")]
+    pub send_buffer_size: Option<u32>,
     /// List of source IP addresses used by the
     /// Exporting Process.
     /// If configured, the specified addresses are eligible local
@@ -2329,6 +2334,11 @@ pub struct IpfixExportingProcessDestinationUdpExporter {
     /// of IF-MIB.
     #[serde(rename = "ifName", skip_serializing_if = "Option::is_none")]
     pub if_name: Option<String>,
+    /// Size of the socket send buffer.
+    /// If not configured by the user, this parameter is set by
+    /// the Monitoring Device.
+    #[serde(rename = "sendBufferSize", skip_serializing_if = "Option::is_none")]
+    pub send_buffer_size: Option<u32>,
     /// Source IP address used by the Exporting Process.
     /// If not configured, the IP address assigned to the outgoing
     /// interface is used as source IP address.
@@ -2492,6 +2502,11 @@ pub struct IpfixExportingProcessDestinationTcpExporter {
     /// of IF-MIB.
     #[serde(rename = "ifName", skip_serializing_if = "Option::is_none")]
     pub if_name: Option<String>,
+    /// Size of the socket send buffer.
+    /// If not configured by the user, this parameter is set by
+    /// the Monitoring Device.
+    #[serde(rename = "sendBufferSize", skip_serializing_if = "Option::is_none")]
+    pub send_buffer_size: Option<u32>,
     /// Source IP address used by the Exporting Process.
     /// If not configured by the user, this parameter is set by
     /// the Monitoring Device to an IP address assigned to the

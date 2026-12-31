@@ -254,7 +254,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G6 | `sourceIPAddress` | `-e` 上書き。全宛先同一値であること | 済 |
 | G7 | `ifName` / `ifIndex`（送信） | `-S`（UDP のみ） | 部品あり |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | UDP 反映済み。既定 16 パケット / 600 秒。無データ時再送も実装済み | 済 |
-| G9 | `sendBufferSize` | `deviation` で除外中 | 未 |
+| G9 | `sendBufferSize` | 送信ソケットの `SO_SNDBUF`。上限は OS による（WP10d）。`ntopng` では使わない | 済 |
 | G10 | `maxPacketSize` | `--max-l4-payload-size` に IP（v4/v6）+ UDP ヘッダ長を加算して換算。Layout 経路の v1/v5 出力で使用 | v1 / v5 対応済み（WP1c1）|
 | G11 | `rateLimit` | `deviation` で除外中 | 未 |
 | G12 | `options` / `optionsTemplate*` | softflowd 固定の Options のみ | 未 |

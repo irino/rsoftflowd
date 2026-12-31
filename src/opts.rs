@@ -340,6 +340,10 @@ pub struct RsoftflowdArgs {
     /// `receiveBufferSize` of the configuration file, for the socket of -R.
     #[arg(skip)]
     pub recv_buffer_size: Option<u32>,
+    /// `sendBufferSize` of the configuration file.
+    #[arg(skip)]
+    pub send_buffer_size: Option<u32>,
+
     /// `maxPacketSize` of the configuration file, for NetFlow v1 / v5.
     #[arg(skip)]
     pub max_packet_size: Option<u16>,

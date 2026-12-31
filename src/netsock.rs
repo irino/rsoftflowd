@@ -74,6 +74,9 @@ pub fn setup_export_targets(
                                     std::process::exit(1);
                                 }
                             };
+                            if let Some(size) = args.send_buffer_size {
+                                set_send_buffer(&socket, size as usize, addr_str);
+                            }
                             targets.destinations.push(Destination {
                                 socket,
                                 arg: addr_str.to_string(),
@@ -87,6 +90,19 @@ pub fn setup_export_targets(
                 }
             }
         }
+    }
+}
+
+/// `sendBufferSize`.  The kernel limits the size (`net.core.wmem_max` on Linux); the socket
+/// is used as it is when the size cannot be set.
+fn set_send_buffer(socket: &ExportSocket, size: usize, collector: &str) {
+    let result = match socket {
+        ExportSocket::Udp(socket) => SockRef::from(socket).set_send_buffer_size(size),
+        ExportSocket::Tcp(socket) => SockRef::from(socket).set_send_buffer_size(size),
+        ExportSocket::Zmq(_) => return,
+    };
+    if let Err(e) = result {
+        log::warn!("Cannot set the send buffer of {collector} to {size} bytes: {e}");
     }
 }
 

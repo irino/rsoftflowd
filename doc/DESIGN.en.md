@@ -252,7 +252,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G6 | `sourceIPAddress` | Overrides `-e`; must match across destinations | Done |
 | G7 | `ifName` / `ifIndex` (egress) | `-S` (UDP only) | Parts |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Applied for UDP (default 16 packets / 600s); idle resend implemented | Done |
-| G9 | `sendBufferSize` | Excluded via `deviation` | Todo |
+| G9 | `sendBufferSize` | `SO_SNDBUF` of the export sockets, limited by the OS (WP10d); not used by `ntopng` | Done |
 | G10 | `maxPacketSize` | Convert `--max-l4-payload-size` by adding IP (v4/v6) + UDP header sizes; used by Layout v1/v5 export | Done for v1 / v5 (WP1c1) |
 | G11 | `rateLimit` | Excluded via `deviation` | Todo |
 | G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
