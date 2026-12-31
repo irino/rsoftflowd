@@ -112,14 +112,62 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
     }
     apply_collector(config, args, &mut warnings, &mut errors);
     let path = pipeline::resolve(config)?;
-    for cache in &config.cache {
-        if cache.name.as_ref() == Some(&path.cache) {
-            apply_cache(cache, args, &mut warnings, &mut errors);
+    // Each Cache, and each of its Exporting Processes, changes its own copy of the options,
+    // so that what one says is not seen by the next.
+    let observed = args.clone();
+    let mut caches = Vec::new();
+    for cache_path in &path.caches {
+        let mut of_cache = observed.clone();
+        apply_path(config, cache_path, &mut of_cache, &mut warnings, &mut errors);
+        if cache_path.selection_processes.len() > 1 {
+            warnings.0.push(format!(
+                "cache \"{}\": a packet that several of its Selection Processes select is counted once for each",
+                cache_path.name
+            ));
         }
+        caches.push(of_cache);
     }
-    // Each Exporting Process changes its own copy of the options, so that what one says is
-    // not seen by the next.
+    let mut caches = caches.into_iter();
+    if let Some(first) = caches.next() {
+        *args = first;
+        args.more_caches = caches.collect();
+    }
+    // The same text can come from several Exporting Processes.
+    let mut seen = std::collections::HashSet::new();
+    warnings.0.retain(|w| seen.insert(w.clone()));
+    seen.clear();
+    errors.retain(|e| seen.insert(e.clone()));
+    if errors.is_empty() {
+        Ok(warnings.0)
+    } else {
+        Err(errors)
+    }
+}
+
+/// The options of one Cache and of its Exporting Processes.
+fn apply_path(
+    config: &Ipfix,
+    path: &pipeline::CachePath,
+    args: &mut RsoftflowdArgs,
+    warnings: &mut Warnings,
+    errors: &mut Vec<String>,
+) {
+    let cache = config
+        .cache
+        .iter()
+        .find(|c| c.name.as_ref() == Some(&path.name));
+    // The options of an Exporting Process do not depend on the Cache.
     let base = args.clone();
+    if let Some(cache) = cache {
+        apply_cache(cache, args, warnings, errors);
+    }
+    if path.exporting_processes.is_empty() {
+        // Nothing is sent, so that -n is not used and -v only sets the preset Layout.
+        args.discard = true;
+        args.collector = None;
+        args.netflow_version = "10".to_string();
+        return;
+    }
     for (index, name) in path.exporting_processes.iter().enumerate() {
         let Some(exporter) = config
             .exporting_process
@@ -134,50 +182,48 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
             ));
         }
         if index == 0 {
-            apply_exporter(exporter, args, &mut warnings, &mut errors);
+            apply_exporter(exporter, args, warnings, errors);
         } else {
             let mut more = base.clone();
-            apply_exporter(exporter, &mut more, &mut warnings, &mut errors);
+            apply_exporter(exporter, &mut more, warnings, errors);
             args.more_exporters.push(more);
         }
     }
-    // The same text can come from several Exporting Processes.
-    let mut seen = std::collections::HashSet::new();
-    warnings.0.retain(|w| seen.insert(w.clone()));
-    seen.clear();
-    errors.retain(|e| seen.insert(e.clone()));
-    if errors.is_empty() {
-        Ok(warnings.0)
-    } else {
-        Err(errors)
-    }
 }
 
-/// The Layout of the Cache on the path, as it was checked by `check_layout()`; `None` when the
-/// Cache has no `cacheLayout`.
-pub fn path_layout(config: &Ipfix) -> Option<Layout> {
-    let path = pipeline::resolve(config).ok()?;
-    let cache = config
-        .cache
-        .iter()
-        .find(|c| c.name.as_ref() == Some(&path.cache))?;
-    compile_cache(cache)?.ok()
-}
-
-/// `splitSharedInformationElements`, or its default, of each Exporting Process on the path.
-pub fn path_splits(config: &Ipfix) -> Vec<bool> {
+/// The Layout of each Cache on a path, as it was checked by `check_layout()`; `None` for a
+/// Cache without `cacheLayout`.
+pub fn path_layouts(config: &Ipfix) -> Vec<Option<Layout>> {
     let Ok(path) = pipeline::resolve(config) else {
         return Vec::new();
     };
-    path.exporting_processes
+    path.caches
         .iter()
-        .map(|name| {
-            config
-                .exporting_process
+        .map(|cache_path| {
+            let cache = config
+                .cache
                 .iter()
-                .find(|e| e.name.as_ref() == Some(name))
-                .is_none_or(|e| e.split_shared_information_elements_or_default())
+                .find(|c| c.name.as_ref() == Some(&cache_path.name))?;
+            compile_cache(cache)?.ok()
         })
+        .collect()
+}
+
+/// `splitSharedInformationElements`, or its default, of each Exporting Process of each Cache.
+pub fn path_splits(config: &Ipfix) -> Vec<Vec<bool>> {
+    let Ok(path) = pipeline::resolve(config) else {
+        return Vec::new();
+    };
+    let split = |name: &String| {
+        config
+            .exporting_process
+            .iter()
+            .find(|e| e.name.as_ref() == Some(name))
+            .is_none_or(|e| e.split_shared_information_elements_or_default())
+    };
+    path.caches
+        .iter()
+        .map(|cache| cache.exporting_processes.iter().map(split).collect())
         .collect()
 }
 
@@ -186,17 +232,44 @@ pub fn path_splits(config: &Ipfix) -> Vec<bool> {
 /// for a Cache without a `cacheLayout`, but that it has one Exporting Process only.
 pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>, Vec<String>> {
     let path = pipeline::resolve(config)?;
+    let mut warnings: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let caches = std::iter::once(args).chain(&args.more_caches);
+    for (cache_path, args) in path.caches.iter().zip(caches) {
+        let several = path.caches.len() > 1 || cache_path.exporting_processes.len() > 1;
+        match check_cache_layout(config, cache_path, several, args) {
+            Ok(more) => warnings.extend(more),
+            Err(more) => errors.extend(more),
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone()));
+    seen.clear();
+    errors.retain(|e| seen.insert(e.clone()));
+    if errors.is_empty() {
+        Ok(warnings)
+    } else {
+        Err(errors)
+    }
+}
+
+fn check_cache_layout(
+    config: &Ipfix,
+    path: &pipeline::CachePath,
+    several: bool,
+    args: &RsoftflowdArgs,
+) -> Result<Vec<String>, Vec<String>> {
     let Some(cache) = config
         .cache
         .iter()
-        .find(|c| c.name.as_ref() == Some(&path.cache))
+        .find(|c| c.name.as_ref() == Some(&path.name))
     else {
         return Ok(Vec::new());
     };
     let Some(compiled) = compile_cache(cache) else {
-        if path.exporting_processes.len() > 1 {
+        if several {
             return Err(vec![
-                "cache: more than one exportingProcess needs a cacheLayout".to_string(),
+                "cache: more than one cache or exportingProcess needs a cacheLayout".to_string(),
             ]);
         }
         return Ok(Vec::new());
@@ -684,9 +757,9 @@ mod tests {
         );
         assert_eq!(layout_check(&plain, &["-v", "5", "-b", "-M"]), Ok(vec![]));
         let config: Ipfix = serde_json::from_str(&plain).unwrap();
-        assert!(path_layout(&config).is_none());
+        assert!(path_layouts(&config)[0].is_none());
         let config: Ipfix = serde_json::from_str(WITH_LAYOUT).unwrap();
-        assert_eq!(path_layout(&config).unwrap().fields.len(), 2);
+        assert_eq!(path_layouts(&config)[0].as_ref().unwrap().fields.len(), 2);
     }
 
     #[test]
@@ -759,7 +832,7 @@ mod tests {
         assert_eq!(more.collector.as_deref(), Some("127.0.0.2:9995"));
         assert_eq!(more.transport_protocol, "tcp");
         assert_eq!(more.netflow_version, "9");
-        assert_eq!(path_splits(&config), [true, true]);
+        assert_eq!(path_splits(&config), [[true, true]]);
         assert!(pipeline::resolve(&config).unwrap().unused.is_empty());
         assert_eq!(check_layout(&config, &args), Ok(vec![]));
     }

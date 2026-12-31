@@ -47,6 +47,14 @@ pub struct RsoftflowdArgs {
     #[arg(skip)]
     pub more_exporters: Vec<RsoftflowdArgs>,
 
+    /// The options of the second and later Caches of the configuration file.
+    #[arg(skip)]
+    pub more_caches: Vec<RsoftflowdArgs>,
+
+    /// The Cache of these options has no Exporting Process.
+    #[arg(skip)]
+    pub discard: bool,
+
     /// Specify interface to listen on (\[idx:\]interface)
     #[arg(
         short = 'i',

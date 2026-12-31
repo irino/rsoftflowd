@@ -174,11 +174,11 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 
 | ID | Item | Status & Details | State |
 | --- | --- | --- | --- |
-| B1 | Reference-resolved pipeline | `src/config/pipeline.rs` supports 1 path; SelectionProcess without `cache` or Cache without `exportingProcess` currently errors | Partial |
-| B2 | 1 ObservationPoint → N SelectionProcesses | Parallel dispatch (do not chain) | Todo |
+| B1 | Path construction by references | `src/config/pipeline.rs`; a SelectionProcess without `cache` is not used (warning), a Cache without `exportingProcess` only measures and counts (WP8b) | Done |
+| B2 | 1 ObservationPoint → N SelectionProcesses | In parallel, not chained (WP8b) | Done |
 | B3 | N ObservationPoints → 1 SelectionProcess | Per-observation-point Selector state (Selection Sequence) | Todo |
-| B4 | N SelectionProcesses → 1 Cache | Permitted by RFC 6728 §3.1; currently restricted to 1 | Todo |
-| B5 | Multiple Caches | Per-Cache flow table, expiry queue, stats | Todo |
+| B4 | N SelectionProcesses → 1 Cache | RFC 6728 section 3.1; a packet selected by several is counted once for each (warning) (WP8b) | Done |
+| B5 | Multiple Caches | Flow table, expiry, statistics and export state per Cache (WP8b) | Done |
 | B6 | 1 Cache → N ExportingProcesses | Destinations, version, Template state, sequence numbers and source addresses per ExportingProcess (WP8a, `src/exporter/process.rs`); needs a `cacheLayout` | Done |
 | B7 | Observation Domain separation | MUST NOT merge packets with different `observationDomainId` into one flow | Todo |
 
@@ -219,7 +219,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | E5 | `maxFlows` | Overrides `-m`; proactive eviction (`flowEndReason = 5`) | Done |
 | E6 | `activeTimeout`, `idleTimeout` | In seconds (`0` = infinite); falls back to CLI/defaults | Done |
 | E7 | Cache state (`activeFlows`, etc.) | Handle together with E8 | Excluded |
-| E8 | Per-Cache stats & control-socket view | Currently assumes a single flow table | Todo |
+| E8 | Statistics and control socket per Cache | With several Caches, each part is under a `Cache "name":` line (WP8b) | Done |
 
 ### F. Cache Layout & FlowKey (Stage 4: 4a–4h Done, 4i Revised Todo)
 
@@ -526,8 +526,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` || `882b458` |
 | [x] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
 | [x] | **WP8a** | Stage 5: 1 Cache → N ExportingProcesses (B6) | `src/config/`, `src/cache/run.rs`, `src/exporter/process.rs` | |
-| [ ] | **WP8b** | Stage 5: multiple Caches, N SelectionProcesses → 1 Cache (B4, B5, B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
-| [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
+| [x] | **WP8b** | Stage 5: multiple Caches and SelectionProcesses (B1, B2, B4, B5, E8) | `src/config/`, `src/bin/rsoftflowd.rs`, `src/cache/run.rs`, `src/capture.rs` | |
+| [ ] | **WP9** | Stage 6: multiple ObservationPoints (B3, B7, C2) | `src/observation_point/`, `src/selector/` | |
 | [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
 | [ ] | **WP11** | Deferred: RFC 7011 transports (SCTP reconnect / PMTU / TLS & DTLS via `rtc-dtls` / PR-SCTP) | `Cargo.toml`, `src/exporter/`, `src/netsock.rs` | |
@@ -768,16 +768,21 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - `Flows exported`, packets, records and send failures in the statistics are the sums over all ExportingProcesses. Expired flows are counted once.
 - With at least one NetFlow v1 / v5 ExportingProcess, the counters of the Cache expire at the watermark of 4 octets, which affects the other versions too.
 
-#### WP8b: Multiple Caches (B4, B5, B7, E8)
+#### WP8b: Multiple Caches (B1, B2, B4, B5, E8)
+
+- **Status**: `[x]` / **Commit**: `_______`
+- Each SelectionProcess that the ObservationPoint refers to gets every packet on its own (they are not chained).
+- Each Cache has its flow table, expiry, counters and ExportingProcesses. `-s`, `Packets processed` and `Packets not selected` are per Cache.
+- A packet that several SelectionProcesses of one Cache select is counted once for each (warned at startup).
+- An ExportingProcess referred to by several Caches has a Transport Session for each (its own socket, sequence numbers and Templates).
+- With two or more Caches each needs a `cacheLayout` (so `-M` and `-v psamp` cannot be used).
+- Options apply to all Caches unless the configuration overrides them. A batch of packets is at most the smallest `maxFlows`.
+- Separation by `observationDomainId` (B7) cannot arise with one ObservationPoint and is left to WP9.
+
+### 6.16 WP9: Stage 6 — Multiple ObservationPoints (B3, B7, C2)
 
 - **Status**: `[ ]` / **Commit**: `_______`
-- Multi-branch graph resolution in `src/config/pipeline.rs`, including N SelectionProcesses → 1 Cache.
-- Per-`observationDomainId` flow separation (B7 `MUST`), per-Cache table, expiry, stats and control-socket views, and allowing valid sink configurations without `cache` or `exportingProcess` (B1).
-
-### 6.16 WP9: Stage 6 — Multiple ObservationPoints (B2, B3, C2)
-
-- **Status**: `[ ]` / **Commit**: `_______`
-- Parallel dispatch to multiple SelectionProcesses, per-ObservationPoint Selector state (Selection Sequence), and multi-interface capture.
+- Per-ObservationPoint Selector state (Selection Sequence), flow separation by `observationDomainId` (B7 `MUST`), and multi-interface capture.
 
 ### 6.17 WP10: Stage 7 & `collectingProcess` Mapping (E1, E4, G5, G9–G12, H1)
 

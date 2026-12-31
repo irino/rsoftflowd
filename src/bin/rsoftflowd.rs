@@ -13,10 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rsoftflowd::cache::layout::compile::Layout;
 use rsoftflowd::cache::run::{LayoutRun, LayoutRunEncoder};
 use rsoftflowd::capture::{
-    CaptureStart, FileSource, PacketEvent, RawPacket, interface_mac, layout_cb,
-    select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
+    CaptureStart, FileSource, PacketEvent, RawPacket, count_selections, interface_mac, layout_cb,
+    setup_packet_capture, spawn_psamp_receiver,
 };
 use rsoftflowd::cli_errors::{
     load_config_or_exit, parse_daemon_args_or_exit, validate_exporter_options, validate_options,
@@ -46,8 +47,9 @@ use rsoftflowd::opts::{
     RsoftflowdArgs, apply_timeouts, parse_boot_time_reinit, parse_interface_spec, parse_mac_address,
 };
 use rsoftflowd::packet_parser::ParsedPacket;
+use rsoftflowd::selector::SelectionProcess;
 use rsoftflowd::stats::{
-    load_protocol_names, render_layout_statistics, render_layout_statistics_body, render_timeouts,
+    load_protocol_names, render_layout_statistics_body, render_timeouts, with_header,
 };
 use rsoftflowd::usage::die_usage;
 
@@ -213,6 +215,202 @@ fn template_settings(args: &RsoftflowdArgs) -> TemplateSettings {
     }
 }
 
+/// One Cache with what feeds it and where it exports to: its own flow table, counters,
+/// selection states and Exporting Processes.
+struct Metering {
+    /// The name in the configuration file.
+    name: String,
+    param: FlowTrackParameters,
+    run: LayoutRun,
+    targets: NetflowTarget,
+    /// The Selection Processes whose output enters the Cache; none without a configuration.
+    selection: Vec<SelectionProcess>,
+    want_v6: bool,
+    expiry_wakeup: Option<Instant>,
+}
+
+/// Gives a packet to every Cache, once for each of its Selection Processes that selects it.
+fn feed_packet(caches: &mut [Metering], scratch: &mut ParsedPacket, raw: &RawPacket<'_>) {
+    for cache in caches {
+        for _ in 0..count_selections(&mut cache.param, &mut cache.selection, raw) {
+            layout_cb(
+                &mut cache.param,
+                &mut cache.run,
+                scratch,
+                raw,
+                cache.want_v6,
+                &cache.targets,
+            );
+        }
+    }
+}
+
+/// The line before what is shown of one Cache, when there are several.
+fn cache_title(caches: &[Metering], cache: &Metering) -> String {
+    if caches.len() > 1 {
+        format!("Cache \"{}\":\n", cache.name)
+    } else {
+        String::new()
+    }
+}
+
+/// The statistics of all Caches, without the header.
+fn statistics_of(caches: &[Metering], pcap_stats: Option<(u64, u64, u64)>) -> String {
+    caches
+        .iter()
+        .map(|c| {
+            cache_title(caches, c)
+                + &render_layout_statistics_body(&c.param, pcap_stats, c.run.summary())
+        })
+        .collect()
+}
+
+/// The encoder of an Exporting Process after the first one of its Cache.
+fn more_encoder(
+    args: &RsoftflowdArgs,
+    layout: &Layout,
+    split: bool,
+    if_index: u16,
+) -> Result<LayoutRunEncoder, String> {
+    if args.netflow_version == "ntopng" {
+        return Ok(LayoutRunEncoder::Ntopng(Some(layout.clone())));
+    }
+    let mut encoder = LayoutRun::encoder(layout, export_version(args) as u16, split)?;
+    match &mut encoder {
+        LayoutRunEncoder::Template(encoder) => {
+            encoder.if_index = u32::from(if_index);
+            encoder.max_payload = Some(max_l4_payload(args));
+        }
+        LayoutRunEncoder::Fixed(encoder) => {
+            encoder.if_index = u32::from(if_index);
+            encoder.max_packet_size = args.max_packet_size;
+            encoder.max_l4_payload = args.max_l4_payload_size.map(|size| size as usize);
+        }
+        LayoutRunEncoder::Ntopng(_) => {}
+    }
+    Ok(encoder)
+}
+
+fn max_l4_payload(args: &RsoftflowdArgs) -> usize {
+    args.max_l4_payload_size
+        .map_or(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE, |size| size as usize)
+}
+
+/// The flow table and the encoder of the first Exporting Process of a Cache.
+fn new_layout_run(
+    args: &RsoftflowdArgs,
+    layout: Option<&Layout>,
+    split: bool,
+    track_level: TrackLevel,
+    if_index: u16,
+) -> LayoutRun {
+    let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
+    let version = export_version(args);
+    let mut run = match layout {
+        Some(layout) => {
+            let run = if is_ntopng {
+                Ok(LayoutRun::new_ntopng(layout))
+            } else {
+                LayoutRun::new(layout, version as u16, split)
+            };
+            match run {
+                Ok(mut run) => {
+                    run.set_if_index(if_index);
+                    run
+                }
+                Err(e) => {
+                    eprintln!("rsoftflowd: cannot use the configuration file: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        None => {
+            let time_format = match args.time_format.as_deref() {
+                Some("sec") => b's',
+                Some("milli") => b'm',
+                Some("micro") => b'M',
+                Some("nano") => b'n',
+                _ => 0,
+            };
+            let opts = rsoftflowd::cache::layout::preset::PresetOptions {
+                track_level,
+                bi_flag: args.bidirection,
+                time_format,
+                max_num_label: args.max_num_label.unwrap_or(0) as u8,
+                // PSAMP exports the packets themselves: its table stays empty.
+                version: if args.netflow_version.to_lowercase() == "psamp" {
+                    10
+                } else {
+                    version as u16
+                },
+                if_index: u32::from(if_index),
+            };
+            let run = if is_ntopng {
+                LayoutRun::ntopng(&opts)
+            } else {
+                LayoutRun::preset(&opts)
+            };
+            match run {
+                Ok(run) => run,
+                Err(e) => {
+                    eprintln!("rsoftflowd: cannot initialize preset layout: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
+    run.set_packet_limits(
+        args.max_packet_size,
+        args.max_l4_payload_size.map(|size| size as usize),
+    );
+    if args.discard {
+        run.set_discard();
+    }
+    run
+}
+
+/// Makes the sockets of the Exporting Processes of a Cache.  `encoders` are those of
+/// `args.more_exporters`.
+fn connect(
+    cache: &mut Metering,
+    args: &RsoftflowdArgs,
+    layout: Option<&Layout>,
+    encoders: Vec<LayoutRunEncoder>,
+) {
+    if !args.discard {
+        let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
+        setup_export_targets(
+            args,
+            &mut cache.targets,
+            is_ntopng,
+            &cache.param.exporter_addrs,
+        );
+    }
+    let Some(layout) = layout else {
+        return;
+    };
+    for (more, encoder) in args.more_exporters.iter().zip(encoders) {
+        let exporter_addrs = resolve_exporter_addrs(more);
+        let mut targets = NetflowTarget {
+            destinations: Vec::new(),
+            version: export_version(more),
+            is_loadbalance: more.load_balance,
+        };
+        let is_ntopng = more.netflow_version == "ntopng";
+        setup_export_targets(more, &mut targets, is_ntopng, &exporter_addrs);
+        cache.run.add_exporting_process(
+            layout,
+            &cache.param.exporter_addrs,
+            ExportingProcess {
+                encoder,
+                targets,
+                clock: LayoutClock::with_settings(template_settings(more)),
+                state: ExportState::new(exporter_addrs),
+            },
+        );
+    }
+}
+
 fn resolve_ctl_path(args: &RsoftflowdArgs) -> Option<String> {
     let ctl_path = args
         .ctlsock
@@ -320,9 +518,7 @@ fn resolve_and_write_pidfile(args: &RsoftflowdArgs) -> Option<String> {
 
 #[allow(clippy::too_many_arguments)]
 fn run_main_loop(
-    mut param: FlowTrackParameters,
-    targets: NetflowTarget,
-    want_v6: bool,
+    mut caches: Vec<Metering>,
     ctl_path: Option<String>,
     control_listener: Option<UnixListener>,
     pcap_file_mode: bool,
@@ -332,15 +528,12 @@ fn run_main_loop(
     boottime: libc::clock_t,
     cmd_rx: std::sync::mpsc::Receiver<ControlCommand>,
     mut file_source: Option<FileSource>,
-    mut selection_processes: Vec<rsoftflowd::selector::SelectionProcess>,
-    mut layout_run: LayoutRun,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut stop_gather = false;
     // The parsed packet that every packet is written into, as C passes one flow structure.
     let mut scratch = ParsedPacket::default();
     // As C: 1 after an error that ended the run, otherwise 0.
     let mut exit_status = 0;
-    let mut expiry_wakeup: Option<Instant> = None;
     let pid = std::process::id();
     let prefix = format!("softflowd[{}]: ", pid);
 
@@ -350,12 +543,15 @@ fn run_main_loop(
             match cmd {
                 ControlCommand::Statistics { resp } => {
                     let st = *pcap_stats.lock().unwrap();
-                    rsoftflowd::exporter::export_worker::merge_counters(&mut param);
-                    let stats_str = render_layout_statistics(&param, st, layout_run.summary());
+                    rsoftflowd::exporter::export_worker::merge_counters(&mut caches[0].param);
+                    let stats_str = with_header(&caches[0].param, statistics_of(&caches, st));
                     let _ = resp.send(format!("{}{}", prefix, stats_str));
                 }
                 ControlCommand::DumpFlows { resp } => {
-                    let dump_str = layout_run.dump();
+                    let dump_str: String = caches
+                        .iter()
+                        .map(|c| cache_title(&caches, c) + &c.run.dump())
+                        .collect();
                     let _ = resp.send(format!("{}Dumping flow data:\n{}", prefix, dump_str));
                 }
                 ControlCommand::Shutdown { resp } => {
@@ -366,12 +562,18 @@ fn run_main_loop(
                     let _ = resp.send(format!("{}Shutting down gracefully...\n", prefix));
                 }
                 ControlCommand::ExpireAll { resp } => {
-                    let count = layout_run.expire(ExpireMode::All, &targets, &mut param);
+                    let count: usize = caches
+                        .iter_mut()
+                        .map(|c| c.run.expire(ExpireMode::All, &c.targets, &mut c.param))
+                        .sum();
                     let _ = resp.send(format!("{}Expired {} flows.\n", prefix, count));
                 }
                 ControlCommand::DeleteAll { resp } => {
-                    let count = layout_run.summary().active_flows;
-                    layout_run.table.clear();
+                    let mut count = 0;
+                    for cache in &mut caches {
+                        count += cache.run.summary().active_flows;
+                        cache.run.table.clear();
+                    }
                     let _ = resp.send(format!("{}Deleted {} flows.\n", prefix, count));
                 }
                 ControlCommand::Exit { resp } => {
@@ -409,7 +611,10 @@ fn run_main_loop(
                     ));
                 }
                 ControlCommand::Timeouts { resp } => {
-                    let timeouts_str = render_timeouts(&param);
+                    let timeouts_str: String = caches
+                        .iter()
+                        .map(|c| cache_title(&caches, c) + &render_timeouts(&c.param))
+                        .collect();
                     let _ = resp.send(format!("{}Printing timeouts:\n{}", prefix, timeouts_str));
                 }
                 ControlCommand::Help { resp } => {
@@ -426,8 +631,12 @@ fn run_main_loop(
         if USR1_RECEIVED.swap(false, Ordering::SeqCst) {
             log::info!(
                 "stats: tracked={} total_packets={}",
-                layout_run.summary().active_flows,
-                param.total_packets
+                caches
+                    .iter()
+                    .map(|c| c.run.summary().active_flows)
+                    .sum::<usize>(),
+                // Every Cache is given every packet.
+                caches[0].param.total_packets
             );
         }
 
@@ -438,7 +647,11 @@ fn run_main_loop(
         // As pcap_dispatch(max_flows) of C: a batch is at most `-m` packets.  With
         // -r the batch is complete unless the file ends, so that it does not
         // depend on the speed of the capture thread.
-        let batch_limit = param.max_flows as usize;
+        let batch_limit = caches
+            .iter()
+            .map(|c| c.param.max_flows as usize)
+            .min()
+            .unwrap_or(1);
         loop {
             // A regular pcap file is read here, packet by packet, without the capture thread.
             if let Some(source) = file_source.as_mut() {
@@ -457,16 +670,7 @@ fn run_main_loop(
                                 orig_len: packet.header.len,
                                 timestamp,
                             };
-                            if select_observed_packet(&mut param, &mut selection_processes, &raw) {
-                                layout_cb(
-                                    &mut param,
-                                    &mut layout_run,
-                                    &mut scratch,
-                                    &raw,
-                                    want_v6,
-                                    &targets,
-                                );
-                            }
+                            feed_packet(&mut caches, &mut scratch, &raw);
                         }
                         packets_processed_this_loop += 1;
                         if packets_processed_this_loop >= batch_limit {
@@ -518,16 +722,7 @@ fn run_main_loop(
                             orig_len: raw_event.orig_len,
                             timestamp: raw_event.timestamp,
                         };
-                        if select_observed_packet(&mut param, &mut selection_processes, &raw) {
-                            layout_cb(
-                                &mut param,
-                                &mut layout_run,
-                                &mut scratch,
-                                &raw,
-                                want_v6,
-                                &targets,
-                            );
-                        }
+                        feed_packet(&mut caches, &mut scratch, &raw);
                     }
                     packets_processed_this_loop += 1;
                     if packets_processed_this_loop >= batch_limit {
@@ -544,37 +739,46 @@ fn run_main_loop(
             }
         }
 
-        // Over -m after the batch, or a flow is due: scan, and force-expire the
-        // oldest flows over -m, exporting them together, as C does.
-        // As C: the expiry is looked at when poll() returns, that is, when a packet
-        // came or the timeout that next_expire() gave has passed.
-        let timed_out = expiry_wakeup.is_some_and(|w| Instant::now() >= w);
-        // After a read error C leaves the loop at once: no expiry follows.
-        let (flows_held, flow_is_due) = (layout_run.table.flows.len(), layout_run.due(&param));
-        if read_error.is_none()
-            && (flows_held > param.max_flows as usize
-                || ((packets_processed_this_loop > 0 || timed_out) && flow_is_due))
-        {
-            let mode = if pcap_file_mode {
-                ExpireMode::Forced
+        for cache in &mut caches {
+            let Metering {
+                run,
+                param,
+                targets,
+                expiry_wakeup,
+                ..
+            } = cache;
+            // Over -m after the batch, or a flow is due: scan, and force-expire the
+            // oldest flows over -m, exporting them together, as C does.
+            // As C: the expiry is looked at when poll() returns, that is, when a packet
+            // came or the timeout that next_expire() gave has passed.
+            let timed_out = expiry_wakeup.is_some_and(|w| Instant::now() >= w);
+            // After a read error C leaves the loop at once: no expiry follows.
+            let (flows_held, flow_is_due) = (run.table.flows.len(), run.due(param));
+            if read_error.is_none()
+                && (flows_held > param.max_flows as usize
+                    || ((packets_processed_this_loop > 0 || timed_out) && flow_is_due))
+            {
+                let mode = if pcap_file_mode {
+                    ExpireMode::Forced
+                } else {
+                    ExpireMode::Normal
+                };
+                run.expire_over_limit(mode, targets, param);
+            }
+
+            // The next timeout of poll(), computed again after every round (C).
+            if packets_processed_this_loop > 0 || timed_out || expiry_wakeup.is_none() {
+                let wait = run.next_expire(param);
+                *expiry_wakeup = wait.map(|ms| Instant::now() + Duration::from_millis(ms));
+            }
+
+            // The templates are sent again while there is no data.  With -M the export
+            // thread does it.
+            if param.is_psamp {
+                send_psamp_idle_template(targets, param);
             } else {
-                ExpireMode::Normal
-            };
-            layout_run.expire_over_limit(mode, &targets, &mut param);
-        }
-
-        // The next timeout of poll(), computed again after every round (C).
-        if packets_processed_this_loop > 0 || timed_out || expiry_wakeup.is_none() {
-            let wait = layout_run.next_expire(&param);
-            expiry_wakeup = wait.map(|ms| Instant::now() + Duration::from_millis(ms));
-        }
-
-        // The templates are sent again while there is no data.  With -M the export thread
-        // does it.
-        if param.is_psamp {
-            send_psamp_idle_template(&targets, &param);
-        } else {
-            layout_run.send_idle_template(&targets, &mut param);
+                run.send_idle_template(targets, param);
+            }
         }
 
         // Small sleep to yield CPU in live mode, unless we processed packets
@@ -594,16 +798,17 @@ fn run_main_loop(
                 exit_status = 1;
             } else {
                 log::warn!("Shutting down on user request");
-                layout_run.expire(ExpireMode::All, &targets, &mut param);
+                for c in &mut caches {
+                    c.run.expire(ExpireMode::All, &c.targets, &mut c.param);
+                }
             }
             // -M: everything that was handed over is sent before the counters are read.
-            rsoftflowd::exporter::export_worker::finish(&mut param);
+            rsoftflowd::exporter::export_worker::finish(&mut caches[0].param);
             // As C: the statistics go to stdout only when a file is read (-r),
             // not at the end of a live capture.
             if pcap_file_mode {
                 let st = *pcap_stats.lock().unwrap();
-                let final_stats = render_layout_statistics_body(&param, st, layout_run.summary());
-                print!("{}", final_stats);
+                print!("{}", statistics_of(&caches, st));
             }
             break;
         }
@@ -620,15 +825,19 @@ fn run_main_loop(
         let _ = std::fs::remove_file(path);
     }
 
-    if param.gauge_clock {
+    if caches[0].param.gauge_clock {
         let total_clocks = cpu_clock() - boottime;
         eprintln!("cpu clocks: {}", total_clocks);
-        if param.use_thread {
+        if caches[0].param.use_thread {
             eprintln!("cpu clocks (export): n/a with threaded export");
         } else {
             eprintln!(
                 "cpu clocks (export): {} ({} calls)",
-                param.export_clocks, param.export_calls
+                caches
+                    .iter()
+                    .map(|c| c.param.export_clocks)
+                    .sum::<libc::clock_t>(),
+                caches.iter().map(|c| c.param.export_calls).sum::<u64>()
             );
         }
     }
@@ -663,11 +872,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (track_level, boottime, if_index, mut param) = init_tracker(&args);
 
     // The one Observation Point of the configuration file.
-    if let Some(id) = config
+    let observation_domain_id = config
         .iter()
         .flat_map(|c| &c.observation_point)
-        .find_map(|p| p.observation_domain_id)
-    {
+        .find_map(|p| p.observation_domain_id);
+    if let Some(id) = observation_domain_id {
         param.observation_domain_id = id;
     }
 
@@ -685,124 +894,92 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         ipfix_set_idle_templates(args.pcap_file.is_none());
     }
 
-    let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
     let is_psamp = args.netflow_version.to_lowercase() == "psamp";
-    let version = export_version(&args);
     param.is_psamp = is_psamp;
-    let want_v6 = args.always_v6
-        || std::iter::once(&args)
-            .chain(&args.more_exporters)
-            .any(|a| matches!(export_version(a), 9 | 10));
+    let version = export_version(&args);
+    let path = config
+        .as_ref()
+        .and_then(|cfg| rsoftflowd::config::pipeline::resolve(cfg).ok());
+    let layouts = config
+        .as_ref()
+        .map(rsoftflowd::config::apply::path_layouts)
+        .unwrap_or_default();
     let splits = config
         .as_ref()
         .map(rsoftflowd::config::apply::path_splits)
         .unwrap_or_default();
 
-    let path_layout = config
-        .as_ref()
-        .and_then(rsoftflowd::config::apply::path_layout);
-    let layout_run = match path_layout.as_ref() {
-        Some(layout) => {
-            let split = splits.first().copied().unwrap_or(true);
-            let run = if is_ntopng {
-                Ok(LayoutRun::new_ntopng(layout))
-            } else {
-                LayoutRun::new(layout, version as u16, split)
-            };
-            match run {
-                Ok(mut run) => {
-                    run.set_if_index(if_index);
-                    run
+    // One entry for each Cache; without a configuration file there is one.
+    let cache_args: Vec<&RsoftflowdArgs> =
+        std::iter::once(&args).chain(&args.more_caches).collect();
+    let mut first_param = Some(param);
+    let mut caches = Vec::new();
+    let mut encoders = Vec::new();
+    for (index, &of_cache) in cache_args.iter().enumerate() {
+        let param = match first_param.take() {
+            Some(param) => param,
+            None => {
+                validate_exporter_options(of_cache);
+                let (_, _, _, mut param) = init_tracker(of_cache);
+                if let Some(id) = observation_domain_id {
+                    param.observation_domain_id = id;
                 }
+                param.report_lack_of_resources = true;
+                param
+            }
+        };
+        let layout = layouts.get(index).and_then(Option::as_ref);
+        let split = |exporter: usize| {
+            splits
+                .get(index)
+                .and_then(|s: &Vec<bool>| s.get(exporter))
+                .copied()
+                .unwrap_or(true)
+        };
+        let mut run = new_layout_run(of_cache, layout, split(0), track_level, if_index);
+        // -F, or flowLookup of the configuration file, which the tracker has taken.
+        run.set_flow_lookup(param.flow_lookup);
+        if index > 0 {
+            run.set_first_settings(template_settings(of_cache), max_l4_payload(of_cache));
+        }
+        // `check_layout()` has seen that there is a cacheLayout when there are several.
+        let mut more = Vec::new();
+        for (exporter, exporter_args) in of_cache.more_exporters.iter().enumerate() {
+            validate_exporter_options(exporter_args);
+            let Some(layout) = layout else {
+                break;
+            };
+            match more_encoder(exporter_args, layout, split(exporter + 1), if_index) {
+                Ok(encoder) => more.push(encoder),
                 Err(e) => {
                     eprintln!("rsoftflowd: cannot use the configuration file: {e}");
                     std::process::exit(1);
                 }
             }
         }
-        None => {
-            let time_format = match args.time_format.as_deref() {
-                Some("sec") => b's',
-                Some("milli") => b'm',
-                Some("micro") => b'M',
-                Some("nano") => b'n',
-                _ => 0,
-            };
-            let max_num_label = args.max_num_label.unwrap_or(0) as u8;
-            let opts = rsoftflowd::cache::layout::preset::PresetOptions {
-                track_level,
-                bi_flag: args.bidirection,
-                time_format,
-                max_num_label,
-                // PSAMP exports the packets themselves: its table stays empty.
-                version: if is_psamp { 10 } else { version as u16 },
-                if_index: u32::from(if_index),
-            };
-            let run = if is_ntopng {
-                LayoutRun::ntopng(&opts)
-            } else {
-                LayoutRun::preset(&opts)
-            };
-            match run {
-                Ok(run) => run,
-                Err(e) => {
-                    eprintln!("rsoftflowd: cannot initialize preset layout: {e}");
-                    std::process::exit(1);
-                }
-            }
-        }
-    };
-
-    // -F, or flowLookup of the configuration file, which the tracker has taken.
-    let mut layout_run = layout_run;
-    layout_run.set_flow_lookup(param.flow_lookup);
-    layout_run.set_packet_limits(
-        args.max_packet_size,
-        args.max_l4_payload_size.map(|size| size as usize),
-    );
-
-    // The encoders of the other Exporting Processes.  `check_layout()` has seen that there
-    // is a cacheLayout when there are some.
-    let mut more_encoders = Vec::new();
-    for (more, &split) in args.more_exporters.iter().zip(splits.iter().skip(1)) {
-        validate_exporter_options(more);
-        let Some(layout) = path_layout.as_ref() else {
-            break;
-        };
-        let version = export_version(more);
-        let encoder = if more.netflow_version == "ntopng" {
-            Ok(LayoutRunEncoder::Ntopng(Some(layout.clone())))
-        } else {
-            LayoutRun::encoder(layout, version as u16, split)
-        };
-        let max_l4 = more
-            .max_l4_payload_size
-            .map_or(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE, |size| size as usize);
-        match encoder {
-            Ok(LayoutRunEncoder::Template(mut encoder)) => {
-                encoder.if_index = u32::from(if_index);
-                encoder.max_payload = Some(max_l4);
-                more_encoders.push(LayoutRunEncoder::Template(encoder));
-            }
-            Ok(LayoutRunEncoder::Fixed(mut encoder)) => {
-                encoder.if_index = u32::from(if_index);
-                encoder.max_packet_size = more.max_packet_size;
-                encoder.max_l4_payload = more.max_l4_payload_size.map(|size| size as usize);
-                more_encoders.push(LayoutRunEncoder::Fixed(encoder));
-            }
-            Ok(encoder) => more_encoders.push(encoder),
-            Err(e) => {
-                eprintln!("rsoftflowd: cannot use the configuration file: {e}");
-                std::process::exit(1);
-            }
-        }
+        encoders.push(more);
+        let want_v6 = of_cache.always_v6
+            || std::iter::once(of_cache)
+                .chain(&of_cache.more_exporters)
+                .any(|a| matches!(export_version(a), 9 | 10));
+        caches.push(Metering {
+            name: path
+                .as_ref()
+                .and_then(|p| p.caches.get(index))
+                .map(|c| c.name.clone())
+                .unwrap_or_default(),
+            targets: NetflowTarget {
+                destinations: Vec::new(),
+                version: export_version(of_cache),
+                is_loadbalance: of_cache.load_balance,
+            },
+            param,
+            run,
+            selection: Vec::new(),
+            want_v6,
+            expiry_wakeup: None,
+        });
     }
-
-    let mut targets = NetflowTarget {
-        destinations: Vec::new(),
-        version,
-        is_loadbalance: args.load_balance,
-    };
 
     let (cmd_tx, cmd_rx) = channel::<ControlCommand>();
     let ctl_path = resolve_ctl_path(&args);
@@ -867,7 +1044,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             &args,
             capture_dev.as_deref(),
             track_level,
-            param.max_num_label,
+            caches[0].param.max_num_label,
             args.full_transport_header_check,
             packet_tx,
             pcap_stats.clone(),
@@ -875,21 +1052,23 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     };
 
-    let mut selection_processes = Vec::new();
-    if let Some(ref cfg) = config {
+    if let (Some(cfg), Some(path)) = (config.as_ref(), path.as_ref()) {
         match rsoftflowd::selector::build(cfg) {
             Ok(mut processes) => {
-                // Only the Selection Process on the path sees the packets.
-                if let Ok(path) = rsoftflowd::config::pipeline::resolve(cfg) {
-                    processes.retain(|p| p.name() == path.selection_process);
-                }
-                for proc in &mut processes {
-                    if let Err(e) = proc.set_datalink(linktype) {
-                        eprintln!("{e}");
-                        std::process::exit(1);
+                // Only the Selection Processes on a path see the packets.
+                for (cache, cache_path) in caches.iter_mut().zip(&path.caches) {
+                    for name in &cache_path.selection_processes {
+                        let Some(at) = processes.iter().position(|p| p.name() == name) else {
+                            continue;
+                        };
+                        let mut process = processes.swap_remove(at);
+                        if let Err(e) = process.set_datalink(linktype) {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                        cache.selection.push(process);
                     }
                 }
-                selection_processes = processes;
             }
             Err(errors) => {
                 for e in errors {
@@ -903,12 +1082,14 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // As C: with ethernet-level tracking and no -H, the direction MAC is that of the capture
     // interface.
     if track_level >= TrackLevel::FullVlanEther
-        && !param.direction_mac_set
+        && !caches[0].param.direction_mac_set
         && let Some(ref dev) = capture_dev
     {
         if let Some(mac) = interface_mac(dev) {
-            param.direction_mac = Some(mac);
-            param.direction_mac_set = true;
+            for cache in &mut caches {
+                cache.param.direction_mac = Some(mac);
+                cache.param.direction_mac_set = true;
+            }
             if args.debug {
                 eprintln!(
                     "Auto-detected direction MAC {} from interface {}",
@@ -925,34 +1106,26 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // As C: after the flow table is sized, and before the daemon forks.
     if args.debug {
-        flow_table_report(param.flow_lookup, param.max_flows);
+        for cache in &caches {
+            flow_table_report(cache.param.flow_lookup, cache.param.max_flows);
+        }
     }
 
     daemonize_and_init_log(&args);
     let pidfile_path = resolve_and_write_pidfile(&args);
     // The destinations are resolved and their sockets are made before the privileges are
     // dropped: the root directory of the daemon will be empty.
-    setup_export_targets(&args, &mut targets, is_ntopng, &param.exporter_addrs);
-    if let Some(layout) = path_layout.as_ref() {
-        for (more, encoder) in args.more_exporters.iter().zip(more_encoders) {
-            let is_ntopng = more.netflow_version == "ntopng";
-            let exporter_addrs = resolve_exporter_addrs(more);
-            let mut targets = NetflowTarget {
-                destinations: Vec::new(),
-                version: export_version(more),
-                is_loadbalance: more.load_balance,
-            };
-            setup_export_targets(more, &mut targets, is_ntopng, &exporter_addrs);
-            layout_run.add_exporting_process(
-                layout,
-                &param.exporter_addrs,
-                ExportingProcess {
-                    encoder,
-                    targets,
-                    clock: LayoutClock::with_settings(template_settings(more)),
-                    state: ExportState::new(exporter_addrs),
-                },
-            );
+    let several_caches = caches.len() > 1;
+    let more_args = std::iter::once(&args).chain(&args.more_caches);
+    for (index, ((cache, of_cache), encoders)) in
+        caches.iter_mut().zip(more_args).zip(encoders).enumerate()
+    {
+        let layout = layouts.get(index).and_then(Option::as_ref);
+        connect(cache, of_cache, layout, encoders);
+        if several_caches {
+            cache
+                .run
+                .isolate_exporter_state(&cache.param.exporter_addrs);
         }
     }
     // As C: only a daemon drops its privileges (-d, -D and -r stay in the foreground).
@@ -985,16 +1158,11 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .pcap_file
         .as_deref()
         .unwrap_or_else(|| args.interface.as_deref().unwrap_or(""));
-    let more_addresses = args
-        .more_exporters
-        .iter()
-        .flat_map(|more| more.collector.iter().flat_map(|list| list.split(',')));
-    for arg in targets
-        .destinations
-        .iter()
-        .map(|dest| dest.arg.as_str())
-        .chain(more_addresses)
-    {
+    let addresses = std::iter::once(&args)
+        .chain(&args.more_caches)
+        .flat_map(|c| std::iter::once(c).chain(&c.more_exporters))
+        .flat_map(|e| e.collector.iter().flat_map(|list| list.split(',')));
+    for arg in addresses {
         // The argument of -n may have no port: show the one that is used.
         let shown = rsoftflowd::cli_errors::normalize_collector_addr(arg)
             .unwrap_or_else(|| arg.to_string());
@@ -1003,11 +1171,22 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         log::info!("Exporting flows from {} to [{}]:{}", cap_src, host, serv);
     }
     // As C: the boot time (SysUptime) is the time of the start of the main loop.
-    param.system_boot_time = TimeVal::now();
+    let started = TimeVal::now();
+    for cache in &mut caches {
+        cache.param.system_boot_time = started;
+    }
     // The threads are started here, after the fork of the daemonization.  With -M the export
-    // thread takes the sockets (PSAMP sends from the packet path, so it has none).
-    if param.use_thread && !is_psamp {
-        rsoftflowd::exporter::export_worker::start_layout(&mut layout_run, &mut targets, &param);
+    // thread takes the sockets (PSAMP sends from the packet path, so it has none).  -M is
+    // refused with a cacheLayout, so that there is one Cache.
+    if let [cache] = caches.as_mut_slice()
+        && cache.param.use_thread
+        && !is_psamp
+    {
+        rsoftflowd::exporter::export_worker::start_layout(
+            &mut cache.run,
+            &mut cache.targets,
+            &cache.param,
+        );
     }
     start_capture();
     if let Some(ref listener) = control_listener
@@ -1018,9 +1197,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     run_main_loop(
-        param,
-        targets,
-        want_v6,
+        caches,
         ctl_path,
         control_listener,
         pcap_file_mode,
@@ -1030,8 +1207,6 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         boottime,
         cmd_rx,
         file_source,
-        selection_processes,
-        layout_run,
     )
 }
 

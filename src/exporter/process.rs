@@ -112,9 +112,15 @@ fn template_is_idle(encoder: &LayoutRunEncoder, clock: &LayoutClock) -> bool {
 impl Fanout {
     /// Adds an Exporting Process.  `first_addrs` are the source addresses of the first one.
     pub fn push(&mut self, first_addrs: &[SocketAddr], process: ExportingProcess) {
+        self.isolate(first_addrs);
+        self.others.push(process);
+    }
+
+    /// Keeps the state of the first Exporting Process here instead of in `param` and the
+    /// global counters.
+    pub fn isolate(&mut self, first_addrs: &[SocketAddr]) {
         self.first
             .get_or_insert_with(|| ExportState::new(first_addrs.to_vec()));
-        self.others.push(process);
     }
 
     /// Sends `flows` to every Exporting Process.  The counters of `param` are then the sums

@@ -87,7 +87,8 @@ pub fn render_layout_statistics_body(
     statistics_body(p, p.flow_lookup, pcap_stats, active, Some(layout), None)
 }
 
-pub(crate) fn with_header(p: &FlowTrackParameters, body: String) -> String {
+/// Puts the header of the statistics before `body`.
+pub fn with_header(p: &FlowTrackParameters, body: String) -> String {
     let start_time_str = format_time(p.system_boot_time.tv_sec);
     format!("Accumulated statistics since {start_time_str} UTC:\n{body}")
 }

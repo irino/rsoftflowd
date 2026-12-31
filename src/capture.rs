@@ -135,18 +135,24 @@ pub fn interface_mac(ifname: &str) -> Option<[u8; 6]> {
 /// A packet that is not selected is counted in `unselected_packets` and in nothing else, so
 /// that `-s` samples the selected packets only.  As for `-s`, `-a` takes the time of the first
 /// packet that is observed, selected or not.
-pub fn select_observed_packet<T: AsMut<FlowTrackParameters>>(
+pub fn count_selections<T: AsMut<FlowTrackParameters>>(
     tracker: &mut T,
     processes: &mut [SelectionProcess],
     raw: &RawPacket<'_>,
-) -> bool {
+) -> usize {
+    if processes.is_empty() {
+        return 1;
+    }
     let secs = raw.timestamp.tv_sec as u64;
     let usecs = raw.timestamp.tv_usec as u32;
-    if processes
+    // Every Selection Process sees every packet: each has its own states.
+    let selections = processes
         .iter_mut()
-        .all(|process| process.select(secs, usecs, raw.data))
-    {
-        return true;
+        .map(|process| process.select(secs, usecs, raw.data))
+        .filter(|selected| *selected)
+        .count();
+    if selections > 0 {
+        return selections;
     }
     if tracker.as_mut().adjust_time
         && tracker.as_mut().total_packets == 0
@@ -156,7 +162,7 @@ pub fn select_observed_packet<T: AsMut<FlowTrackParameters>>(
         tracker.as_mut().system_boot_time = raw.timestamp;
     }
     tracker.as_mut().unselected_packets += 1;
-    false
+    0
 }
 
 /// As `flow_cb()`, for a Layout: the packet is counted in its flow table.

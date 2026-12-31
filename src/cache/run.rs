@@ -16,7 +16,7 @@ use crate::expire::ExpireMode;
 use crate::exporter::NetflowTarget;
 use crate::exporter::fixed::FixedEncoder;
 use crate::exporter::layout::preset_encoder;
-use crate::exporter::layout::{LayoutClock, LayoutEncoder, TemplateIds};
+use crate::exporter::layout::{LayoutClock, LayoutEncoder, TemplateIds, TemplateSettings};
 use crate::exporter::process::{ExportingProcess, Fanout};
 use crate::flow::FlowLookupMode;
 use crate::format::{FlowText, format_flow_fields};
@@ -55,6 +55,8 @@ pub struct LayoutRun {
     pub(crate) clock: LayoutClock,
     /// The other Exporting Processes.
     pub(crate) fanout: Fanout,
+    /// The Cache has no Exporting Process.
+    discard: bool,
 }
 
 impl LayoutRun {
@@ -72,6 +74,7 @@ impl LayoutRun {
             encoder: LayoutRunEncoder::Ntopng(None),
             clock: LayoutClock::new(),
             fanout: Fanout::default(),
+            discard: false,
         })
     }
 
@@ -82,6 +85,7 @@ impl LayoutRun {
             encoder: LayoutRunEncoder::Ntopng(Some(layout.clone())),
             clock: LayoutClock::new(),
             fanout: Fanout::default(),
+            discard: false,
         }
     }
 
@@ -94,6 +98,7 @@ impl LayoutRun {
                 encoder: LayoutRunEncoder::Fixed(fixed),
                 clock: LayoutClock::new(),
                 fanout: Fanout::default(),
+                discard: false,
             });
         }
         let (layout, encoder) = preset_encoder(options)?;
@@ -102,6 +107,7 @@ impl LayoutRun {
             encoder: LayoutRunEncoder::Template(encoder),
             clock: LayoutClock::new(),
             fanout: Fanout::default(),
+            discard: false,
         })
     }
 
@@ -114,6 +120,7 @@ impl LayoutRun {
             encoder,
             clock: LayoutClock::new(),
             fanout: Fanout::default(),
+            discard: false,
         };
         if matches!(run.encoder, LayoutRunEncoder::Fixed(_)) {
             run.cap_fixed_counters(layout);
@@ -154,6 +161,26 @@ impl LayoutRun {
             self.cap_fixed_counters(layout);
         }
         self.fanout.push(first_addrs, process);
+    }
+
+    /// The Cache has no Exporting Process: its flows expire and are counted only.
+    pub fn set_discard(&mut self) {
+        self.discard = true;
+    }
+
+    /// Gives the first Exporting Process its own settings, for a Cache after the first one:
+    /// the settings of the whole program are those of the first Cache.
+    pub fn set_first_settings(&mut self, settings: TemplateSettings, max_payload: usize) {
+        self.clock = LayoutClock::with_settings(settings);
+        if let LayoutRunEncoder::Template(encoder) = &mut self.encoder {
+            encoder.max_payload = Some(max_payload);
+        }
+    }
+
+    /// Keeps the Sequence Numbers and counters of the first Exporting Process apart, which is
+    /// needed when there are other Caches.  `addrs` are its source addresses.
+    pub fn isolate_exporter_state(&mut self, addrs: &[std::net::SocketAddr]) {
+        self.fanout.isolate(addrs);
     }
 
     /// The size of the datagrams of NetFlow v1 / v5: `maxPacketSize` and
@@ -280,6 +307,9 @@ impl LayoutRun {
             update_statistics(param, flow, protocol);
         }
         let len = flows.len();
+        if self.discard {
+            return len;
+        }
         if let Some(layout_worker) = crate::exporter::export_worker::layout_worker() {
             layout_worker.submit(flows, param);
         } else {

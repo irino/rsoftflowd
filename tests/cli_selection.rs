@@ -108,11 +108,87 @@ fn packet_sampling_applies_to_the_selected_packets() {
 }
 
 #[test]
-fn a_second_selection_process_of_the_observation_point_is_refused() {
+fn two_selection_processes_can_feed_one_cache() {
     let out = run("two", &[53, 80], 2, &[]);
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(0));
+    // Each of the two selects its own 5 packets.
+    assert_counts(&out, &["Packets processed: 10"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("Packets not selected"), "{text}");
+}
+
+/// Two Selection Processes, for port 53 and 80, with the Caches that are given for them.  The
+/// Caches "A" and "B" differ: only "A" has an Exporting Process.
+fn run_two_caches(name: &str, caches_of: [Option<&str>; 2]) -> Output {
+    let process = |port: u16, cache: Option<&str>| {
+        let cache = cache.map_or(String::new(), |c| format!(r#""cache": "{c}","#));
+        format!(
+            r#"{{"name": "P{port}", {cache} "selector": [{{"name": "S",
+            "filterMatch": {{"ieName": "destinationTransportPort", "value": "{port}"}}}}]}}"#
+        )
+    };
+    let cache = |name: &str, exporter: &str| {
+        format!(
+            r#"{{"name": "{name}", "timeoutCache": {{"cacheLayout": {{"cacheField": [
+            {{"name": "F", "ieName": "octetDeltaCount"}}]}}}}, "exportingProcess": [{exporter}]}}"#
+        )
+    };
+    let config = format!(
+        r#"{{
+  "observationPoint": [{{"name": "o", "observationDomainId": 1,
+     "selectionProcess": ["P53", "P80"]}}],
+  "selectionProcess": [{}, {}],
+  "cache": [{}, {}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D", "udpExporter":
+    {{"destinationIPAddress": "127.0.0.1", "destinationPort": 2055}}}}]}}]
+}}"#,
+        process(53, caches_of[0]),
+        process(80, caches_of[1]),
+        cache("A", "\"E\""),
+        cache("B", "")
+    );
+    let base = std::env::temp_dir().join(format!(
+        "rsoftflowd-cli-selection-{}-{name}",
+        std::process::id()
+    ));
+    let pcap_path = base.with_extension("pcap");
+    let config_path = base.with_extension("json");
+    std::fs::write(&pcap_path, pcap()).unwrap();
+    std::fs::write(&config_path, config).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+        .arg("-r")
+        .arg(&pcap_path)
+        .arg("--config")
+        .arg(&config_path)
+        .output()
+        .expect("Failed to execute rsoftflowd");
+    let _ = std::fs::remove_file(&pcap_path);
+    let _ = std::fs::remove_file(&config_path);
+    out
+}
+
+#[test]
+fn each_cache_has_its_own_statistics_and_one_without_exporter_sends_nothing() {
+    let out = run_two_caches("caches", [Some("A"), Some("B")]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (a, b) = text.split_once("Cache \"B\":\n").expect(&text);
+    assert!(a.starts_with("Cache \"A\":\n"), "{text}");
+    for part in [a, b] {
+        assert!(part.contains("Packets processed: 5\n"), "{text}");
+        assert!(part.contains("Packets not selected: 5\n"), "{text}");
+    }
+    assert!(!a.contains("Flows exported: 0"), "{text}");
+    assert!(b.contains("Flows exported: 0"), "{text}");
+}
+
+#[test]
+fn a_selection_process_without_cache_is_not_used() {
+    let out = run_two_caches("sink", [Some("A"), None]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_counts(&out, &["Packets processed: 5", "Packets not selected: 5"]);
     let text = String::from_utf8_lossy(&out.stderr);
-    let line = "  selectionProcess of the observationPoint: 2 given, exactly 1 is supported";
+    let line = "rsoftflowd: warning: selectionProcess \"P80\" is not used";
     assert!(text.lines().any(|l| l == line), "{text}");
 }
 

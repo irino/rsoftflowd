@@ -814,3 +814,47 @@ fn every_exporting_process_of_the_cache_receives_the_flow() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Flows exported: 2"), "{text}");
 }
+
+#[test]
+fn each_cache_has_its_own_sequence_numbers() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let port = receiver.local_addr().unwrap().port();
+    let cache = |name: &str, exporter: &str| {
+        format!(
+            r#"{{"name": "{name}", "timeoutCache": {{"cacheLayout": {{"cacheField": [
+            {{"name": "o", "ieName": "octetDeltaCount"}}]}}}}, "exportingProcess": [{exporter}]}}"#
+        )
+    };
+    // The first Cache discards what it measures; the other two share one Exporting Process.
+    let config = format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 1,
+     "selectionProcess": ["S0", "S1", "S2"]}}],
+  "selectionProcess": [
+    {{"name": "S0", "selector": [{{"name": "all", "selectAll": [null]}}], "cache": "C0"}},
+    {{"name": "S1", "selector": [{{"name": "all", "selectAll": [null]}}], "cache": "C1"}},
+    {{"name": "S2", "selector": [{{"name": "all", "selectAll": [null]}}], "cache": "C2"}}],
+  "cache": [{}, {}, {}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D",
+     "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#,
+        cache("C0", ""),
+        cache("C1", "\"E\""),
+        cache("C2", "\"E\""),
+    );
+    let file = ConfigFile::new("three-caches", &config);
+    let pcap = ConfigFile::new("three-caches-pcap", "");
+    std::fs::write(&pcap.0, one_udp_packet_pcap()).unwrap();
+    let out = run(&["--config", &file.path(), "-r", &pcap.path()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let mut buf = [0u8; 2048];
+    for _ in 0..2 {
+        receiver.recv_from(&mut buf).unwrap();
+        assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), 10);
+        // Each Cache has its own Transport Session, so both start at 0.
+        assert_eq!(u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]), 0);
+    }
+}
