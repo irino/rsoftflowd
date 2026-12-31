@@ -214,7 +214,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | 項目 | 現状と詳細 | 状態 |
 | --- | --- | --- | --- |
-| E1 | `immediateCache`（PSAMP 統合） | パケットごとの Packet Report。**PSAMP は IPFIX の一部として、IE と Cache の組み合わせで実現する**（`-v psamp` の固定形式を置換） | 未 |
+| E1 | `immediateCache`（PSAMP 統合） | パケットごとに `cacheLayout` の IE を 1 レコードにする（`observationTime*` 322〜325 を含む。WP10b）。パケットの切り出し（312〜315）、`digestHashValue`、`selectionSequenceId` と Selection Sequence の Options は未（WP10b2） | 一部 |
 | E2 | `timeoutCache` | TCP FIN/RST で終了しない（`-t tcp.rst=0`, `tcp.fin=0`） | 済 |
 | E3 | `naturalCache` | TCP FIN/RST を猶予時間付きで終了 | 済 |
 | E4 | `permanentCache`, `exportInterval` | フローを残したまま定期エクスポート。満杯時は新フローを破棄し、満杯時点でログ出力＋破棄数を統計計上 | 未 |
@@ -852,7 +852,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 - **状態**: `[ ]` / **Commit**: `_______`
 - **WP10a `[x]`** (`9abb020`): `udpCollector` を 1 つ持つ `collectingProcess` を `-R` の入力にする（`localPort`、既定 4739。拡張 leaf `receiveBufferSize`、既定 4 MiB）。`observationPoint` の `ifName` / `offlineFile` とは併用できない。残り（`--collector`、アドレス、Template 管理など）はこの WP10 で扱う。
-- **`immediateCache`（E1）**: `rsoftflowd.yang` の `deviation` を外し、IE と Cache の組み合わせで PSAMP Packet Report を実現（`filterHash` の `digestOutput` も接続）。
+- **WP10b `[x]`**: `immediateCache`。パケットごとに 1 レコードを作り、次の走査で出力する。`cacheLayout` は必須で、`isFlowKey` と Reverse IE は指定できない。`maxFlows` と `-t` は使わない。統計の `Flows` はパケットのレコード数。
+- **WP10b2 `[ ]`**: PSAMP Packet Report として残る項目（RFC 5476）: `dataLinkFrameSize` / `dataLinkFrameSection` / `ip*PacketSection`、`filterHash` の `digestOutput`、`selectionSequenceId` と Report Interpretation。`-v psamp` の置換はその後。
 - **`permanentCache` / `exportInterval`（E4）**: 満杯時は新フロー破棄＋初回ログ＋破棄数統計。
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
 - **`collectingProcess` マッピング（H1）**: `rsoftflowd.yang` の `deviation "/ipfix:ipfix/ipfix:collectingProcess"` を外し、`--collector` および `-R` の受信待受設定（アドレス・ポート・プロトコル・Observation Domain / Template 管理）を YANG 設定 `collectingProcess` に対応させる。

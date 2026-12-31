@@ -136,6 +136,7 @@ pub fn preset_layout(options: &PresetOptions) -> Result<Layout, Vec<String>> {
     // The settings of a cacheLayout and of a Cache that have none of these leaves.
     let cache_layout = IpfixCacheTimeoutCacheCacheLayout::default();
     let settings = Settings {
+        immediate: false,
         mode: TableMode::from(&cache_layout.direction_or_default()),
         ipv4_map_ipv6: cache_layout.ipv4_map_ipv6_or_default(),
         icmp_type_code_as_destination_transport_port: cache_layout

@@ -358,6 +358,11 @@ fn check_cache_layout(
         return Ok(Vec::new());
     };
     let Some(compiled) = compile_cache(cache) else {
+        if cache.immediate_cache.is_some() {
+            return Err(vec![
+                "cache: an immediateCache needs a cacheLayout".to_string(),
+            ]);
+        }
         if several {
             return Err(vec![
                 "cache: more than one cache or exportingProcess needs a cacheLayout".to_string(),

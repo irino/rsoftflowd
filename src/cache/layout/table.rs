@@ -99,6 +99,8 @@ pub struct LayoutStats {
 #[derive(Debug)]
 struct Plan {
     mode: TableMode,
+    /// Each packet is one record.
+    immediate: bool,
     /// The Information Element of each key field.
     keys: Vec<u16>,
     /// The places in `keys` of the two ends of each pair of directional Key Fields.
@@ -220,6 +222,7 @@ impl Plan {
         }
         Plan {
             mode: layout.mode,
+            immediate: layout.immediate,
             keys,
             swaps,
             order,
@@ -335,6 +338,9 @@ impl LayoutFlowTable {
         octets: u32,
         param: &FlowTrackParameters,
     ) -> Outcome {
+        if self.plan.immediate {
+            return self.report(packet, octets, param);
+        }
         let mut values = Vec::with_capacity(self.plan.keys.len());
         for &id in &self.plan.keys {
             let found = if INTERFACES.contains(&id) {
@@ -494,6 +500,51 @@ impl LayoutFlowTable {
         Outcome::Counted
     }
 
+    /// Makes the record of one packet (`immediateCache`): it is not put in the table but
+    /// waits for the next scan, which exports it.
+    fn report(
+        &mut self,
+        packet: &ParsedPacket,
+        octets: u32,
+        param: &FlowTrackParameters,
+    ) -> Outcome {
+        let octets = u64::from(octets);
+        if octets > self.plan.octet_limit || self.plan.packet_limit == 0 {
+            self.stats.too_large += 1;
+            return Outcome::TooLarge;
+        }
+        let values = |id: &u16| extract_with(*id, packet, self.plan.options);
+        let tcp_flags = match extract(6, packet) {
+            Some(Value::U16(flags)) => flags,
+            _ => 0,
+        };
+        self.pending.push(LayoutFlow {
+            key: Arc::from([]),
+            flow_seq: self.next_flow_seq,
+            flow_start: packet.timestamp,
+            flow_last: packet.timestamp,
+            octets: [octets, 0],
+            packets: [1, 0],
+            tcp_flags: [tcp_flags, 0],
+            first: [
+                self.plan.firsts.iter().map(values).collect(),
+                vec![None; self.plan.firsts.len()],
+            ],
+            interface: param.input_interface,
+            initiator: 0,
+            expiry_key: None,
+            expiry_reason: ExpiryReason::General,
+            flow_end_reason: FLOW_END_REASON_END_OF_FLOW,
+            endpoints: None,
+        });
+        self.next_flow_seq += 1;
+        self.stats.packets += 1;
+        self.stats.flows_created += 1;
+        self.stats.flows_expired += 1;
+        self.stats.expired[ExpiryReason::General as usize] += 1;
+        Outcome::Counted
+    }
+
     /// Expires the flow of `key` at once, if the table holds it, for lack of resources: the
     /// size of its counters, or its slot.
     fn expire_now(&mut self, key: &[u8], reason: ExpiryReason) {
@@ -596,6 +647,10 @@ impl LayoutFlowTable {
     ///
     /// Original: `next_expire()` in `expire.rs`
     pub fn next_expire(&self, now_sec: u32, param: &FlowTrackParameters) -> Option<u64> {
+        // A Packet Report is not held.
+        if self.plan.immediate && !self.pending.is_empty() {
+            return Some(0);
+        }
         self.expiries.next_expire(now_sec, param.expiry_interval)
     }
 

@@ -212,7 +212,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 
 | ID | Item | Status & Details | State |
 | --- | --- | --- | --- |
-| E1 | `immediateCache` (PSAMP integration) | Per-packet Packet Report; **realize PSAMP as part of IPFIX via IE + Cache combinations** | Todo |
+| E1 | `immediateCache` (PSAMP) | One record of the `cacheLayout` IEs per packet, including `observationTime*` 322–325 (WP10b). Packet sections (312–315), `digestHashValue`, `selectionSequenceId` and the Selection Sequence Options remain (WP10b2) | Partial |
 | E2 | `timeoutCache` | Ignores TCP FIN/RST (`tcp.rst=0`, `tcp.fin=0`) | Done |
 | E3 | `naturalCache` | TCP FIN/RST expiry with grace period | Done |
 | E4 | `permanentCache`, `exportInterval` | Periodic export without eviction; drop new flows when full, log once when full, count drops | Todo |
@@ -796,7 +796,9 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 - **Status**: `[ ]` / **Commit**: `_______`
 - **WP10a `[x]`** (`9abb020`): a `collectingProcess` with one `udpCollector` is the input of `-R` (`localPort`, 4739 by default, and the added leaf `receiveBufferSize`, 4 MiB by default). It cannot be used with `ifName` / `offlineFile` of the `observationPoint`. The rest (`--collector`, addresses, Template management) stays in WP10.
-- Enable `immediateCache` (PSAMP Packet Reports via IE + Cache + `filterHash` `digestOutput`) and `permanentCache` / `exportInterval`.
+- **WP10b `[x]`**: `immediateCache`: one record per packet, exported at the next scan. It needs a `cacheLayout`, which cannot have `isFlowKey` or Reverse IEs; `maxFlows` and `-t` are not used.
+- **WP10b2 `[ ]`**: the rest of the PSAMP Packet Report (RFC 5476): packet sections, `digestOutput` of `filterHash`, `selectionSequenceId` and Report Interpretation, then the replacement of `-v psamp`.
+- Enable `permanentCache` / `exportInterval`.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
 

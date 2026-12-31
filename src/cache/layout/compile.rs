@@ -13,13 +13,16 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-pub(crate) const AGGREGATES: [u16; 17] = [
-    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157,
+pub(crate) const AGGREGATES: [u16; 21] = [
+    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 322, 323, 324, 325,
 ];
 
+/// observationTimeSeconds to Nanoseconds: the time of the packet of a Packet Report.
+const OBSERVATION_TIMES: [u16; 4] = [322, 323, 324, 325];
+
 /// The elements of a flow as a whole.  They have no reverse.
-const WHOLE_FLOW: [u16; 14] = [
-    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157,
+const WHOLE_FLOW: [u16; 18] = [
+    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 322, 323, 324, 325,
 ];
 
 /// The length in octets of a fixed-size Information Element, including the MPLS label stack
@@ -84,6 +87,8 @@ pub struct Field {
 /// `rsoftflowd.yang`, and `counterWatermark` of its Cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// An `immediateCache`: each packet is one record, so there is no flow key.
+    pub immediate: bool,
     /// `direction`.
     pub mode: TableMode,
     /// `ipv4MapIPv6`: a Layout that has the IPv6 address elements measures IPv4 packets too, with
@@ -109,6 +114,7 @@ pub fn default_counter_watermark() -> u8 {
 impl From<TableMode> for Settings {
     fn from(mode: TableMode) -> Self {
         Settings {
+            immediate: false,
             mode,
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
@@ -121,6 +127,7 @@ impl From<TableMode> for Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            immediate: false,
             mode: TableMode::Uni,
             ipv4_map_ipv6: false,
             icmp_type_code_as_destination_transport_port: false,
@@ -134,6 +141,8 @@ impl Default for Settings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub fields: Vec<Field>,
+    /// The Layout of an `immediateCache`.
+    pub immediate: bool,
     pub mode: TableMode,
     /// IPv4 packets are measured with the mapped addresses.  It is true only when the leaf is true
     /// and the Layout has an IPv6 address element as a flow key; then the address family is a
@@ -227,6 +236,17 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             }
         };
         let mut valid = true;
+        // RFC 6728 section 4.3.2: the fields of an immediateCache have no isFlowKey.
+        if settings.immediate && (spec.is_flow_key || reverse) {
+            error(
+                "an immediateCache has no flow key and no Reverse Information Element".to_string(),
+            );
+            continue;
+        }
+        if !settings.immediate && OBSERVATION_TIMES.contains(&ie.id) {
+            error(format!("{} is for an immediateCache", ie.name));
+            continue;
+        }
         if spec.is_flow_key && reverse {
             error("a Reverse Information Element cannot be a flow key".to_string());
             valid = false;
@@ -332,6 +352,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
     if errors.is_empty() {
         Ok(Layout {
             fields,
+            immediate: settings.immediate,
             mode,
             ipv4_map_ipv6: settings.ipv4_map_ipv6 && has_v6_keys,
             icmp_type_code_as_destination_transport_port: settings
@@ -348,7 +369,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
 
 /// The fields and the settings (`direction`, `ipv4MapIPv6` and
 /// `icmpTypeCodeAsDestinationTransportPort`) of the `cacheLayout` of `cache`, or `None` when the
-/// Cache has no Layout (an `immediateCache` and a `permanentCache` are not in the model).  A
+/// Cache has no Layout (a `permanentCache` is not in the model).  A
 /// setting is the one of the file or its default in `rsoftflowd.yang`.
 pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
     macro_rules! specs {
@@ -367,6 +388,7 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
                     })
                     .collect();
                 let settings = Settings {
+                    immediate: false,
                     mode: TableMode::from(&layout.direction_or_default()),
                     ipv4_map_ipv6: layout.ipv4_map_ipv6_or_default(),
                     icmp_type_code_as_destination_transport_port: layout
@@ -383,6 +405,30 @@ pub fn specs_of(cache: &IpfixCache) -> Option<(Vec<FieldSpec>, Settings)> {
     }
     if let Some(c) = &cache.natural_cache {
         return specs!(c.cache_layout);
+    }
+    // An immediateCache has none of the leaves that rsoftflowd adds for a flow key.
+    if let Some(c) = &cache.immediate_cache {
+        return c.cache_layout.as_ref().map(|layout| {
+            let fields = layout
+                .cache_field
+                .iter()
+                .map(|f| FieldSpec {
+                    name: f.name.clone().unwrap_or_default(),
+                    ie_name: f.ie_name.clone(),
+                    ie_id: f.ie_id,
+                    length: f.ie_length,
+                    enterprise_number: f.ie_enterprise_number,
+                    is_flow_key: f.is_flow_key.is_some(),
+                })
+                .collect();
+            let settings = Settings {
+                immediate: true,
+                icmp_type_code_as_destination_transport_port: true,
+                counter_watermark: cache.counter_watermark_or_default(),
+                ..Settings::default()
+            };
+            (fields, settings)
+        });
     }
     None
 }
@@ -756,6 +802,7 @@ mod tests {
 
     fn mapping(mode: TableMode, ipv4_map_ipv6: bool) -> Settings {
         Settings {
+            immediate: false,
             mode,
             ipv4_map_ipv6,
             icmp_type_code_as_destination_transport_port: false,

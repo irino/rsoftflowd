@@ -1099,13 +1099,13 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
             dst_mac: place_of(57),
         },
         136 => Source::EndReason,
-        150 => Source::StartSeconds,
+        150 | 322 => Source::StartSeconds,
         151 => Source::EndSeconds,
-        152 => Source::StartMilliseconds,
+        152 | 323 => Source::StartMilliseconds,
         153 => Source::EndMilliseconds,
-        154 => Source::StartMicroseconds,
+        154 | 324 => Source::StartMicroseconds,
         155 => Source::EndMicroseconds,
-        156 => Source::StartNanoseconds,
+        156 | 325 => Source::StartNanoseconds,
         157 => Source::EndNanoseconds,
         _ => {
             debug_assert!(!AGGREGATES.contains(&id));

@@ -286,10 +286,6 @@ module rsoftflowd {
     deviate not-supported;
   }
 
-  deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:immediateCache" {
-    description "No Packet Report of a Cache.";
-    deviate not-supported;
-  }
   deviation "/ipfix:ipfix/ipfix:cache/ipfix:CacheType/ipfix:permanentCache" {
     description "No Cache that keeps its flows.";
     deviate not-supported;
