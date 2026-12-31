@@ -117,11 +117,35 @@ pub fn apply(config: &Ipfix, args: &mut RsoftflowdArgs) -> Result<Vec<String>, V
             apply_cache(cache, args, &mut warnings, &mut errors);
         }
     }
-    for exporter in &config.exporting_process {
-        if exporter.name.as_ref() == Some(&path.exporting_process) {
+    // Each Exporting Process changes its own copy of the options, so that what one says is
+    // not seen by the next.
+    let base = args.clone();
+    for (index, name) in path.exporting_processes.iter().enumerate() {
+        let Some(exporter) = config
+            .exporting_process
+            .iter()
+            .find(|e| e.name.as_ref() == Some(name))
+        else {
+            continue;
+        };
+        if path.exporting_processes.len() > 1 && exporter.destination.is_empty() {
+            errors.push(format!(
+                "exportingProcess \"{name}\": a destination is needed"
+            ));
+        }
+        if index == 0 {
             apply_exporter(exporter, args, &mut warnings, &mut errors);
+        } else {
+            let mut more = base.clone();
+            apply_exporter(exporter, &mut more, &mut warnings, &mut errors);
+            args.more_exporters.push(more);
         }
     }
+    // The same text can come from several Exporting Processes.
+    let mut seen = std::collections::HashSet::new();
+    warnings.0.retain(|w| seen.insert(w.clone()));
+    seen.clear();
+    errors.retain(|e| seen.insert(e.clone()));
     if errors.is_empty() {
         Ok(warnings.0)
     } else {
@@ -140,21 +164,26 @@ pub fn path_layout(config: &Ipfix) -> Option<Layout> {
     compile_cache(cache)?.ok()
 }
 
-/// `splitSharedInformationElements` of the Exporting Process on the path, or its default.
-pub fn path_split(config: &Ipfix) -> bool {
+/// `splitSharedInformationElements`, or its default, of each Exporting Process on the path.
+pub fn path_splits(config: &Ipfix) -> Vec<bool> {
     let Ok(path) = pipeline::resolve(config) else {
-        return true;
+        return Vec::new();
     };
-    config
-        .exporting_process
+    path.exporting_processes
         .iter()
-        .find(|e| e.name.as_ref() == Some(&path.exporting_process))
-        .is_none_or(|e| e.split_shared_information_elements_or_default())
+        .map(|name| {
+            config
+                .exporting_process
+                .iter()
+                .find(|e| e.name.as_ref() == Some(name))
+                .is_none_or(|e| e.split_shared_information_elements_or_default())
+        })
+        .collect()
 }
 
 /// Checks the Layout of the Cache on the path against the options, after `apply()`: what a Layout
 /// cannot do with them is an error, and what it does not use is warned about.  Nothing is checked
-/// for a Cache without a `cacheLayout`.
+/// for a Cache without a `cacheLayout`, but that it has one Exporting Process only.
 pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>, Vec<String>> {
     let path = pipeline::resolve(config)?;
     let Some(cache) = config
@@ -165,15 +194,22 @@ pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>
         return Ok(Vec::new());
     };
     let Some(compiled) = compile_cache(cache) else {
+        if path.exporting_processes.len() > 1 {
+            return Err(vec![
+                "cache: more than one exportingProcess needs a cacheLayout".to_string(),
+            ]);
+        }
         return Ok(Vec::new());
     };
     let layout = compiled?;
     let mut errors = Vec::new();
-    match args.netflow_version.as_str() {
-        "1" | "5" | "9" | "10" | "ntopng" => {}
-        version => errors.push(format!(
-            "cache: a cacheLayout needs NetFlow v1, v5, v9, IPFIX (ipfixVersion 10) or ntopng, not {version}"
-        )),
+    for exporter in std::iter::once(args).chain(&args.more_exporters) {
+        match exporter.netflow_version.as_str() {
+            "1" | "5" | "9" | "10" | "ntopng" => {}
+            version => errors.push(format!(
+                "cache: a cacheLayout needs NetFlow v1, v5, v9, IPFIX (ipfixVersion 10) or ntopng, not {version}"
+            )),
+        }
     }
 
     if args.use_thread {
@@ -690,6 +726,54 @@ mod tests {
                 .any(|e| e.contains("different extendedVersion values")),
             "{errors:?}"
         );
+    }
+
+    /// `WITH_LAYOUT` with a second Exporting Process of NetFlow v9 over TCP.
+    fn with_two_exporters() -> String {
+        WITH_LAYOUT
+            .replace(
+                r#""exportingProcess": ["E"]"#,
+                r#""exportingProcess": ["E", "F"]"#,
+            )
+            .replace(
+                r#""exportingProcess": [{"name": "E","#,
+                r#""exportingProcess": [{"name": "F", "destination": [{"name": "D",
+                    "tcpExporter": {"destinationIPAddress": "127.0.0.2",
+                        "destinationPort": 9995, "ipfixVersion": 9}}]},
+                  {"name": "E","#,
+            )
+    }
+
+    #[test]
+    fn each_exporting_process_of_a_cache_has_its_own_options() {
+        let config: Ipfix = serde_json::from_str(&with_two_exporters()).unwrap();
+        let mut args = RsoftflowdArgs::try_parse_from(["rsoftflowd"]).unwrap();
+        apply(&config, &mut args).unwrap();
+        // In the order of the references of the Cache, not that of the list of processes.
+        assert_eq!(args.collector.as_deref(), Some("127.0.0.1:4739"));
+        assert_eq!(args.transport_protocol, "udp");
+        assert_eq!(args.netflow_version, "10");
+        let [more] = args.more_exporters.as_slice() else {
+            panic!("{:?}", args.more_exporters);
+        };
+        assert_eq!(more.collector.as_deref(), Some("127.0.0.2:9995"));
+        assert_eq!(more.transport_protocol, "tcp");
+        assert_eq!(more.netflow_version, "9");
+        assert_eq!(path_splits(&config), [true, true]);
+        assert!(pipeline::resolve(&config).unwrap().unused.is_empty());
+        assert_eq!(check_layout(&config, &args), Ok(vec![]));
+    }
+
+    #[test]
+    fn several_exporting_processes_need_a_cache_layout() {
+        let plain = with_two_exporters().replace(
+            r#""cacheLayout": {"direction": "unidirectional", "cacheField": [
+            {"name": "A", "ieName": "sourceIPv4Address", "isFlowKey": [null]},
+            {"name": "B", "ieName": "octetDeltaCount"}]}"#,
+            r#""idleTimeout": 10"#,
+        );
+        let errors = layout_check(&plain, &[]).unwrap_err();
+        assert!(errors[0].contains("needs a cacheLayout"), "{errors:?}");
     }
 
     #[test]

@@ -370,6 +370,36 @@ pub fn validate_hostport(s: &str) -> Result<(), HostPortError> {
     }
 }
 
+/// Checks the options that each Exporting Process has: the payload size and `-n`.
+pub fn validate_exporter_options(args: &RsoftflowdArgs) {
+    if let Some(size) = args.max_l4_payload_size
+        && !(IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE..=IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE)
+            .contains(&(size as usize))
+    {
+        die_usage("Invalid maximum L4 payload size\n\n");
+    }
+
+    if let Some(ref col_str) = args.collector {
+        if col_str.is_empty() {
+            die_usage("Invalid -n argument.\n");
+        }
+        for addr_str in col_str.split(',') {
+            let addr_str = addr_str.trim();
+            if addr_str.is_empty() {
+                die_usage("Invalid -n argument.\n");
+            }
+            match validate_hostport(addr_str) {
+                Ok(()) => {}
+                Err(HostPortError::Invalid) => die_usage("Invalid -n argument.\n"),
+                Err(HostPortError::NoAddresses(msg)) => {
+                    eprintln!("{msg}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+}
+
 /// Checks the options.  Returns the socket of `-R`, which C makes while it reads the options.
 pub fn validate_options(args: &RsoftflowdArgs) -> Option<UdpSocket> {
     if args.max_flows < 1 {
@@ -400,33 +430,9 @@ pub fn validate_options(args: &RsoftflowdArgs) -> Option<UdpSocket> {
     {
         die_usage("Invalid template refresh seconds\n\n");
     }
+    validate_exporter_options(args);
     if let Some(size) = args.max_l4_payload_size {
-        if !(IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE..=IPFIX_SOFTFLOWD_LIMIT_L4_PAYLOAD_SIZE)
-            .contains(&(size as usize))
-        {
-            die_usage("Invalid maximum L4 payload size\n\n");
-        }
         ipfix_set_max_l4_payload_size(size as usize);
-    }
-
-    if let Some(ref col_str) = args.collector {
-        if col_str.is_empty() {
-            die_usage("Invalid -n argument.\n");
-        }
-        for addr_str in col_str.split(',') {
-            let addr_str = addr_str.trim();
-            if addr_str.is_empty() {
-                die_usage("Invalid -n argument.\n");
-            }
-            match validate_hostport(addr_str) {
-                Ok(()) => {}
-                Err(HostPortError::Invalid) => die_usage("Invalid -n argument.\n"),
-                Err(HostPortError::NoAddresses(msg)) => {
-                    eprintln!("{msg}");
-                    std::process::exit(1);
-                }
-            }
-        }
     }
     let rsock = args
         .recv_port

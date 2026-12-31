@@ -179,7 +179,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | B3 | N ObservationPoints → 1 SelectionProcess | Per-observation-point Selector state (Selection Sequence) | Todo |
 | B4 | N SelectionProcesses → 1 Cache | Permitted by RFC 6728 §3.1; currently restricted to 1 | Todo |
 | B5 | Multiple Caches | Per-Cache flow table, expiry queue, stats | Todo |
-| B6 | 1 Cache → N ExportingProcesses | Per-exporter destinations, Template state, sequence numbers | Todo |
+| B6 | 1 Cache → N ExportingProcesses | Destinations, version, Template state, sequence numbers and source addresses per ExportingProcess (WP8a, `src/exporter/process.rs`); needs a `cacheLayout` | Done |
 | B7 | Observation Domain separation | MUST NOT merge packets with different `observationDomainId` into one flow | Todo |
 
 ### C. ObservationPoint
@@ -525,7 +525,8 @@ The order of the table, from the top, is the recommended order of implementation
 | [x] | **WP6a** | Fix non-compliance found by the RFC audits (RFC 5103 directional keys, §6.1.9 low bits in the PSAMP receiver) | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector`: Biflow records without a directional key, low bits of IE 154 / 155 | `src/collector.rs` || `882b458` |
 | [x] | **WP7** | Derive `preset.rs` defaults from YANG `default` (`*_or_default()`) | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
-| [ ] | **WP8** | Stage 5: multiple Caches & ExportingProcesses (B4–B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
+| [x] | **WP8a** | Stage 5: 1 Cache → N ExportingProcesses (B6) | `src/config/`, `src/cache/run.rs`, `src/exporter/process.rs` | |
+| [ ] | **WP8b** | Stage 5: multiple Caches, N SelectionProcesses → 1 Cache (B4, B5, B7, E8) | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | Stage 6: multiple ObservationPoints (B2, B3, C2) | `src/observation_point/`, `src/selector/` | |
 | [x] | **WP10a** | YANG `collectingProcess` (`udpCollector`) of `-R` and `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | Stage 7 & `collectingProcess`: `immediateCache` (PSAMP), `permanentCache`, Options, `--collector` YANG mapping (H1) | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
@@ -759,8 +760,19 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 
 ### 6.15 WP8: Stage 5 — Multiple Caches & ExportingProcesses (B4–B7, E8)
 
+#### WP8a: 1 Cache → N ExportingProcesses (B6)
+
+- **Status**: `[x]` / **Commit**: `_______`
+- Every ExportingProcess gets the same records, in the order of the `exportingProcess` references of the Cache. Version (1 / 5 / 9 / 10 / ntopng), protocol, `sourceIPAddress`, `exportMode`, Template refresh and `maxPacketSize` can differ between ExportingProcesses. The destinations of one ExportingProcess still have to agree, as before.
+- More than one needs a `cacheLayout` (the preset Layout without `--config` depends on the version).
+- `Flows exported`, packets, records and send failures in the statistics are the sums over all ExportingProcesses. Expired flows are counted once.
+- With at least one NetFlow v1 / v5 ExportingProcess, the counters of the Cache expire at the watermark of 4 octets, which affects the other versions too.
+
+#### WP8b: Multiple Caches (B4, B5, B7, E8)
+
 - **Status**: `[ ]` / **Commit**: `_______`
-- Multi-branch graph resolution in `src/config/pipeline.rs`, per-`observationDomainId` flow separation (B7 `MUST`), per-Cache stats/expiry/control-socket views, per-ExportingProcess state, and allowing valid sink Configurations without `cache` or `exportingProcess` (B1).
+- Multi-branch graph resolution in `src/config/pipeline.rs`, including N SelectionProcesses → 1 Cache.
+- Per-`observationDomainId` flow separation (B7 `MUST`), per-Cache table, expiry, stats and control-socket views, and allowing valid sink configurations without `cache` or `exportingProcess` (B1).
 
 ### 6.16 WP9: Stage 6 — Multiple ObservationPoints (B2, B3, C2)
 

@@ -745,3 +745,72 @@ fn ipfix_version_0_exports_ntopng_with_and_without_cache_layout() {
         );
     }
 }
+
+/// A pcap file of Ethernet with one IPv4/UDP packet from 10.0.0.1 to 10.0.0.2.
+fn one_udp_packet_pcap() -> Vec<u8> {
+    let mut frame = vec![0x02, 0, 0, 0, 0, 2, 0x02, 0, 0, 0, 0, 1, 0x08, 0x00];
+    frame.extend_from_slice(&[0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0]);
+    frame.extend_from_slice(&[10, 0, 0, 1, 10, 0, 0, 2]);
+    frame.extend_from_slice(&[0x04, 0, 0x00, 0x35, 0, 8, 0, 0]);
+    let mut file = Vec::new();
+    // Magic, version 2.4, time zone, accuracy, snapshot length, link type.
+    for word in [0xa1b2_c3d4u32, 0x0004_0002, 0, 0, 65535, 1] {
+        file.extend_from_slice(&word.to_le_bytes());
+    }
+    let length = frame.len() as u32;
+    for word in [1_700_000_000u32, 0, length, length] {
+        file.extend_from_slice(&word.to_le_bytes());
+    }
+    file.extend_from_slice(&frame);
+    file
+}
+
+#[test]
+fn every_exporting_process_of_the_cache_receives_the_flow() {
+    let receivers: Vec<_> = (0..2)
+        .map(|_| {
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            socket
+        })
+        .collect();
+    let port = |i: usize| receivers[i].local_addr().unwrap().port();
+    let config = format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 1, "selectionProcess": ["S"]}}],
+  "selectionProcess": [{{"name": "S",
+     "selector": [{{"name": "all", "selectAll": [null]}}], "cache": "C"}}],
+  "cache": [{{"name": "C", "timeoutCache": {{
+      "cacheLayout": {{"direction": "unidirectional", "cacheField": [
+        {{"name": "s", "ieName": "sourceIPv4Address", "isFlowKey": [null]}},
+        {{"name": "o", "ieName": "octetDeltaCount"}}]}}}},
+     "exportingProcess": ["ipfix", "v5"]}}],
+  "exportingProcess": [
+    {{"name": "ipfix", "destination": [{{"name": "D",
+       "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {}}}}}]}},
+    {{"name": "v5", "destination": [{{"name": "D",
+       "udpExporter": {{"destinationIPAddress": "127.0.0.1", "destinationPort": {},
+                       "ipfixVersion": 5}}}}]}}
+  ]
+}}"#,
+        port(0),
+        port(1)
+    );
+    let file = ConfigFile::new("two-exporters", &config);
+    // The name of the file is unique as that of a configuration file is.
+    let pcap = ConfigFile::new("two-exporters-pcap", "");
+    std::fs::write(&pcap.0, one_udp_packet_pcap()).unwrap();
+    let out = run(&["--config", &file.path(), "-r", &pcap.path()]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let mut buf = [0u8; 2048];
+    for (receiver, version) in receivers.iter().zip([10u16, 5]) {
+        let (length, _) = receiver.recv_from(&mut buf).unwrap();
+        assert_eq!(u16::from_be_bytes([buf[0], buf[1]]), version);
+        assert!(length > 24);
+    }
+    // One flow, exported twice.
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Flows exported: 2"), "{text}");
+}

@@ -13,12 +13,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rsoftflowd::cache::run::LayoutRun;
+use rsoftflowd::cache::run::{LayoutRun, LayoutRunEncoder};
 use rsoftflowd::capture::{
     CaptureStart, FileSource, PacketEvent, RawPacket, interface_mac, layout_cb,
     select_observed_packet, setup_packet_capture, spawn_psamp_receiver,
 };
-use rsoftflowd::cli_errors::{load_config_or_exit, parse_daemon_args_or_exit, validate_options};
+use rsoftflowd::cli_errors::{
+    load_config_or_exit, parse_daemon_args_or_exit, validate_exporter_options, validate_options,
+};
 use rsoftflowd::common::{FlowLookupMode, FlowTrackParameters, TimeVal, TrackLevel, cpu_clock};
 use rsoftflowd::control::{ControlCommand, bind_control_socket, render_help, spawn_control_server};
 use rsoftflowd::daemon_setup::{
@@ -30,8 +32,13 @@ use rsoftflowd::exporter::export_common::IPFIX_SOFTFLOWD_MIN_L4_PAYLOAD_SIZE;
 use rsoftflowd::exporter::export_common::ipfix_set_template_initial_count;
 use rsoftflowd::exporter::export_common::ipfix_set_template_refresh;
 use rsoftflowd::exporter::export_common::{
+    IPFIX_DEFAULT_TEMPLATE_INTERVAL, IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE,
+};
+use rsoftflowd::exporter::export_common::{
     IPFIX_DEFAULT_TEMPLATE_TIMEOUT, ipfix_set_idle_templates,
 };
+use rsoftflowd::exporter::layout::{LayoutClock, TemplateSettings};
+use rsoftflowd::exporter::process::{ExportState, ExportingProcess};
 use rsoftflowd::exporter::psamp::send_psamp_idle_template;
 use rsoftflowd::format::format_ethermac;
 use rsoftflowd::netsock::setup_export_targets;
@@ -96,22 +103,7 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
     } else if let Some(ref file) = args.pcap_file {
         param.interface_name = file.clone();
     }
-    if let Some(ref exp_ip_str) = args.exporter_ip {
-        // C: getaddrinfo(); a name is resolved to all of its addresses (IPv4 and IPv6), and an
-        // error is written and the program goes on.
-        let resolved: Vec<SocketAddr> = match exp_ip_str.parse::<IpAddr>() {
-            Ok(ip) => vec![SocketAddr::new(ip, 0)],
-            Err(_) => (exp_ip_str.as_str(), 0u16)
-                .to_socket_addrs()
-                .map(|addrs| addrs.collect())
-                .unwrap_or_default(),
-        };
-        if resolved.is_empty() {
-            eprintln!("getaddrinfo: Name or service not known");
-        } else {
-            param.exporter_addrs = resolved;
-        }
-    }
+    param.exporter_addrs = resolve_exporter_addrs(args);
     if let Err(msg) = apply_timeouts(&mut param, &args.timeouts) {
         // C: the message of the "general" timeout is written without the usage.
         if msg.contains("must be greater than zero") {
@@ -167,6 +159,58 @@ fn init_tracker(args: &RsoftflowdArgs) -> (TrackLevel, libc::clock_t, u16, FlowT
     param.use_thread = args.use_thread;
 
     (track_level, boottime, if_index, param)
+}
+
+/// The addresses of `-e`.
+///
+/// C: getaddrinfo(); a name is resolved to all of its addresses (IPv4 and IPv6), and an error
+/// is written and the program goes on.
+fn resolve_exporter_addrs(args: &RsoftflowdArgs) -> Vec<SocketAddr> {
+    let Some(ref exp_ip_str) = args.exporter_ip else {
+        return Vec::new();
+    };
+    let resolved: Vec<SocketAddr> = match exp_ip_str.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, 0)],
+        Err(_) => (exp_ip_str.as_str(), 0u16)
+            .to_socket_addrs()
+            .map(|addrs| addrs.collect())
+            .unwrap_or_default(),
+    };
+    if resolved.is_empty() {
+        eprintln!("getaddrinfo: Name or service not known");
+    }
+    resolved
+}
+
+/// The version number of `-v`.
+fn export_version(args: &RsoftflowdArgs) -> u32 {
+    match args.netflow_version.to_lowercase().as_str() {
+        "ntopng" => 0x7fff0001,
+        "psamp" => 10,
+        _ => args.netflow_version.parse::<u32>().unwrap_or(5),
+    }
+}
+
+/// The Template settings of an Exporting Process after the first one, which has those of the
+/// whole program.
+fn template_settings(args: &RsoftflowdArgs) -> TemplateSettings {
+    let udp = args.transport_protocol.eq_ignore_ascii_case("udp");
+    TemplateSettings {
+        refresh_packets: args
+            .template_refresh_packets
+            .map_or(IPFIX_DEFAULT_TEMPLATE_INTERVAL, |packets| {
+                i32::try_from(packets).unwrap_or(i32::MAX)
+            }),
+        refresh_seconds: args
+            .template_refresh_timeout
+            .unwrap_or(IPFIX_DEFAULT_TEMPLATE_TIMEOUT),
+        initial_count: if udp {
+            args.template_initial_count.unwrap_or(1)
+        } else {
+            1
+        },
+        idle: udp && args.pcap_file.is_none(),
+    }
 }
 
 fn resolve_ctl_path(args: &RsoftflowdArgs) -> Option<String> {
@@ -643,25 +687,27 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let is_ntopng = args.netflow_version.to_lowercase() == "ntopng";
     let is_psamp = args.netflow_version.to_lowercase() == "psamp";
-    let version = if is_ntopng {
-        0x7fff0001
-    } else if is_psamp {
-        10
-    } else {
-        args.netflow_version.parse::<u32>().unwrap_or(5)
-    };
+    let version = export_version(&args);
     param.is_psamp = is_psamp;
-    let want_v6 = args.always_v6 || version == 9 || version == 10;
+    let want_v6 = args.always_v6
+        || std::iter::once(&args)
+            .chain(&args.more_exporters)
+            .any(|a| matches!(export_version(a), 9 | 10));
+    let splits = config
+        .as_ref()
+        .map(rsoftflowd::config::apply::path_splits)
+        .unwrap_or_default();
 
-    let layout_run = match config.as_ref().and_then(|config| {
-        rsoftflowd::config::apply::path_layout(config)
-            .map(|layout| (layout, rsoftflowd::config::apply::path_split(config)))
-    }) {
-        Some((layout, split)) => {
+    let path_layout = config
+        .as_ref()
+        .and_then(rsoftflowd::config::apply::path_layout);
+    let layout_run = match path_layout.as_ref() {
+        Some(layout) => {
+            let split = splits.first().copied().unwrap_or(true);
             let run = if is_ntopng {
-                Ok(LayoutRun::new_ntopng(&layout))
+                Ok(LayoutRun::new_ntopng(layout))
             } else {
-                LayoutRun::new(&layout, version as u16, split)
+                LayoutRun::new(layout, version as u16, split)
             };
             match run {
                 Ok(mut run) => {
@@ -714,6 +760,43 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.max_packet_size,
         args.max_l4_payload_size.map(|size| size as usize),
     );
+
+    // The encoders of the other Exporting Processes.  `check_layout()` has seen that there
+    // is a cacheLayout when there are some.
+    let mut more_encoders = Vec::new();
+    for (more, &split) in args.more_exporters.iter().zip(splits.iter().skip(1)) {
+        validate_exporter_options(more);
+        let Some(layout) = path_layout.as_ref() else {
+            break;
+        };
+        let version = export_version(more);
+        let encoder = if more.netflow_version == "ntopng" {
+            Ok(LayoutRunEncoder::Ntopng(Some(layout.clone())))
+        } else {
+            LayoutRun::encoder(layout, version as u16, split)
+        };
+        let max_l4 = more
+            .max_l4_payload_size
+            .map_or(IPFIX_SOFTFLOWD_MAX_L4_PAYLOAD_SIZE, |size| size as usize);
+        match encoder {
+            Ok(LayoutRunEncoder::Template(mut encoder)) => {
+                encoder.if_index = u32::from(if_index);
+                encoder.max_payload = Some(max_l4);
+                more_encoders.push(LayoutRunEncoder::Template(encoder));
+            }
+            Ok(LayoutRunEncoder::Fixed(mut encoder)) => {
+                encoder.if_index = u32::from(if_index);
+                encoder.max_packet_size = more.max_packet_size;
+                encoder.max_l4_payload = more.max_l4_payload_size.map(|size| size as usize);
+                more_encoders.push(LayoutRunEncoder::Fixed(encoder));
+            }
+            Ok(encoder) => more_encoders.push(encoder),
+            Err(e) => {
+                eprintln!("rsoftflowd: cannot use the configuration file: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     let mut targets = NetflowTarget {
         destinations: Vec::new(),
@@ -850,6 +933,28 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The destinations are resolved and their sockets are made before the privileges are
     // dropped: the root directory of the daemon will be empty.
     setup_export_targets(&args, &mut targets, is_ntopng, &param.exporter_addrs);
+    if let Some(layout) = path_layout.as_ref() {
+        for (more, encoder) in args.more_exporters.iter().zip(more_encoders) {
+            let is_ntopng = more.netflow_version == "ntopng";
+            let exporter_addrs = resolve_exporter_addrs(more);
+            let mut targets = NetflowTarget {
+                destinations: Vec::new(),
+                version: export_version(more),
+                is_loadbalance: more.load_balance,
+            };
+            setup_export_targets(more, &mut targets, is_ntopng, &exporter_addrs);
+            layout_run.add_exporting_process(
+                layout,
+                &param.exporter_addrs,
+                ExportingProcess {
+                    encoder,
+                    targets,
+                    clock: LayoutClock::with_settings(template_settings(more)),
+                    state: ExportState::new(exporter_addrs),
+                },
+            );
+        }
+    }
     // As C: only a daemon drops its privileges (-d, -D and -r stay in the foreground).
     if !(args.dont_fork || args.debug || args.pcap_file.is_some()) {
         load_protocol_names();
@@ -880,10 +985,19 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .pcap_file
         .as_deref()
         .unwrap_or_else(|| args.interface.as_deref().unwrap_or(""));
-    for dest in &targets.destinations {
+    let more_addresses = args
+        .more_exporters
+        .iter()
+        .flat_map(|more| more.collector.iter().flat_map(|list| list.split(',')));
+    for arg in targets
+        .destinations
+        .iter()
+        .map(|dest| dest.arg.as_str())
+        .chain(more_addresses)
+    {
         // The argument of -n may have no port: show the one that is used.
-        let shown = rsoftflowd::cli_errors::normalize_collector_addr(&dest.arg)
-            .unwrap_or_else(|| dest.arg.clone());
+        let shown = rsoftflowd::cli_errors::normalize_collector_addr(arg)
+            .unwrap_or_else(|| arg.to_string());
         let (host, serv) = shown.rsplit_once(':').unwrap_or((shown.as_str(), ""));
         let host = host.trim_start_matches('[').trim_end_matches(']');
         log::info!("Exporting flows from {} to [{}]:{}", cap_src, host, serv);

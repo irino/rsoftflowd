@@ -181,7 +181,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | B3 | 複数 ObservationPoint → 1 SelectionProcess | 観測点ごとに Selector 状態（Selection Sequence）を分離 | 未 |
 | B4 | 複数 SelectionProcess → 1 Cache | RFC 6728 3.1 節で許容。現在は 1 つに制限 | 未 |
 | B5 | 複数 Cache | フローテーブル・期限管理・統計を Cache ごとに保持 | 未 |
-| B6 | 1 Cache → 複数 ExportingProcess | 宛先・Template 状態・シーケンス番号を分離 | 未 |
+| B6 | 1 Cache → 複数 ExportingProcess | 宛先・版・Template 状態・シーケンス番号・送信元アドレスを ExportingProcess ごとに分離（WP8a、`src/exporter/process.rs`）。`cacheLayout` が必要 | 済 |
 | B7 | Observation Domain の分離 | 異なる `observationDomainId` のパケットを同一フローにまとめない（MUST） | 未 |
 
 ### C. ObservationPoint
@@ -530,7 +530,8 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 | [x] | **WP6a** | RFC 照合で判明した不適合の修正（RFC 5103 の方向キー、PSAMP 受信の 6.1.9 下位ビット） | `src/cache/layout/compile.rs`, `src/exporter/psamp.rs` || `7c55c94`, `c936264` |
 | [x] | **WP6b** | `collector` の方向キーなし Biflow の破棄、IE 154 / 155 の下位ビット | `src/collector.rs` || `882b458` |
 | [x] | **WP7** | `preset.rs` の YANG `default` 値化（`*_or_default()` 統一） | `yang/rsoftflowd.yang`, `src/cache/layout/preset.rs` || `4d1320c` |
-| [ ] | **WP8** | 段階 5: 複数 Cache・複数 ExportingProcess（B4〜B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
+| [x] | **WP8a** | 段階 5: 1 Cache → 複数 ExportingProcess（B6） | `src/config/`, `src/cache/run.rs`, `src/exporter/process.rs` | |
+| [ ] | **WP8b** | 段階 5: 複数 Cache・複数 SelectionProcess → 1 Cache（B4, B5, B7, E8） | `src/config/pipeline.rs`, `src/cache/`, `src/exporter/` | |
 | [ ] | **WP9** | 段階 6: 複数 ObservationPoint（B2, B3, C2） | `src/observation_point/`, `src/selector/` | |
 | [x] | **WP10a** | `-R` の YANG `collectingProcess`（`udpCollector`）と `receiveBufferSize` | `yang/rsoftflowd.yang`, `src/config/`, `src/netsock.rs` || `9abb020` |
 | [ ] | **WP10** | 段階 7: `immediateCache`（PSAMP 統合）・`permanentCache`・Options 等 + `--collector` の YANG `collectingProcess` マッピング（H1） | `yang/rsoftflowd.yang`, `src/cache/`, `src/collector/`, `src/exporter/` | |
@@ -815,9 +816,19 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 
 ### 6.15 WP8: 段階 5（複数 Cache・複数 ExportingProcess: B4〜B7, E8）
 
+#### WP8a: 1 Cache → 複数 ExportingProcess（B6）
+
+- **状態**: `[x]` / **Commit**: `_______`
+- Cache の `exportingProcess` の参照順に、すべての ExportingProcess へ同じレコードを出力する。版（1 / 5 / 9 / 10 / ntopng）、プロトコル、`sourceIPAddress`、`exportMode`、Template の再送、`maxPacketSize` は ExportingProcess ごとに指定できる。1 つの ExportingProcess 内の宛先は、これまでどおり同じ値であること。
+- 2 つ以上にするには `cacheLayout` が必要（`--config` なしの Preset の Layout は版ごとに異なるため）。
+- 統計の `Flows exported`、パケット数、レコード数、送信失敗数は全 ExportingProcess の合計。期限切れフロー数は 1 回だけ数える。
+- NetFlow v1 / v5 の ExportingProcess が 1 つでもあると、Cache のカウンタは 4 オクテットの水準値で Expire する（他の版の出力にも影響する）。
+
+#### WP8b: 複数 Cache（B4, B5, B7, E8）
+
 - **状態**: `[ ]` / **Commit**: `_______`
-- `src/config/pipeline.rs` で複数 Cache・複数 ExportingProcess・複数 SelectionProcess→1 Cache を構築可能にする。
-- `observationDomainId` によるフロー分離（B7, MUST）、Cache 単位のテーブル・期限・統計・control-socket 表示、ExportingProcess 単位の宛先・Template・連番管理、ドア `cache` なし/`exportingProcess` なしの破棄構成許容（B1 残）。
+- `src/config/pipeline.rs` で複数 Cache・複数 SelectionProcess → 1 Cache を構築可能にする。
+- `observationDomainId` によるフロー分離（B7, MUST）、Cache 単位のテーブル・期限・統計・control-socket 表示、`cache` なし / `exportingProcess` なしの破棄構成の許容（B1 残）。
 
 ### 6.16 WP9: 段階 6（複数 ObservationPoint: B2, B3, C2）
 

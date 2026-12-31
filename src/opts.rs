@@ -24,7 +24,7 @@ fn parse_pcap_buffer_size(value: &str) -> Result<usize, String> {
 /// softflowd is a flow-based network traffic monitor. It listens on a network
 /// interface or reads packet captures, tracks active network flows semi-statefully,
 /// and exports them using NetFlow/IPFIX protocols.
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(
     name = "rsoftflowd",
     infer_long_args = true,
@@ -42,6 +42,10 @@ pub struct RsoftflowdArgs {
     /// The names of the options that the command line gave, for the warnings of `--config`.
     #[arg(skip)]
     pub from_command_line: Vec<String>,
+
+    /// The options of the second and later Exporting Processes of the configuration file.
+    #[arg(skip)]
+    pub more_exporters: Vec<RsoftflowdArgs>,
 
     /// Specify interface to listen on (\[idx:\]interface)
     #[arg(
