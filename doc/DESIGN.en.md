@@ -802,6 +802,30 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
 
+#### The rest of the PSAMP Packet Report (WP10b2)
+
+The requirements of RFC 5476 and the steps. They build on `immediateCache` (WP10b).
+
+| Step | Item | RFC 5476 | Status |
+|---|---|---|---|
+| 10b2-1 | Packet content: `dataLinkFrameSection` (315), `ipHeaderPacketSection` (313), `ipPayloadPacketSection` (314), `dataLinkFrameSize` (312) | 6.4.1 MUST | Todo |
+| 10b2-2 | `selectionSequenceId` (301), `digestHashValue` (326, `digestOutput` of `filterHash`) | 6.4.1 MUST | Todo |
+| 10b2-3 | Report Interpretation: Selection Sequence, Selector, Selection Sequence Statistics (periodic), Accuracy | 6.5 (the first three MUST, Accuracy SHOULD in 6.5.4) | Todo |
+| 10b2-4 | `mplsLabelStackSection` (316), `mplsPayloadPacketSection` (317) | Choices of 6.4.1 | Todo |
+
+The export rate limit (6.3 MUST) is done by `rateLimit` (WP10d).
+
+Design:
+
+- **Sections**: only in the `cacheLayout` of an `immediateCache`. Always variable-length (RFC 7011 section 7), never padded (6.4.1 MUST NOT). `ieLength` is the maximum number of octets: 64 if absent, 1 to 1024. The whole payload is not exported by default (section 7).
+  - `dataLinkFrameSection` starts at the link layer; an error for an input that is not Ethernet.
+  - `ipHeaderPacketSection` starts at the IP header, `ipPayloadPacketSection` after the IPv4 header (with options) or the fixed IPv6 header. Length 0 for a packet that is not IP.
+  - `dataLinkFrameSize` is the length of the received frame.
+- **`selectionSequenceId`**: numbered from 1 for each (ObservationPoint, SelectionProcess) in the order of the configuration. Exported only if the `cacheLayout` has it. A Packet Report without it does not meet PSAMP, which is warned at startup (it is not added, so that the Template is not changed implicitly).
+- **`digestHashValue`**: the values of the `filterHash` Selectors with `digestOutput`, in the order of the Selectors, go into the `digestHashValue` fields in the order of the `cacheLayout`. It is a configuration error if a SelectionProcess of the Cache does not have as many digests as the Layout has fields (6.4.1 MUST), or feeds a Cache other than an `immediateCache`.
+- **Report Interpretation** (10b2-3): Options Templates of the ExportingProcess, sent before the first Packet Report and with the Template refresh. Statistics periodically.
+- **`-v psamp`**: stays as it is for compatibility with C (not replaced).
+
 #### `exportMode` `fallback` (G5) and the differences from RFC 6728
 
 `fallback` of RFC 6728 / `ietf-ipfix-psamp.yang` sends each Data Record to one destination, and uses the secondary, then the tertiary one on failure. It defines neither a failure nor a return to the primary one.

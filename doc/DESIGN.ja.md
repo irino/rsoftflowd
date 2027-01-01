@@ -858,6 +858,30 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
 - **`collectingProcess` マッピング（H1）**: `rsoftflowd.yang` の `deviation "/ipfix:ipfix/ipfix:collectingProcess"` を外し、`--collector` および `-R` の受信待受設定（アドレス・ポート・プロトコル・Observation Domain / Template 管理）を YANG 設定 `collectingProcess` に対応させる。
 
+#### PSAMP Packet Report の残り（WP10b2）
+
+RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
+
+| 段階 | 項目 | RFC 5476 | 状態 |
+|---|---|---|---|
+| 10b2-1 | パケット内容: `dataLinkFrameSection`（315）、`ipHeaderPacketSection`（313）、`ipPayloadPacketSection`（314）、`dataLinkFrameSize`（312） | 6.4.1 MUST | 未 |
+| 10b2-2 | `selectionSequenceId`（301）、`digestHashValue`（326、`filterHash` の `digestOutput`） | 6.4.1 MUST | 未 |
+| 10b2-3 | Report Interpretation: Selection Sequence、Selector、Selection Sequence Statistics（定期）、Accuracy | 6.5（前 3 つ MUST、Accuracy は 6.5.4 で SHOULD） | 未 |
+| 10b2-4 | `mplsLabelStackSection`（316）、`mplsPayloadPacketSection`（317） | 6.4.1 の選択肢 | 未 |
+
+出力レート制限（6.3 MUST）は `rateLimit`（WP10d）で対応済み。
+
+設計:
+
+- **Section**: `immediateCache` の `cacheLayout` にだけ指定できる。常に可変長（RFC 7011 7 章）で出力し、padding はしない（6.4.1 MUST NOT）。`ieLength` は切り出すオクテット数の上限で、省略時は 64、指定は 1〜1024。ペイロード全体を既定では出さない（7 章）。
+  - `dataLinkFrameSection` はリンク層の先頭から。データリンクがイーサネットでない入力ではエラー。
+  - `ipHeaderPacketSection` は IP ヘッダの先頭から、`ipPayloadPacketSection` は IPv4 ヘッダ（オプション含む）/ IPv6 固定ヘッダの直後から。IP でないパケットは長さ 0。
+  - `dataLinkFrameSize` は受信したフレームの長さ。
+- **`selectionSequenceId`**: (観測点, SelectionProcess) ごとに、設定の順に 1 から割り当てる。`cacheLayout` に指定した場合だけ出力する。指定がない Packet Report は PSAMP の要件を満たさないので、起動時に警告する（Template を暗黙に変えないため、自動追加はしない）。
+- **`digestHashValue`**: `digestOutput` が true の `filterHash` の値を、Selector の順に `cacheLayout` の `digestHashValue` の順へ入れる。Cache に入力する全 SelectionProcess の digest の数と、`digestHashValue` の数が一致しなければ設定エラー（6.4.1 MUST）。`immediateCache` 以外への入力も設定エラー。
+- **Report Interpretation**（10b2-3）: ExportingProcess の Options Template として、最初の Packet Report より前と Template の再送時に送る。Statistics は定期的に送る。
+- **`-v psamp`**: C 版互換のため、現状のまま残す（置換しない）。
+
 #### `exportMode` `fallback`（G5）と RFC 6728 との差分
 
 RFC 6728 / `ietf-ipfix-psamp.yang` の `fallback` は、各 Data Record を 1 つの宛先にだけ送り、失敗したら secondary、tertiary の順に使う。「失敗」の判定と primary への復帰は定義がない。
