@@ -249,20 +249,21 @@ fn feed_packet(
 ) {
     let (point, interface) = input;
     for cache in caches {
-        let Some(sequences) = cache.selection.iter_mut().find(|s| s.point == point) else {
+        let Metering {
+            selection,
+            param,
+            run,
+            targets,
+            want_v6,
+            ..
+        } = cache;
+        let Some(sequences) = selection.iter_mut().find(|s| s.point == point) else {
             continue;
         };
-        cache.param.input_interface = Some(interface);
-        for _ in 0..count_selections(&mut cache.param, &mut sequences.processes, raw) {
-            layout_cb(
-                &mut cache.param,
-                &mut cache.run,
-                scratch,
-                raw,
-                cache.want_v6,
-                &cache.targets,
-            );
-        }
+        param.input_interface = Some(interface);
+        count_selections(param, &mut sequences.processes, raw, |param| {
+            layout_cb(param, run, scratch, raw, *want_v6, targets);
+        });
     }
 }
 
@@ -1234,8 +1235,15 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
             }
-            for process in processes {
+            for mut process in processes {
                 let name = process.name().to_string();
+                // Selection Sequences are numbered in the order of the configuration.
+                let earlier: usize = path.points[..at]
+                    .iter()
+                    .map(|p| p.selection_processes.len())
+                    .sum();
+                let among = point.selection_processes.iter().position(|n| *n == name);
+                process.sequence_id = (earlier + among.unwrap_or(0) + 1) as u64;
                 let Some(index) = path
                     .caches
                     .iter()
@@ -1253,6 +1261,20 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+    }
+
+    // dataLinkFrameSection starts at an Ethernet header.
+    let frame_sections = layouts
+        .iter()
+        .flatten()
+        .any(|l| l.fields.iter().any(|f| f.ie.id == 315));
+    if frame_sections
+        && linktypes
+            .iter()
+            .any(|&t| t != rsoftflowd::packet_parser::DLT_EN10MB)
+    {
+        eprintln!("rsoftflowd: dataLinkFrameSection needs Ethernet inputs");
+        std::process::exit(1);
     }
 
     // As C: with ethernet-level tracking and no -H, the direction MAC is that of the capture

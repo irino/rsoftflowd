@@ -142,20 +142,27 @@ pub fn count_selections<T: AsMut<FlowTrackParameters>>(
     tracker: &mut T,
     processes: &mut [SelectionProcess],
     raw: &RawPacket<'_>,
-) -> usize {
+    mut selected_by: impl FnMut(&mut T),
+) {
     if processes.is_empty() {
-        return 1;
+        selected_by(tracker);
+        return;
     }
     let secs = raw.timestamp.tv_sec as u64;
     let usecs = raw.timestamp.tv_usec as u32;
     // Every Selection Process sees every packet: each has its own states.
-    let selections = processes
-        .iter_mut()
-        .map(|process| process.select(secs, usecs, raw.data))
-        .filter(|selected| *selected)
-        .count();
-    if selections > 0 {
-        return selections;
+    let mut selected = false;
+    for process in processes {
+        if process.select(secs, usecs, raw.data) {
+            selected = true;
+            let param = tracker.as_mut();
+            param.selection_sequence = process.sequence_id;
+            param.digests = process.digests();
+            selected_by(tracker);
+        }
+    }
+    if selected {
+        return;
     }
     if tracker.as_mut().adjust_time
         && tracker.as_mut().total_packets == 0
@@ -165,7 +172,6 @@ pub fn count_selections<T: AsMut<FlowTrackParameters>>(
         tracker.as_mut().system_boot_time = raw.timestamp;
     }
     tracker.as_mut().unselected_packets += 1;
-    0
 }
 
 /// As `flow_cb()`, for a Layout: the packet is counted in its flow table.
@@ -178,6 +184,7 @@ pub fn layout_cb<T: AsMut<FlowTrackParameters>>(
     targets: &NetflowTarget,
 ) {
     tracker.as_mut().last_packet_time = raw.timestamp;
+    layout.set_frame(raw.linktype, raw.data, raw.orig_len);
     packet_cb(
         tracker,
         scratch,

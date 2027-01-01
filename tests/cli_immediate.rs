@@ -83,3 +83,101 @@ fn each_packet_is_one_record_of_the_configured_fields() {
         );
     }
 }
+
+/// Runs one immediateCache with the `fields` and a hash Selector with `digest`, and returns
+/// the output and the messages that were sent.
+fn report(name: &str, fields: &str, digest: bool) -> (std::process::Output, Vec<u8>) {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let base = std::env::temp_dir().join(format!("rsoftflowd-{name}-{}", std::process::id()));
+    let (pcap_path, config_path) = (base.with_extension("pcap"), base.with_extension("json"));
+    // The frames have 6 octets of padding, which is not a part of the IP packet.
+    let mut file = pcap();
+    let mut at = 24;
+    while at < file.len() {
+        file[at + 8] += 6;
+        file[at + 12] += 6;
+        let end = at + 16 + usize::from(file[at + 8]);
+        file.splice(end - 6..end - 6, [0xee; 6]);
+        at = end;
+    }
+    std::fs::write(&pcap_path, file).unwrap();
+    let config = format!(
+        r#"{{
+  "observationPoint": [{{"name": "P", "observationDomainId": 1, "selectionProcess": ["S"],
+     "offlineFile": "{}"}}],
+  "selectionProcess": [{{"name": "S", "cache": "C", "selector": [{{"name": "h",
+     "filterHash": {{"ipPayloadSize": 8, "digestOutput": {digest},
+       "selectedRange": [{{"name": "r", "min": 0}}]}}}}]}}],
+  "cache": [{{"name": "C", "immediateCache": {{"cacheLayout": {{"cacheField": [{fields}]}}}},
+     "exportingProcess": ["E"]}}],
+  "exportingProcess": [{{"name": "E", "destination": [{{"name": "D", "udpExporter":
+     {{"destinationIPAddress": "127.0.0.1", "destinationPort": {port}}}}}]}}]
+}}"#,
+        pcap_path.display()
+    );
+    std::fs::write(&config_path, config).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rsoftflowd"))
+        .arg("--config")
+        .arg(&config_path)
+        .output()
+        .expect("Failed to execute rsoftflowd");
+    let _ = std::fs::remove_file(&pcap_path);
+    let _ = std::fs::remove_file(&config_path);
+    let mut messages = Vec::new();
+    let mut buf = [0u8; 2048];
+    while let Ok((length, _)) = socket.recv_from(&mut buf) {
+        messages.extend_from_slice(&buf[..length]);
+    }
+    (out, messages)
+}
+
+fn contains(messages: &[u8], record: &[u8]) -> bool {
+    messages.windows(record.len()).any(|w| w == record)
+}
+
+#[test]
+fn a_packet_report_has_the_sequence_the_size_and_the_sections() {
+    let fields = r#"{"name": "i", "ieName": "selectionSequenceId"},
+        {"name": "z", "ieName": "dataLinkFrameSize"},
+        {"name": "f", "ieName": "dataLinkFrameSection", "ieLength": 14},
+        {"name": "h", "ieName": "ipHeaderPacketSection"},
+        {"name": "p", "ieName": "ipPayloadPacketSection", "ieLength": 2}"#;
+    let (out, messages) = report("sections", fields, false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("not PSAMP Packet Reports"));
+    // selectionSequenceId 1, a frame of 48 octets, the Ethernet header, the 28 octets of the
+    // IP packet without the padding, and 2 octets of its payload.
+    let mut record = vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 48, 14];
+    record.extend_from_slice(&[2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 28]);
+    record.extend_from_slice(&[0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0]);
+    record.extend_from_slice(&[10, 0, 0, 1, 10, 0, 0, 2, 4, 0, 0, 53, 0, 8, 0, 0]);
+    record.extend_from_slice(&[2, 4, 0]);
+    assert!(contains(&messages, &record), "{messages:02x?}");
+}
+
+#[test]
+fn a_packet_report_has_the_digest_of_the_hash_selector() {
+    let fields = r#"{"name": "i", "ieName": "selectionSequenceId", "ieLength": 1},
+        {"name": "d", "ieName": "digestHashValue"}"#;
+    let (out, messages) = report("digest", fields, true);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // The two packets are equal, so that their reports are: 1 and a 32 bit BOB hash in 8
+    // octets.
+    let found = messages.windows(18).any(|w| {
+        let (a, b) = w.split_at(9);
+        a == b && a[..5] == [1, 0, 0, 0, 0] && a[5..] != [0, 0, 0, 0]
+    });
+    assert!(found, "{messages:02x?}");
+}
+
+#[test]
+fn digests_and_digest_fields_have_to_agree() {
+    let address = r#"{"name": "s", "ieName": "sourceIPv4Address"}"#;
+    let (out, _) = report("no-field", address, true);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("digestHashValue"));
+}

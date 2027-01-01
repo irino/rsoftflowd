@@ -235,6 +235,13 @@ impl LayoutRun {
         self.table.process(packet, octets, param)
     }
 
+    /// The frame of the packet that is parsed and counted next, for the Packet Reports.
+    pub fn set_frame(&mut self, linktype: i32, frame: &[u8], length: u32) {
+        if self.table.needs_frame() {
+            self.table.set_frame(linktype, frame, length);
+        }
+    }
+
     /// Takes the expired flows out, counts them and exports them.  Returns how many.
     ///
     /// Original: `scan_expiries()` in `expire.rs`

@@ -13,16 +13,15 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-pub(crate) const AGGREGATES: [u16; 21] = [
-    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 322, 323, 324, 325,
+pub(crate) const AGGREGATES: [u16; 27] = [
+    1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 301, 312, 313, 314,
+    315, 322, 323, 324, 325, 326,
 ];
 
-/// observationTimeSeconds to Nanoseconds: the time of the packet of a Packet Report.
-const OBSERVATION_TIMES: [u16; 4] = [322, 323, 324, 325];
-
 /// The elements of a flow as a whole.  They have no reverse.
-const WHOLE_FLOW: [u16; 18] = [
-    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 322, 323, 324, 325,
+const WHOLE_FLOW: [u16; 24] = [
+    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 301, 312, 313, 314, 315, 322,
+    323, 324, 325, 326,
 ];
 
 /// The length in octets of a fixed-size Information Element, including the MPLS label stack
@@ -78,10 +77,23 @@ pub struct Field {
     pub ie: &'static Ie,
     /// A Reverse Information Element (the enterprise number 29305).
     pub reverse: bool,
-    /// The length in octets in the Data Record.
+    /// The length in octets in the Data Record; `VARIABLE_LENGTH` for a packet section.
     pub length: u16,
+    /// The most octets of a packet section; 0 for the other fields.
+    pub max_octets: u16,
     pub key: bool,
 }
+
+/// The Field Length of a variable-length Information Element (RFC 7011 section 7).
+pub const VARIABLE_LENGTH: u16 = 65535;
+/// ipHeaderPacketSection, ipPayloadPacketSection and dataLinkFrameSection.
+pub(crate) const SECTIONS: [u16; 3] = [313, 314, 315];
+/// `ieLength` of a section that has none, and the largest one: the whole payload is not
+/// exported by default (RFC 5476 section 7).
+const DEFAULT_SECTION_OCTETS: u16 = 64;
+const MAX_SECTION_OCTETS: u16 = 1024;
+/// The elements of a Packet Report (RFC 5476 section 6.4), for an immediateCache.
+const REPORT_ELEMENTS: [u16; 10] = [301, 312, 313, 314, 315, 322, 323, 324, 325, 326];
 
 /// What the file says about a Layout besides its fields: the leaves of `cacheLayout` in
 /// `rsoftflowd.yang`, and `counterWatermark` of its Cache.
@@ -249,7 +261,7 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             );
             continue;
         }
-        if !settings.immediate && OBSERVATION_TIMES.contains(&ie.id) {
+        if !settings.immediate && REPORT_ELEMENTS.contains(&ie.id) {
             error(format!("{} is for an immediateCache", ie.name));
             continue;
         }
@@ -264,7 +276,8 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
             error(format!("{} has no Reverse Information Element", ie.name));
             valid = false;
         }
-        if fields.iter().any(|f| f.ie == ie && f.reverse == reverse) {
+        // Each digest Hash Function has its own digestHashValue.
+        if ie.id != 326 && fields.iter().any(|f| f.ie == ie && f.reverse == reverse) {
             error(format!("{} is used more than once", ie.name));
             valid = false;
         }
@@ -272,7 +285,16 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
         let length = spec.length.unwrap_or(standard);
         // A field of the flow key has its standard length only.  The MPLS label stack sections
         // (70 to 79) are always 3 octets (Label, Exp and S).
-        let length_ok = if (70..=79).contains(&ie.id) {
+        let section = SECTIONS.contains(&ie.id);
+        let max_octets = if section {
+            spec.length.unwrap_or(DEFAULT_SECTION_OCTETS)
+        } else {
+            0
+        };
+        let length = if section { VARIABLE_LENGTH } else { length };
+        let length_ok = if section {
+            (1..=MAX_SECTION_OCTETS).contains(&max_octets)
+        } else if (70..=79).contains(&ie.id) {
             length == 3
         } else if spec.is_flow_key {
             length == standard
@@ -281,7 +303,8 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
         };
         if !length_ok {
             error(format!(
-                "ieLength {length} is not allowed for {}{}",
+                "ieLength {} is not allowed for {}{}",
+                spec.length.unwrap_or(length),
                 ie.name,
                 if spec.is_flow_key {
                     " as a flow key"
@@ -306,9 +329,26 @@ pub fn compile(specs: &[FieldSpec], settings: impl Into<Settings>) -> Result<Lay
                 ie,
                 reverse,
                 length,
+                max_octets,
                 key: spec.is_flow_key,
             });
         }
+    }
+
+    // The padding of a Set has to be shorter than any record (RFC 7011 section 3.3.1).
+    let shortest: usize = fields
+        .iter()
+        .map(|f| {
+            if f.length == VARIABLE_LENGTH {
+                1
+            } else {
+                usize::from(f.length)
+            }
+        })
+        .sum();
+    if fields.iter().any(|f| f.length == VARIABLE_LENGTH) && shortest < 4 {
+        errors
+            .push("a cacheLayout with a packet section needs other fields of 3 octets".to_string());
     }
 
     // Without a source or destination key the two directions of a flow cannot be told apart

@@ -864,8 +864,8 @@ RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
 
 | 段階 | 項目 | RFC 5476 | 状態 |
 |---|---|---|---|
-| 10b2-1 | パケット内容: `dataLinkFrameSection`（315）、`ipHeaderPacketSection`（313）、`ipPayloadPacketSection`（314）、`dataLinkFrameSize`（312） | 6.4.1 MUST | 未 |
-| 10b2-2 | `selectionSequenceId`（301）、`digestHashValue`（326、`filterHash` の `digestOutput`） | 6.4.1 MUST | 未 |
+| 10b2-1 | パケット内容: `dataLinkFrameSection`（315）、`ipHeaderPacketSection`（313）、`ipPayloadPacketSection`（314）、`dataLinkFrameSize`（312） | 6.4.1 MUST | 済 |
+| 10b2-2 | `selectionSequenceId`（301）、`digestHashValue`（326、`filterHash` の `digestOutput`） | 6.4.1 MUST | 済 |
 | 10b2-3 | Report Interpretation: Selection Sequence、Selector、Selection Sequence Statistics（定期）、Accuracy | 6.5（前 3 つ MUST、Accuracy は 6.5.4 で SHOULD） | 未 |
 | 10b2-4 | `mplsLabelStackSection`（316）、`mplsPayloadPacketSection`（317） | 6.4.1 の選択肢 | 未 |
 
@@ -875,7 +875,8 @@ RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
 
 - **Section**: `immediateCache` の `cacheLayout` にだけ指定できる。常に可変長（RFC 7011 7 章）で出力し、padding はしない（6.4.1 MUST NOT）。`ieLength` は切り出すオクテット数の上限で、省略時は 64、指定は 1〜1024。ペイロード全体を既定では出さない（7 章）。
   - `dataLinkFrameSection` はリンク層の先頭から。データリンクがイーサネットでない入力ではエラー。
-  - `ipHeaderPacketSection` は IP ヘッダの先頭から、`ipPayloadPacketSection` は IPv4 ヘッダ（オプション含む）/ IPv6 固定ヘッダの直後から。IP でないパケットは長さ 0。
+  - `ipHeaderPacketSection` は IP ヘッダの先頭から、`ipPayloadPacketSection` は IPv4 ヘッダ（オプション含む）/ IPv6 固定ヘッダの直後から。IP でないパケットと、データリンクが PPP / PFLOG の入力では長さ 0。
+  - 可変長の項目を持つ `cacheLayout` は、ほかの項目が 3 オクテット以上必要（RFC 7011 3.3.1 節の padding の条件）。NetFlow v1 / v5 / ntopng では出力されない。
   - `dataLinkFrameSize` は受信したフレームの長さ。
 - **`selectionSequenceId`**: (観測点, SelectionProcess) ごとに、設定の順に 1 から割り当てる。`cacheLayout` に指定した場合だけ出力する。指定がない Packet Report は PSAMP の要件を満たさないので、起動時に警告する（Template を暗黙に変えないため、自動追加はしない）。
 - **`digestHashValue`**: `digestOutput` が true の `filterHash` の値を、Selector の順に `cacheLayout` の `digestHashValue` の順へ入れる。Cache に入力する全 SelectionProcess の digest の数と、`digestHashValue` の数が一致しなければ設定エラー（6.4.1 MUST）。`immediateCache` 以外への入力も設定エラー。

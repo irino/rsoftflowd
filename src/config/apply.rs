@@ -344,6 +344,45 @@ pub fn check_layout(config: &Ipfix, args: &RsoftflowdArgs) -> Result<Vec<String>
     }
 }
 
+/// A Packet Report has a `digestHashValue` for each digest Hash Function of its Selection
+/// Sequence (RFC 5476 section 6.4.1), and only a Packet Report has them.
+fn check_digests(config: &Ipfix, path: &pipeline::CachePath, cache: &IpfixCache) -> Vec<String> {
+    let fields = cache
+        .immediate_cache
+        .as_ref()
+        .and_then(|c| c.cache_layout.as_ref())
+        .map_or(0, |layout| {
+            layout
+                .cache_field
+                .iter()
+                .filter(|f| {
+                    f.ie_id == Some(326) || f.ie_name.as_deref() == Some("digestHashValue")
+                })
+                .count()
+        });
+    let mut errors = Vec::new();
+    for name in &path.selection_processes {
+        let digests = config
+            .selection_process
+            .iter()
+            .filter(|p| p.name.as_ref() == Some(name))
+            .flat_map(|p| &p.selector)
+            .filter(|s| {
+                s.filter_hash
+                    .as_ref()
+                    .is_some_and(|h| h.digest_output == Some(true))
+            })
+            .count();
+        if digests != fields {
+            errors.push(format!(
+                "cache \"{}\": selectionProcess \"{name}\" has {digests} digestOutput, so an immediateCache with as many digestHashValue fields is needed (the Cache has {fields})",
+                path.name
+            ));
+        }
+    }
+    errors
+}
+
 fn check_cache_layout(
     config: &Ipfix,
     path: &pipeline::CachePath,
@@ -357,6 +396,10 @@ fn check_cache_layout(
     else {
         return Ok(Vec::new());
     };
+    let digest_errors = check_digests(config, path, cache);
+    if !digest_errors.is_empty() {
+        return Err(digest_errors);
+    }
     let Some(compiled) = compile_cache(cache) else {
         if cache.immediate_cache.is_some() || cache.permanent_cache.is_some() {
             return Err(vec![
@@ -371,6 +414,13 @@ fn check_cache_layout(
         return Ok(Vec::new());
     };
     let layout = compiled?;
+    let mut warnings = Vec::new();
+    if layout.immediate && !layout.fields.iter().any(|f| f.ie.id == 301) {
+        warnings.push(format!(
+            "cache \"{}\": without selectionSequenceId its records are not PSAMP Packet Reports (RFC 5476 section 6.4.1)",
+            path.name
+        ));
+    }
     let mut errors = Vec::new();
     for exporter in std::iter::once(args).chain(&args.more_exporters) {
         match exporter.netflow_version.as_str() {

@@ -15,6 +15,42 @@ pub const DLT_NULL: i32 = 0;
 pub const DLT_LOOP: i32 = 108;
 pub const DLT_PFLOG: i32 = 117;
 
+/// Where the IP header starts in a captured frame of `linktype`, after the VLAN tags and
+/// the MPLS label stack; `None` when there is no IP header, and for PPP and PFLOG.
+pub fn ip_header_offset(linktype: i32, frame: &[u8]) -> Option<usize> {
+    let half = |at: usize| {
+        frame
+            .get(at..at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    };
+    let offset = match linktype {
+        DLT_RAW => 0,
+        DLT_NULL | DLT_LOOP => 4,
+        DLT_EN10MB | DLT_LINUX_SLL => {
+            let mut offset = if linktype == DLT_EN10MB { 14 } else { 16 };
+            let mut ether_type = half(offset - 2)?;
+            while ether_type == 0x8100 || ether_type == 0x88a8 {
+                ether_type = half(offset + 2)?;
+                offset += 4;
+            }
+            match ether_type {
+                0x0800 | 0x86dd => {}
+                0x8847 | 0x8848 => loop {
+                    let bottom = frame.get(offset + 2)? & 1 != 0;
+                    offset += 4;
+                    if bottom {
+                        break;
+                    }
+                },
+                _ => return None,
+            }
+            offset
+        }
+        _ => return None,
+    };
+    matches!(frame.get(offset)? >> 4, 4 | 6).then_some(offset)
+}
+
 /// Whether the data link type is one that softflowd reads.
 ///
 /// Original: packet.c, datalink_check() with no packet: the table `lt`.

@@ -9,7 +9,9 @@
 //! Packets) and does not send anything, so that the bytes can be tested; [`send_layout_flows`]
 //! sends them.
 
-use crate::cache::layout::compile::{AGGREGATES, Field, Layout, REVERSE_ENTERPRISE_NUMBER};
+use crate::cache::layout::compile::{
+    AGGREGATES, Field, Layout, REVERSE_ENTERPRISE_NUMBER, VARIABLE_LENGTH,
+};
 use crate::cache::layout::extract::Value;
 use crate::cache::layout::pairs::counterpart;
 use crate::cache::layout::preset::{PresetOptions, preset_layout};
@@ -139,6 +141,12 @@ enum Source {
         dst_mac: Option<usize>,
     },
     EndReason,
+    /// A packet section of a Packet Report, by its Information Element.
+    Section(u16),
+    FrameSize,
+    SelectionSequence,
+    /// `digestHashValue`: the place of the digest.
+    Digest(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -146,6 +154,8 @@ struct EncodedField {
     id: u16,
     reverse: bool,
     length: u16,
+    /// The most octets of a variable-length field.
+    max_octets: u16,
     source: Source,
 }
 
@@ -197,7 +207,17 @@ impl Variant {
             }
             out.push(field);
         }
-        let record_len = out.iter().map(|f| usize::from(f.length)).sum();
+        // The longest record: a variable-length field has up to 3 octets of length.
+        let record_len = out
+            .iter()
+            .map(|f| {
+                if f.length == VARIABLE_LENGTH {
+                    3 + usize::from(f.max_octets)
+                } else {
+                    usize::from(f.length)
+                }
+            })
+            .sum();
         Variant {
             template_id,
             fields: out,
@@ -298,7 +318,19 @@ impl LayoutEncoder {
                 id: field.ie.id,
                 reverse: field.reverse,
                 length: field.length,
+                max_octets: field.max_octets,
                 source: source_of(field, &firsts, &place_of),
+            })
+            .collect();
+        let mut digests = 0;
+        let fields: Vec<EncodedField> = fields
+            .into_iter()
+            .map(|mut field| {
+                if let Source::Digest(place) = &mut field.source {
+                    *place = digests;
+                    digests += 1;
+                }
+                field
             })
             .collect();
         let has = |ids: [u16; 2]| layout.fields.iter().any(|f| ids.contains(&f.ie.id));
@@ -670,6 +702,35 @@ impl LayoutEncoder {
                     out.push(flow_direction(flow, forward, src_mac, dst_mac, param))
                 }
                 Source::EndReason => out.push(flow.flow_end_reason),
+                Source::Section(id) => {
+                    let section = flow.report.as_deref().map_or(&[][..], |r| match id {
+                        313 => &r.ip_header,
+                        314 => &r.ip_payload,
+                        _ => &r.frame,
+                    });
+                    write_variable(section, out);
+                }
+                Source::FrameSize => write_uint(
+                    u128::from(flow.report.as_deref().map_or(0, |r| r.frame_size)),
+                    length,
+                    out,
+                ),
+                Source::SelectionSequence => write_uint(
+                    u128::from(flow.report.as_deref().map_or(0, |r| r.selection_sequence)),
+                    length,
+                    out,
+                ),
+                Source::Digest(place) => write_uint(
+                    u128::from(
+                        flow.report
+                            .as_deref()
+                            .and_then(|r| r.digests.get(place))
+                            .copied()
+                            .unwrap_or(0),
+                    ),
+                    length,
+                    out,
+                ),
             }
         }
     }
@@ -1087,6 +1148,11 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
         };
     }
     match id {
+        301 => Source::SelectionSequence,
+        312 => Source::FrameSize,
+        313..=315 => Source::Section(field.ie.id),
+        // The place is given by the caller.
+        326 => Source::Digest(0),
         1 => Source::Octets,
         2 => Source::Packets,
         6 => Source::TcpFlags,
@@ -1156,6 +1222,17 @@ fn flow_direction(
         }
     }
     forward as u8
+}
+
+/// A variable-length Information Element (RFC 7011 section 7).
+fn write_variable(value: &[u8], out: &mut Vec<u8>) {
+    if value.len() < 255 {
+        out.push(value.len() as u8);
+    } else {
+        out.push(255);
+        out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+    }
+    out.extend_from_slice(value);
 }
 
 /// Appends `value` as an unsigned integer of `length` octets.  A value that does not fit is the

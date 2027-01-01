@@ -44,6 +44,11 @@ pub trait Selector: Send + Sync {
     fn set_datalink(&mut self, _datalink: i32) -> Result<(), SelectorError> {
         Ok(())
     }
+
+    /// The digest of the last selected packet, for a Hash Function with `digestOutput`.
+    fn digest(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// A selector that selects all packets (`selectAll`).
@@ -856,6 +861,10 @@ pub struct FilterHashSelector {
     ip_payload_size: usize,
     selected_range: Vec<(u64, u64)>,
     datalink: i32,
+    /// `digestOutput`.
+    digest_output: bool,
+    /// The hash value of the last packet.
+    hash: u64,
 }
 
 impl FilterHashSelector {
@@ -883,12 +892,6 @@ impl FilterHashSelector {
                 "unsupported hash function: {h}"
             )));
         }
-        if digest_output == Some(true) {
-            return Err(SelectorError::InvalidConfiguration(
-                "digestOutput is not supported".to_string(),
-            ));
-        }
-
         let ip_payload_size = ip_payload_size.unwrap_or(8) as usize;
         if ip_payload_size > 116 {
             return Err(SelectorError::InvalidConfiguration(format!(
@@ -917,6 +920,8 @@ impl FilterHashSelector {
             ip_payload_size,
             selected_range,
             datalink: crate::packet_parser::DLT_EN10MB,
+            digest_output: digest_output == Some(true),
+            hash: 0,
         })
     }
 }
@@ -1090,6 +1095,8 @@ impl Selector for FilterHashSelector {
 
         let hash = compute_bob_hash(&input[..input_len], self.initializer_value) as u64;
 
+        self.hash = hash;
+
         // Check if hash falls within any of the configured selected ranges (RFC 5475 §7.2)
         for &(min, max) in &self.selected_range {
             if hash >= min && hash <= max {
@@ -1097,6 +1104,10 @@ impl Selector for FilterHashSelector {
             }
         }
         false
+    }
+
+    fn digest(&self) -> Option<u64> {
+        self.digest_output.then_some(self.hash)
     }
 
     fn set_datalink(&mut self, datalink: i32) -> Result<(), SelectorError> {
@@ -1354,6 +1365,8 @@ pub struct SelectorStatistics<'a> {
 
 /// A composite selection process consisting of serially invoked selectors.
 pub struct SelectionProcess {
+    /// `selectionSequenceId` of this instance, which the caller gives.
+    pub sequence_id: u64,
     name: String,
     selectors: Vec<SelectorEntry>,
 }
@@ -1402,10 +1415,23 @@ impl SelectionProcess {
             )));
         }
         if errors.is_empty() {
-            Ok(Self { name, selectors })
+            Ok(Self {
+                sequence_id: 0,
+                name,
+                selectors,
+            })
         } else {
             Err(errors)
         }
+    }
+
+    /// The digests of the packet that `select()` has just taken, in the order of the
+    /// Selectors.
+    pub fn digests(&self) -> Vec<u64> {
+        self.selectors
+            .iter()
+            .filter_map(|entry| entry.selector.digest())
+            .collect()
     }
 
     /// Evaluates a packet through all selectors in series (AND composition).

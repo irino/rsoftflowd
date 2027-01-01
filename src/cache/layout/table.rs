@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use crate::cache::layout::compile::{AGGREGATES, INTERFACES, Layout, TableMode};
+use crate::cache::layout::compile::{AGGREGATES, INTERFACES, Layout, SECTIONS, TableMode};
 use crate::cache::layout::extract::{ExtractOptions, Value, extract, extract_with};
 use crate::cache::layout::pairs::{PAIRS, PairClass};
 use crate::cache::queue::ExpiryQueue;
@@ -22,6 +22,7 @@ use crate::common::{
 };
 use crate::expire::ExpireMode;
 use crate::packet_parser::ParsedPacket;
+use crate::packet_parser::ip_header_offset;
 
 /// ipVersion: the address family of the packet.
 const IP_VERSION: u16 = 60;
@@ -31,6 +32,27 @@ const IPPROTO_UDP: u8 = 17;
 const IPPROTO_ICMPV6: u8 = 58;
 const TCP_FIN: u16 = 0x01;
 const TCP_RST: u16 = 0x04;
+
+/// The content and the Selection State of the one packet of a Packet Report.
+#[derive(Clone, Debug, Default)]
+pub struct PacketReport {
+    pub ip_header: Vec<u8>,
+    pub ip_payload: Vec<u8>,
+    pub frame: Vec<u8>,
+    /// `dataLinkFrameSize`.
+    pub frame_size: u16,
+    pub selection_sequence: u64,
+    pub digests: Vec<u64>,
+}
+
+impl Plan {
+    fn section_octets(&self, id: u16) -> usize {
+        self.sections
+            .iter()
+            .find(|s| s.0 == id)
+            .map_or(0, |s| usize::from(s.1))
+    }
+}
 
 /// A flow of a Cache with a Layout.
 ///
@@ -53,6 +75,8 @@ pub struct LayoutFlow {
     pub first: [Vec<Option<Value>>; 2],
     /// The interface of the first packet, when the caller tells it.
     pub interface: Option<u32>,
+    /// What only a Packet Report (`immediateCache`) has.
+    pub report: Option<Box<PacketReport>>,
     /// The side of the first packet (RFC 5103, Initiator); 0 in a `Uni` table.
     pub initiator: u8,
     pub expiry_key: Option<ExpiryKey>,
@@ -107,6 +131,8 @@ struct Plan {
     immediate: bool,
     /// The flows stay, and are reported every this many seconds.
     export_interval: Option<u32>,
+    /// The packet sections of the Layout and their largest lengths.
+    sections: Vec<(u16, u16)>,
     /// The Information Element of each key field.
     keys: Vec<u16>,
     /// The places in `keys` of the two ends of each pair of directional Key Fields.
@@ -241,6 +267,12 @@ impl Plan {
             mode: layout.mode,
             immediate: layout.immediate,
             export_interval: layout.export_interval,
+            sections: layout
+                .fields
+                .iter()
+                .filter(|f| SECTIONS.contains(&f.ie.id))
+                .map(|f| (f.ie.id, f.max_octets))
+                .collect(),
             keys,
             swaps,
             order,
@@ -276,6 +308,10 @@ pub struct LayoutFlowTable {
     pub pending: Vec<LayoutFlow>,
     pub stats: LayoutStats,
     next_flow_seq: u64,
+    /// The frame of the packet being counted (`immediateCache`).
+    frame: Vec<u8>,
+    frame_linktype: i32,
+    frame_length: u16,
     /// When the flows of a `permanentCache` are reported next, in seconds.
     next_export: Option<u32>,
     /// The key that last took each slot, only with `flowLookup` hash.
@@ -292,6 +328,9 @@ impl LayoutFlowTable {
             stats: LayoutStats::default(),
             next_flow_seq: 1,
             next_export: None,
+            frame: Vec::new(),
+            frame_linktype: 0,
+            frame_length: 0,
             slots: None,
         }
     }
@@ -502,6 +541,7 @@ impl LayoutFlowTable {
                             vec![None; self.plan.firsts.len()],
                         ],
                         interface: param.input_interface,
+                        report: None,
                         initiator: side as u8,
                         expiry_key: None,
                         expiry_reason: ExpiryReason::General,
@@ -543,6 +583,51 @@ impl LayoutFlowTable {
         Outcome::Counted
     }
 
+    /// Whether `set_frame()` is to be called for each packet.
+    pub fn needs_frame(&self) -> bool {
+        self.plan.immediate
+    }
+
+    /// The captured frame of the packet that `process()` counts next, and its length on the
+    /// wire.
+    pub fn set_frame(&mut self, linktype: i32, frame: &[u8], length: u32) {
+        self.frame.clear();
+        self.frame.extend_from_slice(frame);
+        self.frame_linktype = linktype;
+        self.frame_length = u16::try_from(length).unwrap_or(u16::MAX);
+    }
+
+    fn packet_report(&self, param: &FlowTrackParameters) -> PacketReport {
+        let frame = self.frame.as_slice();
+        let (mut header, mut payload): (&[u8], &[u8]) = (&[], &[]);
+        if let Some(ip) = ip_header_offset(self.frame_linktype, frame).map(|at| &frame[at..]) {
+            let half = |at: usize| {
+                ip.get(at..at + 2)
+                    .map_or(0, |b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+            };
+            // The length of the IP packet leaves out the padding of the frame.
+            let (start, end) = if ip[0] >> 4 == 4 {
+                (usize::from(ip[0] & 0x0f) * 4, half(2))
+            } else {
+                (40, 40 + half(4))
+            };
+            header = &ip[..end.clamp(start, ip.len().max(start)).min(ip.len())];
+            payload = header.get(start..).unwrap_or_default();
+        }
+        let cut = |section: &[u8], id: u16| {
+            let max = self.plan.section_octets(id);
+            section[..section.len().min(max)].to_vec()
+        };
+        PacketReport {
+            ip_header: cut(header, 313),
+            ip_payload: cut(payload, 314),
+            frame: cut(frame, 315),
+            frame_size: self.frame_length,
+            selection_sequence: param.selection_sequence,
+            digests: param.digests.clone(),
+        }
+    }
+
     /// Makes the record of one packet (`immediateCache`): it is not put in the table but
     /// waits for the next scan, which exports it.
     fn report(
@@ -574,6 +659,7 @@ impl LayoutFlowTable {
                 vec![None; self.plan.firsts.len()],
             ],
             interface: param.input_interface,
+            report: Some(Box::new(self.packet_report(param))),
             initiator: 0,
             expiry_key: None,
             expiry_reason: ExpiryReason::General,

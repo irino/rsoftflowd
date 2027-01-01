@@ -197,6 +197,11 @@ pub struct FlowTrackParameters {
     /// The index of the interface of the packet that is being counted; `None` when the
     /// caller does not tell, and the one of the exporter is used.
     pub input_interface: Option<u32>,
+    /// `selectionSequenceId` of the Selection Process that selected the packet being
+    /// counted; 0 without a configuration file.
+    pub selection_sequence: u64,
+    /// The values of its digest Hash Functions, in the order of the Selectors.
+    pub digests: Vec<u64>,
     /// Whether a flow that is expired to make room has the flowEndReason "lack of
     /// resources".  `--config` sets it; without it the reason is left, as in C.
     pub report_lack_of_resources: bool,
@@ -302,6 +307,8 @@ impl Default for FlowTrackParameters {
             unselected_packets: 0,
             observation_domain_id: 0,
             input_interface: None,
+            selection_sequence: 0,
+            digests: Vec::new(),
             report_lack_of_resources: false,
             frag_packets: 0,
             non_ip_packets: 0,
