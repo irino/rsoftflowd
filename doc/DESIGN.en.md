@@ -817,7 +817,9 @@ The export rate limit (6.3 MUST) is done by `rateLimit` (WP10d).
 
 Design:
 
-- **Sections**: only in the `cacheLayout` of an `immediateCache`. Always variable-length (RFC 7011 section 7), never padded (6.4.1 MUST NOT). `ieLength` is the maximum number of octets: 64 if absent, 1 to 1024. The whole payload is not exported by default (section 7).
+- **Sections**: only in the `cacheLayout` of an `immediateCache`. Always variable-length (RFC 7011 section 7), never padded (6.4.1 MUST NOT). `ieLength` is the maximum number of octets: 64 if absent, 1 to 9216 (jumbo frames). The whole payload is not exported by default (section 7).
+  - On a live input without `-C` / `snapLength` the capture length is what the sections need (at least 256); a shorter one given is warned.
+  - What does not fit in a message (1428 by default, `--max-l4-payload-size` / `maxPacketSize`) is cut, and the record is not dropped; `dataLinkFrameSize` tells the original length. A whole Ethernet frame (1518) needs a limit of about 1600. Over UDP a message larger than the path MTU is fragmented (RFC 7011 section 10.3.3 advises against it), so use TCP or jumbo frames.
   - `dataLinkFrameSection` starts at the link layer; an error for an input that is not Ethernet.
   - `ipHeaderPacketSection` starts at the IP header, `ipPayloadPacketSection` after the IPv4 header (with options) or the fixed IPv6 header. Length 0 for a packet that is not IP, and for PPP / PFLOG inputs.
   - A `cacheLayout` with a variable-length field needs other fields of 3 octets or more (padding of RFC 7011 section 3.3.1). NetFlow v1 / v5 / ntopng do not export them.

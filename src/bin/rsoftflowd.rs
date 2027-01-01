@@ -1137,12 +1137,35 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut start_captures: Vec<CaptureStart> = Vec::new();
     let mut linktypes = Vec::new();
     let mut capture_devs = Vec::new();
+    // The octets that the packet sections of the Layouts need from a frame.  The link layer,
+    // VLAN, MPLS and IP headers are before a section of the IP payload.
+    let sections = layouts
+        .iter()
+        .flatten()
+        .flat_map(|l| &l.fields)
+        .map(|f| match f.ie.id {
+            315 => u32::from(f.max_octets),
+            313 | 314 => u32::from(f.max_octets) + 128,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0);
     for (source, input) in inputs.iter().enumerate() {
         let mut of_input = args.clone();
         of_input.interface = input.interface.clone();
         of_input.pcap_file = input.pcap_file.clone();
         of_input.no_promisc = input.no_promisc;
         of_input.capture_length = input.capture_length;
+        if sections > 0 && input.pcap_file.is_none() {
+            match input.capture_length {
+                // 256 is the capture length without -C.
+                None => of_input.capture_length = Some(sections.max(256)),
+                Some(length) if length < sections => eprintln!(
+                    "rsoftflowd: warning: the capture length {length} cuts the packet sections"
+                ),
+                Some(_) => {}
+            }
+        }
         let capture_dev = input.interface.as_deref().map(|if_spec| {
             let (_, name) = parse_interface_spec(if_spec);
             if name.is_empty() {

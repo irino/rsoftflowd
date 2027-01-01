@@ -646,6 +646,27 @@ impl LayoutEncoder {
         let variant = self.variants[self.variant_of(flow)]
             .as_ref()
             .expect("the Template of a flow exists");
+        // The packet sections of a record are cut to what a message has room for: the record
+        // without them, the message header, the Set header and its padding, and 3 octets of
+        // length for each.
+        let mut room = self
+            .max_payload
+            .unwrap_or_else(ipfix_get_max_l4_payload_size)
+            .saturating_sub(
+                16 + 4
+                    + 3
+                    + variant
+                        .fields
+                        .iter()
+                        .map(|f| {
+                            if f.length == VARIABLE_LENGTH {
+                                3
+                            } else {
+                                usize::from(f.length)
+                            }
+                        })
+                        .sum::<usize>(),
+            );
         for field in &variant.fields {
             let side = if field.reverse { 1 - forward } else { forward };
             let length = field.length;
@@ -708,6 +729,8 @@ impl LayoutEncoder {
                         314 => &r.ip_payload,
                         _ => &r.frame,
                     });
+                    let section = &section[..section.len().min(room)];
+                    room -= section.len();
                     write_variable(section, out);
                 }
                 Source::FrameSize => write_uint(

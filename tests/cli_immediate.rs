@@ -160,6 +160,16 @@ fn a_packet_report_has_the_sequence_the_size_and_the_sections() {
 }
 
 #[test]
+fn a_section_is_cut_to_the_message_and_the_record_is_kept() {
+    let fields = r#"{"name": "i", "ieName": "selectionSequenceId"},
+        {"name": "f", "ieName": "dataLinkFrameSection", "ieLength": 1518}"#;
+    let (out, _) = report("jumbo", fields, false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Flows exported: 2 (2 records)"), "{text}");
+}
+
+#[test]
 fn a_packet_report_has_the_digest_of_the_hash_selector() {
     let fields = r#"{"name": "i", "ieName": "selectionSequenceId", "ieLength": 1},
         {"name": "d", "ieName": "digestHashValue"}"#;

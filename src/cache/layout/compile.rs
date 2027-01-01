@@ -91,7 +91,8 @@ pub(crate) const SECTIONS: [u16; 3] = [313, 314, 315];
 /// `ieLength` of a section that has none, and the largest one: the whole payload is not
 /// exported by default (RFC 5476 section 7).
 const DEFAULT_SECTION_OCTETS: u16 = 64;
-const MAX_SECTION_OCTETS: u16 = 1024;
+/// A jumbo frame.
+const MAX_SECTION_OCTETS: u16 = 9216;
 /// The elements of a Packet Report (RFC 5476 section 6.4), for an immediateCache.
 const REPORT_ELEMENTS: [u16; 10] = [301, 312, 313, 314, 315, 322, 323, 324, 325, 326];
 
