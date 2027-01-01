@@ -14,6 +14,7 @@ pub mod export_common;
 #[cfg(feature = "softflowd_compat")]
 pub use crate::compat::export_fixed;
 pub mod export_worker;
+pub mod failover;
 pub mod fixed;
 pub mod layout;
 pub mod ntopng;
@@ -40,6 +41,8 @@ pub enum ExportSocket {
     Zmq(zmq_pub::ZmqPublisher),
     /// A UDP or TCP socket with `rateLimit`.
     Paced(pacer::Pacer),
+    /// The destinations of `exportMode` `fallback`.
+    Failover(failover::Failover),
 }
 
 impl ExportSocket {
@@ -56,6 +59,7 @@ impl ExportSocket {
                 "Zmq socket does not support standard send",
             )),
             ExportSocket::Paced(pacer) => pacer.send(buf),
+            ExportSocket::Failover(failover) => failover.send(buf),
         }
     }
 }

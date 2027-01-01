@@ -9,23 +9,10 @@
 
 use super::generated::Ipfix;
 
-/// One line for each setting of `config` that is not supported.
-pub fn check(config: &Ipfix) -> Vec<String> {
-    let mut errors = Vec::new();
-    let mut refuse = |present: bool, place: &str, name: &str| {
-        if present {
-            errors.push(format!("{place}: {name} is not supported"));
-        }
-    };
-    for exporter in &config.exporting_process {
-        let place = "exportingProcess";
-        let fallback = exporter
-            .export_mode
-            .as_deref()
-            .is_some_and(|m| m.ends_with("fallback"));
-        refuse(fallback, place, "exportMode fallback");
-    }
-    errors
+/// One line for each setting of `config` that is not supported.  There is none at present:
+/// what the model has and rsoftflowd cannot do is removed by `deviation`.
+pub fn check(_config: &Ipfix) -> Vec<String> {
+    Vec::new()
 }
 
 #[cfg(test)]

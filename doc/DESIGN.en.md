@@ -248,7 +248,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G2 | `sctpExporter` | Wired to `-P sctp`; PR-SCTP & multi-homing deferred | Partial |
 | G3 | `ipfixVersion` | Overrides `-v` (default 10); add `0` + `extendedVersion == "ntopng"` in G15 | Done |
 | G4 | `exportMode`: `parallel` / `loadBalancing` | Overrides `-l` | Done |
-| G5 | `exportMode`: `fallback` | Not implemented | Todo |
+| G5 | `exportMode` `fallback` | `src/exporter/failover.rs` (WP10d). Differences from RFC 6728 in 6.17 | Done |
 | G6 | `sourceIPAddress` | Overrides `-e`; must match across destinations | Done |
 | G7 | `ifName` / `ifIndex` (egress) | `-S` (UDP only) | Parts |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Applied for UDP (default 16 packets / 600s); idle resend implemented | Done |
@@ -801,6 +801,19 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **WP10c `[x]`**: `permanentCache`. Every `exportInterval` (60 s by default) the flows with packets since their last record are exported and their delta counters start at 0 again. `flowStart*` stays that of the flow, `flowEndReason` is 2 (active timeout). It needs a `cacheLayout`, and `flowLookup: hash` does not expire on a slot collision. A flow whose counter is full is reported at once and stays. At the end and with `expire-all` all flows are exported and removed.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
+
+#### `exportMode` `fallback` (G5) and the differences from RFC 6728
+
+`fallback` of RFC 6728 / `ietf-ipfix-psamp.yang` sends each Data Record to one destination, and uses the secondary, then the tertiary one on failure. It defines neither a failure nor a return to the primary one.
+
+- **TCP / SCTP**: one destination at a time (as the RFC). A send error moves to the next one, without return and without reconnection. A destination that cannot be connected at startup is left out.
+- **UDP (differs from RFC 6728)**: the failed destination is still sent to and the next one is **added** (the same for the third and later). A record goes to several destinations, so that Collectors may have duplicates.
+  - Failures are `send()` errors and the ICMP errors of the socket error queue (`IP_RECVERR`). Silent drops are not noticed (RFC 7011 section 10.3.5). The error queue is Linux only.
+  - There is no fixed timer. A message is a success when no error arrives within a window after it; two in a row bring the destination back and the added ones are left out. The window is the larger of the round trip (arrival of the ICMP error minus the sending time) and the smaller of the last two times between errors (for the ICMP rate limit of hosts).
+  - In the first errors of an outage the window is short, so that the destination may be brought back wrongly (the next error adds again).
+- **Templates**: with any transport, a destination that starts to be used gets the Template Sets first; so does a UDP destination that works again. Options Data Records are not sent again.
+- Each destination has its own IPFIX Sequence Numbers. The NetFlow v9 Sequence Number is shared.
+- Not to be used with `rateLimit` or `ntopng` (configuration error).
 
 ### 6.18 WP11: Deferred — RFC 7011 Transport Extensions
 

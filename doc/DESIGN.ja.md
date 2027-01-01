@@ -250,7 +250,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G2 | `sctpExporter` | `-P sctp` 接続済み。PR-SCTP・複数アドレスは後回し | 一部 |
 | G3 | `ipfixVersion` | `-v` 上書き（既定 10）。`0` かつ `extendedVersion == "ntopng"` の扱いを G15 で追加 | 済 |
 | G4 | `exportMode`: `parallel` / `loadBalancing` | `-l` 上書き | 済 |
-| G5 | `exportMode`: `fallback` | 未実装 | 未 |
+| G5 | `exportMode` `fallback` | `src/exporter/failover.rs`（WP10d）。RFC 6728 との差分は 6.17 節 | 済 |
 | G6 | `sourceIPAddress` | `-e` 上書き。全宛先同一値であること | 済 |
 | G7 | `ifName` / `ifIndex`（送信） | `-S`（UDP のみ） | 部品あり |
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | UDP 反映済み。既定 16 パケット / 600 秒。無データ時再送も実装済み | 済 |
@@ -857,6 +857,19 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **WP10c `[x]`**: `permanentCache`。`exportInterval`（省略時 60 秒）ごとに、前回以降にパケットがあるフローを出力し、delta カウンタを 0 に戻す。`flowStart*` はフローの開始のまま、`flowEndReason` は 2（active timeout）。`cacheLayout` は必須で、`flowLookup: hash` はスロット衝突による期限切れをしない。カウンタが上限に達したフローは、削除せずにその時点で出力する。終了時と `expire-all` では全フローを出力して削除する。
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
 - **`collectingProcess` マッピング（H1）**: `rsoftflowd.yang` の `deviation "/ipfix:ipfix/ipfix:collectingProcess"` を外し、`--collector` および `-R` の受信待受設定（アドレス・ポート・プロトコル・Observation Domain / Template 管理）を YANG 設定 `collectingProcess` に対応させる。
+
+#### `exportMode` `fallback`（G5）と RFC 6728 との差分
+
+RFC 6728 / `ietf-ipfix-psamp.yang` の `fallback` は、各 Data Record を 1 つの宛先にだけ送り、失敗したら secondary、tertiary の順に使う。「失敗」の判定と primary への復帰は定義がない。
+
+- **TCP / SCTP**: 1 宛先の切替（RFC どおり）。送信エラーで次の宛先に移り、primary には戻らない。再接続はしない。起動時に接続できない宛先は除く。
+- **UDP（RFC 6728 との差分）**: 失敗した宛先へも送り続け、次の宛先を**追加**する（3 つ目以降も同様）。各レコードが複数の宛先に送られるため、Collector 側で重複することがある。
+  - 失敗は `send()` のエラーと、ソケットのエラーキュー（`IP_RECVERR`）で受ける ICMP エラー。黙って破棄される障害は検出できない（RFC 7011 10.3.5 節）。エラーキューは Linux のみ。
+  - 固定タイマーは持たない。送信後 window の間エラーがなければ成功とし、2 回連続で復帰して追加した宛先への送信を止める。window は RTT（ICMP の到着時刻 − 送信時刻）と、直近 2 回のエラー間隔の小さい方の、大きいほう（ホストの ICMP レート制限への対応）。
+  - 停止後の最初の数回は、window が短く誤って復帰することがある（次のエラーで再び追加する）。
+- **Template**: トランスポートによらず、使い始める宛先には先に Template Set を送る。UDP で復帰した宛先にも送る。Options Data Record は送り直さない。
+- 宛先ごとに IPFIX の Sequence Number を持つ。NetFlow v9 の Sequence Number は共通。
+- `rateLimit`、`ntopng` とは併用できない（設定エラー）。
 
 ### 6.18 WP11: 後回し（RFC 7011 トランスポート拡張）
 

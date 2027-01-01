@@ -616,6 +616,22 @@ fn apply_exporter(
     if let Some(mode) = &exporter.export_mode {
         warnings.overrides(args, "load_balance", "-l");
         args.load_balance = mode.ends_with("loadBalancing");
+        args.fallback = mode.ends_with("fallback");
+        // The errors of a queued message are not seen.
+        if args.fallback && args.rate_limit.is_some() {
+            errors.push(
+                "exportingProcess: exportMode fallback with rateLimit is not supported".to_string(),
+            );
+        }
+        if args.fallback && args.transport_protocol.eq_ignore_ascii_case("udp") {
+            warnings.0.push(
+                "exportingProcess: fallback over UDP cannot notice a Collector that drops in silence, and sends to several destinations after a failure"
+                    .to_string(),
+            );
+        }
+        if args.fallback && args.netflow_version == "ntopng" {
+            errors.push("exportingProcess: fallback is not supported with ntopng".to_string());
+        }
     }
 }
 

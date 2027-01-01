@@ -2,6 +2,7 @@
 // Copyright 2002 Damien Miller <djm@mindrot.org>
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
+use crate::exporter::failover::Failover;
 use crate::exporter::pacer::Pacer;
 use crate::exporter::zmq_pub::ZmqPublisher;
 use crate::exporter::{Destination, ExportSocket, NetflowTarget};
@@ -70,6 +71,11 @@ pub fn setup_export_targets(
                                 exporter_addrs,
                             ) {
                                 Ok(socket) => socket,
+                                // With fallback the others can take over.
+                                Err(message) if args.fallback => {
+                                    log::warn!("{addr_str}: {message}");
+                                    continue;
+                                }
                                 Err(message) => {
                                     eprintln!("{message}");
                                     std::process::exit(1);
@@ -102,6 +108,26 @@ pub fn setup_export_targets(
             }
         }
     }
+    if args.fallback && !is_ntopng && args.collector.is_some() {
+        join_for_fallback(targets);
+    }
+}
+
+/// Makes one destination of all, for `exportMode` `fallback`.
+fn join_for_fallback(targets: &mut NetflowTarget) {
+    if targets.destinations.is_empty() {
+        eprintln!("connect() error: no destination of fallback can be connected");
+        std::process::exit(1);
+    }
+    let destinations: Vec<_> = std::mem::take(&mut targets.destinations)
+        .into_iter()
+        .map(|d| (d.socket, d.arg))
+        .collect();
+    let arg = destinations[0].1.clone();
+    targets.destinations.push(Destination {
+        socket: ExportSocket::Failover(Failover::new(destinations)),
+        arg,
+    });
 }
 
 /// `sendBufferSize`.  The kernel limits the size (`net.core.wmem_max` on Linux); the socket
@@ -110,7 +136,7 @@ fn set_send_buffer(socket: &ExportSocket, size: usize, collector: &str) {
     let result = match socket {
         ExportSocket::Udp(socket) => SockRef::from(socket).set_send_buffer_size(size),
         ExportSocket::Tcp(socket) => SockRef::from(socket).set_send_buffer_size(size),
-        ExportSocket::Zmq(_) | ExportSocket::Paced(_) => return,
+        ExportSocket::Zmq(_) | ExportSocket::Paced(_) | ExportSocket::Failover(_) => return,
     };
     if let Err(e) = result {
         log::warn!("Cannot set the send buffer of {collector} to {size} bytes: {e}");

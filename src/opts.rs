@@ -340,6 +340,10 @@ pub struct RsoftflowdArgs {
     /// `receiveBufferSize` of the configuration file, for the socket of -R.
     #[arg(skip)]
     pub recv_buffer_size: Option<u32>,
+    /// `exportMode` `fallback` of the configuration file.
+    #[arg(skip)]
+    pub fallback: bool,
+
     /// `rateLimit` of the configuration file, in bytes per second.
     #[arg(skip)]
     pub rate_limit: Option<u32>,
