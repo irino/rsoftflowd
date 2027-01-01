@@ -254,7 +254,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | Applied for UDP (default 16 packets / 600s); idle resend implemented | Done |
 | G9 | `sendBufferSize` | `SO_SNDBUF` of the export sockets, limited by the OS (WP10d); not used by `ntopng` | Done |
 | G10 | `maxPacketSize` | Convert `--max-l4-payload-size` by adding IP (v4/v6) + UDP header sizes; used by Layout v1/v5 export | Done for v1 / v5 (WP1c1) |
-| G11 | `rateLimit` | Excluded via `deviation` | Todo |
+| G11 | `rateLimit` | A token bucket per destination (`src/exporter/pacer.rs`, WP10d). Filled every 1 ms; it holds 10 ms of the rate, or one message when larger. The queue holds one second; further messages are dropped and counted as failures (IPFIX sequence numbers advance). Messages with a Template are not dropped. With `-r` the input waits instead. The rest is sent at the rate before the program ends. Send errors after queueing are only logged (the first one) | Done |
 | G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
 | G13 | `fileWriter` (RFC 5655) | Excluded via `deviation` | Excluded |
 | G14 | `transportLayerSecurity` | Deferred (Section 4 & WP11) | Deferred |

@@ -426,6 +426,7 @@ struct Destination {
     templates: (Option<u32>, Option<u32>),
     max_packet_size: Option<u16>,
     send_buffer_size: Option<u32>,
+    rate_limit: Option<u32>,
 }
 
 /// Changes `args` as the destinations of the Exporting Process say.  rsoftflowd has one
@@ -449,6 +450,7 @@ fn apply_exporter(
                         extended_version: e.extended_version.clone(),
                         sources: e.source_ipaddress.iter().cloned().collect(),
                         send_buffer_size: e.send_buffer_size,
+                        rate_limit: e.rate_limit,
                         ..Default::default()
                     });
                 }
@@ -510,6 +512,14 @@ fn apply_exporter(
         "sendBufferSize values",
     );
     args.send_buffer_size = first.send_buffer_size;
+    refuse(
+        destinations.iter().any(|d| d.rate_limit != first.rate_limit),
+        "rateLimit values",
+    );
+    if first.rate_limit == Some(0) {
+        errors.push("exportingProcess: rateLimit 0 lets nothing be exported".to_string());
+    }
+    args.rate_limit = first.rate_limit;
     let (packets, timeout) = first.templates;
     if packets == Some(0) || timeout == Some(0) {
         errors.push("exportingProcess: a template refresh of 0 is not supported".to_string());
@@ -948,12 +958,13 @@ mod tests {
     fn send_buffer_size_is_that_of_the_exporting_process() {
         let text = WITH_LAYOUT.replace(
             r#""destinationIPAddress": "127.0.0.1""#,
-            r#""destinationIPAddress": "127.0.0.1", "sendBufferSize": 262144"#,
+            r#""destinationIPAddress": "127.0.0.1", "sendBufferSize": 262144, "rateLimit": 1000000"#,
         );
         let config: Ipfix = serde_json::from_str(&text).unwrap();
         let mut args = RsoftflowdArgs::try_parse_from(["rsoftflowd"]).unwrap();
         apply(&config, &mut args).unwrap();
         assert_eq!(args.send_buffer_size, Some(262_144));
+        assert_eq!(args.rate_limit, Some(1_000_000));
     }
 
     #[test]

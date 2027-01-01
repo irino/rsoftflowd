@@ -17,6 +17,7 @@ pub mod export_worker;
 pub mod fixed;
 pub mod layout;
 pub mod ntopng;
+pub mod pacer;
 pub mod process;
 pub mod psamp;
 pub mod record;
@@ -37,6 +38,8 @@ pub enum ExportSocket {
     Udp(UdpSocket),
     Tcp(TcpStream),
     Zmq(zmq_pub::ZmqPublisher),
+    /// A UDP or TCP socket with `rateLimit`.
+    Paced(pacer::Pacer),
 }
 
 impl ExportSocket {
@@ -52,6 +55,7 @@ impl ExportSocket {
             ExportSocket::Zmq(_) => Err(std::io::Error::other(
                 "Zmq socket does not support standard send",
             )),
+            ExportSocket::Paced(pacer) => pacer.send(buf),
         }
     }
 }
@@ -65,6 +69,12 @@ pub struct NetflowTarget {
     pub destinations: Vec<Destination>,
     pub version: u32,
     pub is_loadbalance: bool,
+}
+
+/// A message that `rateLimit` does not let be sent is lost for its destination, which is
+/// counted, and the export goes on.
+fn dropped_by_rate_limit(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
 }
 
 /// The number of export packets sent so far, as the `static` counter of
@@ -121,10 +131,10 @@ impl NetflowTarget {
             let result = dest.socket.send(packet);
             // As send_packet(): the failure of the one destination of -l is an error, and the
             // failures of the others are counted.
-            if loadbalance {
-                result?;
-            } else if result.is_err() {
-                failed += 1;
+            match result {
+                Err(e) if loadbalance && !dropped_by_rate_limit(&e) => return Err(e),
+                Err(_) => failed += 1,
+                Ok(_) => {}
             }
         }
         PACKETS_SENT.fetch_add(1, Ordering::Relaxed);
@@ -140,7 +150,11 @@ impl NetflowTarget {
         if loadbalance {
             let sent = PACKETS_SENT.load(Ordering::Relaxed);
             let idx = (sent % self.destinations.len() as u64) as usize;
-            self.destinations[idx].socket.send(packet)?;
+            match self.destinations[idx].socket.send(packet) {
+                Err(e) if !dropped_by_rate_limit(&e) => return Err(e),
+                Err(_) => failed += 1,
+                Ok(_) => {}
+            }
         } else {
             for dest in &self.destinations {
                 // Clear errors on the socket if any, similar to getsockopt(SO_ERROR)

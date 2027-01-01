@@ -900,6 +900,9 @@ fn run_main_loop(
         }
     }
 
+    // The messages that wait for rateLimit are sent before the program ends.
+    drop(caches);
+
     if exit_status != 0 {
         use std::io::Write;
         let _ = std::io::stdout().flush();

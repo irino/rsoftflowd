@@ -256,7 +256,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G8 | `templateRefreshPacket`, `templateRefreshTimeout` | UDP 反映済み。既定 16 パケット / 600 秒。無データ時再送も実装済み | 済 |
 | G9 | `sendBufferSize` | 送信ソケットの `SO_SNDBUF`。上限は OS による（WP10d）。`ntopng` では使わない | 済 |
 | G10 | `maxPacketSize` | `--max-l4-payload-size` に IP（v4/v6）+ UDP ヘッダ長を加算して換算。Layout 経路の v1/v5 出力で使用 | v1 / v5 対応済み（WP1c1）|
-| G11 | `rateLimit` | `deviation` で除外中 | 未 |
+| G11 | `rateLimit` | 宛先ごとのトークンバケット（`src/exporter/pacer.rs`、WP10d）。1 ms ごとに補充し、容量は 10 ms 分と 1 Message の大きいほう。待ち行列は 1 秒分で、超過した Message は破棄して送信失敗として数える（IPFIX の連番は進む）。Template を含む Message は破棄しない。`-r` のファイル入力では破棄せず空きを待つ。終了時は残りをレートどおりに送る。待ち行列に入れた後の送信エラーはログのみ（最初の 1 回） | 済 |
 | G12 | `options` / `optionsTemplate*` | softflowd 固定の Options のみ | 未 |
 | G13 | `fileWriter`（RFC 5655） | `deviation` で除外中 | 対象外 |
 | G14 | `transportLayerSecurity` | 後回し（4 章 TLS/DTLS、WP11） | 後回し |

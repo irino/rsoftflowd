@@ -2,6 +2,7 @@
 // Copyright 2002 Damien Miller <djm@mindrot.org>
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
+use crate::exporter::pacer::Pacer;
 use crate::exporter::zmq_pub::ZmqPublisher;
 use crate::exporter::{Destination, ExportSocket, NetflowTarget};
 use crate::opts::RsoftflowdArgs;
@@ -77,6 +78,16 @@ pub fn setup_export_targets(
                             if let Some(size) = args.send_buffer_size {
                                 set_send_buffer(&socket, size as usize, addr_str);
                             }
+                            // A capture file can wait for the rate, a live capture
+                            // cannot.
+                            let socket = match args.rate_limit {
+                                Some(rate) => ExportSocket::Paced(Pacer::new(
+                                    socket,
+                                    rate,
+                                    args.pcap_file.is_some(),
+                                )),
+                                None => socket,
+                            };
                             targets.destinations.push(Destination {
                                 socket,
                                 arg: addr_str.to_string(),
@@ -99,7 +110,7 @@ fn set_send_buffer(socket: &ExportSocket, size: usize, collector: &str) {
     let result = match socket {
         ExportSocket::Udp(socket) => SockRef::from(socket).set_send_buffer_size(size),
         ExportSocket::Tcp(socket) => SockRef::from(socket).set_send_buffer_size(size),
-        ExportSocket::Zmq(_) => return,
+        ExportSocket::Zmq(_) | ExportSocket::Paced(_) => return,
     };
     if let Err(e) = result {
         log::warn!("Cannot set the send buffer of {collector} to {size} bytes: {e}");
