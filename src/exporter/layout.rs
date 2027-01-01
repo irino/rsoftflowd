@@ -855,6 +855,8 @@ impl LayoutEncoder {
             let mut last_variant: Option<usize> = None;
             let mut set_start = 0;
             let mut records_in_message = 0;
+            // The records of the last Set: its header is taken out again when none fits.
+            let mut records_in_set = 0;
 
             while j + i < flows.len() {
                 let flow = flows[j + i];
@@ -878,6 +880,7 @@ impl LayoutEncoder {
                     packet.extend_from_slice(&template_id.to_be_bytes());
                     packet.extend_from_slice(&0u16.to_be_bytes());
                     last_variant = Some(variant);
+                    records_in_set = 0;
                 }
 
                 if packet.len() + record.len() + 3 > max_payload {
@@ -885,7 +888,13 @@ impl LayoutEncoder {
                 }
                 packet.extend_from_slice(&record);
                 records_in_message += count;
+                records_in_set += count;
                 i += 1;
+            }
+            // A Set Header without records is not sent (RFC 7011 section 3.3).
+            if last_variant.is_some() && records_in_set == 0 {
+                packet.truncate(set_start);
+                last_variant = None;
             }
 
             if i == 0 {
@@ -2376,6 +2385,50 @@ mod tests {
                 assert!(layout.icmp_type_code_as_destination_transport_port);
                 assert_eq!(encoder.record_mode, RecordMode::Single);
                 assert_eq!(encoder.orientation, Orientation::LowerSide);
+            }
+        }
+    }
+
+    #[test]
+    fn a_message_of_templates_alone_has_no_empty_data_set() {
+        use crate::cache::layout::compile::TableMode;
+        use crate::expire::ExpireMode;
+
+        let field = |name: &str, ie: &str| FieldSpec {
+            name: name.to_string(),
+            ie_name: Some(ie.to_string()),
+            ..Default::default()
+        };
+        let layout = compile(
+            &[
+                field("s", "sourceIPv4Address"),
+                field("o", "octetDeltaCount"),
+            ],
+            TableMode::Uni,
+        )
+        .unwrap();
+        let encoder = LayoutEncoder::new(&layout, TemplateIds::consecutive(256), 10, true).unwrap();
+        let mut table = LayoutFlowTable::new(&layout);
+        let mut param = FlowTrackParameters {
+            max_flows: 10,
+            ..Default::default()
+        };
+        table.process(&ParsedPacket::default(), 100, &param);
+        let flows = table.scan(ExpireMode::All, 0, &param);
+        let refs: Vec<&LayoutFlow> = flows.iter().collect();
+        // Room for some of the Template Sets and not for the record after them.
+        for max_payload in 100..400 {
+            let mut clock = LayoutClock::new();
+            let (messages, _) =
+                encoder.build_packets(&refs, &mut param, &mut clock, max_payload, false, &mut 1);
+            for message in &messages {
+                let mut at = 16;
+                while at + 4 <= message.bytes.len() {
+                    let length = usize::from(be16(&message.bytes, at + 2));
+                    assert!(length > 4, "{max_payload}: {:02x?}", message.bytes);
+                    at += length;
+                }
+                assert_eq!(at, message.bytes.len(), "{max_payload}");
             }
         }
     }
