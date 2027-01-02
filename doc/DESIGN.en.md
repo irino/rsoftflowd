@@ -799,8 +799,23 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **WP10b `[x]`**: `immediateCache`: one record per packet, exported at the next scan. It needs a `cacheLayout`, which cannot have `isFlowKey` or Reverse IEs; `maxFlows` and `-t` are not used.
 - **WP10b2 `[x]`**: the rest of the PSAMP Packet Report (RFC 5476): packet sections, `digestOutput` of `filterHash`, `selectionSequenceId` and Report Interpretation, then the replacement of `-v psamp`.
 - **WP10c `[x]`**: `permanentCache`. Every `exportInterval` (60 s by default) the flows with packets since their last record are exported and their delta counters start at 0 again. `flowStart*` stays that of the flow, `flowEndReason` is 2 (active timeout). It needs a `cacheLayout`, and `flowLookup: hash` does not expire on a slot collision. A flow whose counter is full is reported at once and stays. At the end and with `expire-all` all flows are exported and removed.
-- Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
+- **Remaining ExportingProcess items**: `optionsTemplate*` and the other `optionsType`s (G12), the Selector statistics in the statistics text (D5). `fallback`, `sendBufferSize`, `maxPacketSize` and `rateLimit` are done.
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
+
+#### Design proposal of `collectingProcess` (WP10, H1)
+
+`--collector` is the mode that prints what it receives; `-R` makes the received packets the input of the metering.
+
+| Step | Content | Status |
+|---|---|---|
+| H1-1 | `rsoftflowd --collector --config FILE` (and `rsoftflowd_collector`) reads `localPort`, `localIPAddress` and `receiveBufferSize` of the `udpCollector`s (several). The `udpCollector` of `-R` gets `localIPAddress` (one) | Todo |
+| H1-2 | `templateLifeTime`, `optionsTemplateLifeTime` (default 1800 s), `templateLifePacket`, `optionsTemplateLifePacket`, for `--collector` and `-R` | Todo |
+| H1-3 | `tcpCollector` (Templates per connection, Template Withdrawals are handled) | Todo |
+
+- The configuration file of `--collector` has `collectingProcess` only; `observationPoint` and the like are errors. It overrides `-p` / `-b` with a warning; `-t` and `--log-sequence-gaps` are given on the command line.
+- Without `localIPAddress` it listens on all addresses (IPv4 and IPv6). The default of `--collector` on the command line (127.0.0.1) does not change.
+- A `collectingProcess` of `--config` without `--collector` is the input of `-R` as before.
+- Not covered: `sctpCollector` and `transportLayerSecurity` (WP11), `fileReader`, the `exportingProcess` of a `collectingProcess` (relay).
 
 #### The rest of the PSAMP Packet Report (WP10b2)
 

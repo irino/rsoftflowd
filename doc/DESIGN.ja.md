@@ -855,8 +855,23 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **WP10b `[x]`**: `immediateCache`。パケットごとに 1 レコードを作り、次の走査で出力する。`cacheLayout` は必須で、`isFlowKey` と Reverse IE は指定できない。`maxFlows` と `-t` は使わない。統計の `Flows` はパケットのレコード数。
 - **WP10b2 `[x]`**: PSAMP Packet Report として残る項目（RFC 5476）: `dataLinkFrameSize` / `dataLinkFrameSection` / `ip*PacketSection`、`filterHash` の `digestOutput`、`selectionSequenceId` と Report Interpretation。`-v psamp` の置換はその後。
 - **WP10c `[x]`**: `permanentCache`。`exportInterval`（省略時 60 秒）ごとに、前回以降にパケットがあるフローを出力し、delta カウンタを 0 に戻す。`flowStart*` はフローの開始のまま、`flowEndReason` は 2（active timeout）。`cacheLayout` は必須で、`flowLookup: hash` はスロット衝突による期限切れをしない。カウンタが上限に達したフローは、削除せずにその時点で出力する。終了時と `expire-all` では全フローを出力して削除する。
-- **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
+- **ExportingProcess 残り**: `optionsTemplate*` と他の `optionsType`（G12）、画面の統計への Selector 統計の表示（D5）。`fallback`、`sendBufferSize`、`maxPacketSize`、`rateLimit` は実装済み。
 - **`collectingProcess` マッピング（H1）**: `rsoftflowd.yang` の `deviation "/ipfix:ipfix/ipfix:collectingProcess"` を外し、`--collector` および `-R` の受信待受設定（アドレス・ポート・プロトコル・Observation Domain / Template 管理）を YANG 設定 `collectingProcess` に対応させる。
+
+#### `collectingProcess`（WP10、H1）の設計案
+
+`--collector` は受信した内容を表示するモード、`-R` は受信したパケットを計測の入力にする機能。
+
+| 段階 | 内容 | 状態 |
+|---|---|---|
+| H1-1 | `rsoftflowd --collector --config FILE`（`rsoftflowd_collector` も同じ）で `udpCollector`（複数可）の `localPort`、`localIPAddress`、`receiveBufferSize` を読む。`-R` の `udpCollector` は `localIPAddress` に対応（1 個） | 未 |
+| H1-2 | `templateLifeTime`、`optionsTemplateLifeTime`（既定 1800 秒）、`templateLifePacket`、`optionsTemplateLifePacket`。`--collector` と `-R` の両方 | 未 |
+| H1-3 | `tcpCollector`（Template は接続ごと、Template Withdrawal を処理する） | 未 |
+
+- `--collector` の設定ファイルは `collectingProcess` だけを読み、`observationPoint` などがあればエラー。`-p` / `-b` は警告を出して設定を優先し、`-t` と `--log-sequence-gaps` はコマンドラインで指定する。
+- `localIPAddress` がなければ、すべてのアドレス（IPv4 と IPv6）で待ち受ける。コマンドラインの `--collector` の既定（127.0.0.1）は変えない。
+- `--collector` なしの `--config` の `collectingProcess` は、これまでどおり `-R` の入力。
+- 対象外: `sctpCollector` と `transportLayerSecurity`（WP11）、`fileReader`、`collectingProcess` の `exportingProcess`（中継）。
 
 #### PSAMP Packet Report の残り（WP10b2）
 
