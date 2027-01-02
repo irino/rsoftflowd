@@ -826,8 +826,25 @@ Design:
   - `dataLinkFrameSize` is the length of the received frame.
 - **`selectionSequenceId`**: numbered from 1 for each (ObservationPoint, SelectionProcess) in the order of the configuration. Exported only if the `cacheLayout` has it. A Packet Report without it does not meet PSAMP, which is warned at startup (it is not added, so that the Template is not changed implicitly).
 - **`digestHashValue`**: the values of the `filterHash` Selectors with `digestOutput`, in the order of the Selectors, go into the `digestHashValue` fields in the order of the `cacheLayout`. It is a configuration error if a SelectionProcess of the Cache does not have as many digests as the Layout has fields (6.4.1 MUST), or feeds a Cache other than an `immediateCache`.
-- **Report Interpretation** (10b2-3): Options Templates of the ExportingProcess, sent before the first Packet Report and with the Template refresh. Statistics periodically.
-- **`-v psamp`**: stays as it is for compatibility with C (not replaced).
+- **Report Interpretation** (10b2-3): the next section.
+- **`-v psamp`**: kept as it is for the compatibility with the C version (not replaced).
+
+#### Report Interpretation (10b2-3, RFC 5476 section 6.5)
+
+- **For**: the IPFIX Exporting Processes of an `immediateCache` with `selectionSequenceId`. Nothing with NetFlow v9 / v5 / v1 / ntopng.
+- **Options Template IDs**: from 257 (256 is the present option record of softflowd, data start at 512).
+- **Sending**: without any `options` setting. The `optionsType`s `selectionSequence`, `selectionStatistics` and `accuracy` are supported, the others are errors.
+  - The Selection Sequence and Selector Reports go with the Templates (before the first Packet Report and at the refresh). With an `optionsTimeout` (milliseconds, default 0) other than 0 they are also sent at that interval.
+  - The Statistics are sent at the `optionsTimeout` interval (default 30000, the value of the examples of RFC 6728) and at the end, also when no packet is selected. The periodic export is a MUST (section 6.5.3), so 0 is an error (the "on change" of RFC 6728 is not supported).
+- **Observation Point**: `observationPointId` (138), from 1 in the order of the `observationPoint`s. `ingressInterface` is 0 for all of several `offlineFile`s.
+- **`selectorId`**: from 1 in the order of the (selectionProcess, selector) of the configuration. The same ID at all Observation Points; the statistics are those of each Selection Sequence.
+- **Selectors**: `selectorAlgorithm` is 1 count-based, 2 time-based, 3 n-out-of-N, 4 uniform, 5 `filterMatch`, 6 BOB.
+  - No value stands for `selectAll`: it is reported as count-based with `samplingPacketInterval` 1 and `samplingPacketSpace` 0.
+  - `filterMatch` is reported with the IE of the configuration and its value in the type of that IE.
+  - The selected ranges of `filterHash` are limited to 32 bits and overlapping and adjacent ones are merged (16 at most after that). `hashInitialiserValue` is not sent (optional; section 6.2 on security).
+- **Statistics**: `selectorIdTotalPktsObserved` (318), then `selectorIdTotalPktsSelected` (319) in the order of the Selectors. Names as in errata 3826 / 3827.
+- **Accuracy**: only when `accuracy` is configured (the opening of section 6.5 says MUST, section 6.5.4 SHOULD). For each `observationTime*` of the `cacheLayout`, `informationElementId` as the scope and `absoluteError` in the unit of the IE (seconds 1, milliseconds 1, microseconds 2, nanoseconds 1000). It is the resolution of the capture time (microseconds) and of the encoding, not the accuracy of the clock.
+- **Not done**: a destination that `fallback` adds may not get the Report Interpretation until the next Template refresh.
 
 #### `exportMode` `fallback` (G5) and the differences from RFC 6728
 

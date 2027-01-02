@@ -882,8 +882,25 @@ RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
   - `dataLinkFrameSize` は受信したフレームの長さ。
 - **`selectionSequenceId`**: (観測点, SelectionProcess) ごとに、設定の順に 1 から割り当てる。`cacheLayout` に指定した場合だけ出力する。指定がない Packet Report は PSAMP の要件を満たさないので、起動時に警告する（Template を暗黙に変えないため、自動追加はしない）。
 - **`digestHashValue`**: `digestOutput` が true の `filterHash` の値を、Selector の順に `cacheLayout` の `digestHashValue` の順へ入れる。Cache に入力する全 SelectionProcess の digest の数と、`digestHashValue` の数が一致しなければ設定エラー（6.4.1 MUST）。`immediateCache` 以外への入力も設定エラー。
-- **Report Interpretation**（10b2-3）: ExportingProcess の Options Template として、最初の Packet Report より前と Template の再送時に送る。Statistics は定期的に送る。
+- **Report Interpretation**（10b2-3）: 次の節。
 - **`-v psamp`**: C 版互換のため、現状のまま残す（置換しない）。
+
+#### Report Interpretation（10b2-3、RFC 5476 6.5 節）
+
+- **対象**: `selectionSequenceId` を持つ `immediateCache` の、IPFIX の Exporting Process。NetFlow v9 / v5 / v1 / ntopng では出力しない。
+- **Options Template ID**: 257 から（256 は既存の softflowd の Options、データは 512 から）。
+- **送信**: `options` の設定がなくても自動で送る。`optionsType` は `selectionSequence`、`selectionStatistics`、`accuracy` に対応し、他はエラー。
+  - Selection Sequence と Selector の Report は、Template と一緒に送る（最初の Packet Report より前と再送時）。`optionsTimeout`（ミリ秒、既定 0）が 0 でなければ、その間隔でも送る。
+  - Statistics は `optionsTimeout` の間隔（既定 30000。RFC 6728 の設定例の値）と終了時に送る。パケットが選ばれなくても送る。定期送信が MUST（6.5.3 節）なので 0 はエラー（RFC 6728 の「変化時に送る」には対応しない）。
+- **観測点**: `observationPointId`（138）。`observationPoint` の設定順に 1 から。`ingressInterface` は複数の `offlineFile` がすべて 0 になるので使わない。
+- **`selectorId`**: 設定の (selectionProcess, selector) の順に 1 から。観測点が違っても同じ ID で、統計は Selection Sequence ごと。
+- **Selector**: `selectorAlgorithm` は count-based 1、time-based 2、n-out-of-N 3、uniform 4、`filterMatch` 5、BOB 6。
+  - `selectAll` に当たる値はないので、count-based の `samplingPacketInterval` 1、`samplingPacketSpace` 0 として通知する。
+  - `filterMatch` は、設定の IE と値をその IE の型で出力する。
+  - `filterHash` の選択範囲は 32 bit に収め、重なりと隣接を併合する（併合後 16 個まで）。`hashInitialiserValue` は送らない（任意項目。6.2 節の安全性）。
+- **Statistics**: `selectorIdTotalPktsObserved`（318）と、Selector の順の `selectorIdTotalPktsSelected`（319）。IE 名は errata 3826 / 3827 による。
+- **Accuracy**: `accuracy` を設定した場合だけ送る（6.5 節冒頭は MUST、6.5.4 節は SHOULD）。`cacheLayout` の `observationTime*` ごとに `informationElementId` を scope、`absoluteError` をその IE の単位で出力する（秒 1、ミリ秒 1、マイクロ秒 2、ナノ秒 1000）。値は取り込み時刻の分解能（マイクロ秒）と符号化の誤差で、時計の精度は含まない。
+- **未対応**: `fallback` で追加した宛先には、次の Template 再送まで Report Interpretation が届かないことがある。
 
 #### `exportMode` `fallback`（G5）と RFC 6728 との差分
 
