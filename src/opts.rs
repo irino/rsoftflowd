@@ -34,6 +34,32 @@ pub struct InputOptions {
     pub capture_length: Option<u32>,
 }
 
+/// The interval of the statistics when the configuration has no `optionsTimeout`, in
+/// milliseconds (that of the examples of RFC 6728).
+const STATISTICS_INTERVAL_MS: u32 = 30_000;
+
+/// The `options` of an Exporting Process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReportOptions {
+    /// The interval of the Selection Sequence and Selector Reports in milliseconds; 0: they
+    /// go with the Templates only.
+    pub sequence_ms: u32,
+    /// The interval of the Selection Sequence Statistics in milliseconds, which is not 0.
+    pub statistics_ms: u32,
+    /// The configuration file has `options`.
+    pub configured: bool,
+}
+
+impl Default for ReportOptions {
+    fn default() -> Self {
+        ReportOptions {
+            sequence_ms: 0,
+            statistics_ms: STATISTICS_INTERVAL_MS,
+            configured: false,
+        }
+    }
+}
+
 /// Traffic flow monitoring daemon rewritten in Rust.
 ///
 /// softflowd is a flow-based network traffic monitor. It listens on a network
@@ -61,6 +87,10 @@ pub struct RsoftflowdArgs {
     /// The options of the second and later Exporting Processes of the configuration file.
     #[arg(skip)]
     pub more_exporters: Vec<RsoftflowdArgs>,
+
+    /// The `options` of the Exporting Process of the configuration file.
+    #[arg(skip)]
+    pub report_options: ReportOptions,
 
     /// The options of the second and later Caches of the configuration file.
     #[arg(skip)]

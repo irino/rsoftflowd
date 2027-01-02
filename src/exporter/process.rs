@@ -13,7 +13,8 @@ use crate::cache::layout::table::LayoutFlow;
 use crate::cache::run::LayoutRunEncoder;
 use crate::common::FlowTrackParameters;
 use crate::exporter::export_common::{netflow9_load_sequence, netflow9_store_sequence};
-use crate::exporter::layout::{LayoutClock, send_layout_flows};
+use crate::exporter::layout::{LayoutClock, send_layout_flows, send_layout_reports};
+use crate::exporter::report::SequenceCounters;
 use crate::exporter::{NetflowTarget, swap_packets_sent};
 use std::net::SocketAddr;
 
@@ -182,6 +183,49 @@ impl Fanout {
                     &process.targets,
                     &[],
                     param,
+                );
+                process.state.swap(param);
+                result = result.min(sent);
+            }
+        }
+        if self.first.is_some() {
+            self.sum(param);
+        }
+        result
+    }
+
+    /// Sends the periodic PSAMP Reports of every Exporting Process that has them (see
+    /// `send_layout_reports()`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_reports(
+        &mut self,
+        encoder: &LayoutRunEncoder,
+        clock: &mut LayoutClock,
+        targets: &NetflowTarget,
+        counters: &dyn Fn() -> Vec<SequenceCounters>,
+        force: bool,
+        param: &mut FlowTrackParameters,
+    ) -> i32 {
+        let mut result = 0;
+        if let LayoutRunEncoder::Template(encoder) = encoder {
+            if let Some(first) = &mut self.first {
+                first.swap(param);
+            }
+            result = send_layout_reports(encoder, counters, force, targets, param, clock);
+            if let Some(first) = &mut self.first {
+                first.swap(param);
+            }
+        }
+        for process in &mut self.others {
+            if let LayoutRunEncoder::Template(encoder) = &process.encoder {
+                process.state.swap(param);
+                let sent = send_layout_reports(
+                    encoder,
+                    counters,
+                    force,
+                    &process.targets,
+                    param,
+                    &mut process.clock,
                 );
                 process.state.swap(param);
                 result = result.min(sent);

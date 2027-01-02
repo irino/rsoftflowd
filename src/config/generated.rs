@@ -2040,6 +2040,10 @@ pub struct IpfixExportingProcess {
     /// List of export destinations.
     #[serde(rename = "destination", default, skip_serializing_if = "Vec::is_empty")]
     pub destination: Vec<IpfixExportingProcessDestination>,
+    /// List of options reported by the Exporting
+    /// Process.
+    #[serde(rename = "options", default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<IpfixExportingProcessOptions>,
     /// If true, what a Cache holds together (an IPv4 address in an
     /// IPv6 address Information Element, the type and the code of ICMP
     /// in destinationTransportPort) is exported in the Information
@@ -2115,6 +2119,14 @@ impl rt::Validate for IpfixExportingProcess {
                 &rt::item_path(path, "destination", v.item_label(), i),
                 errors,
             );
+        }
+        rt::check_unique(
+            errors,
+            &rt::join(path, "options"),
+            self.options.iter().map(|i| i.item_label()),
+        );
+        for (i, v) in self.options.iter().enumerate() {
+            v.validate_into(&rt::item_path(path, "options", v.item_label(), i), errors);
         }
     }
 }
@@ -2595,6 +2607,57 @@ impl rt::Validate for IpfixExportingProcessDestinationTcpExporter {
     }
 }
 
+/// List of options reported by the Exporting
+/// Process.
+/// YANG list key: name
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpfixExportingProcessOptions {
+    /// Key of this list.
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Type of the exported options data.
+    #[serde(rename = "optionsType", skip_serializing_if = "Option::is_none")]
+    pub options_type: Option<String>,
+    /// Time interval for periodic export of the options
+    /// data.  If set to zero, the export is triggered when the
+    /// options data has changed.
+    /// If not configured by the user, this parameter is set by the
+    /// Monitoring Device.
+    #[serde(rename = "optionsTimeout", skip_serializing_if = "Option::is_none")]
+    pub options_timeout: Option<u32>,
+}
+
+impl rt::Validate for IpfixExportingProcessOptions {
+    fn item_label(&self) -> Option<String> {
+        self.name.as_ref().map(|v| rt::key_part("name", v))
+    }
+
+    fn validate_into(&self, path: &str, errors: &mut Vec<rt::ValidationError>) {
+        if self.name.is_none() {
+            rt::missing(errors, &rt::join(path, "name"));
+        }
+        if let Some(v) = &self.name {
+            let leaf_path = rt::join(path, "name");
+            rt::check_length(
+                errors,
+                &leaf_path,
+                v.chars().count(),
+                &[(1, 18446744073709551615)],
+                "1..max",
+            );
+            rt::check_patterns(errors, &leaf_path, v, &[(r"\S(.*\S)?", false)]);
+        }
+        if self.options_type.is_none() {
+            rt::missing(errors, &rt::join(path, "optionsType"));
+        }
+        if let Some(v) = &self.options_type {
+            let leaf_path = rt::join(path, "optionsType");
+            rt::check_identity(errors, &leaf_path, v, r"ietf-ipfix-psamp", IDENTITIES_3);
+        }
+    }
+}
+
 /// XSD patterns used by the generated checks (for tests).
 #[allow(dead_code)]
 pub const PATTERNS: &[&str] = &[r"\S(.*\S)?", r"\S+"];
@@ -2611,4 +2674,17 @@ const IDENTITIES_2: &[(&str, &str)] = &[
     (r"ietf-ipfix-psamp", r"fallback"),
     (r"ietf-ipfix-psamp", r"loadBalancing"),
     (r"ietf-ipfix-psamp", r"parallel"),
+];
+/// Identities derived from the base of an identityref type,
+/// as (module, name) pairs.
+const IDENTITIES_3: &[(&str, &str)] = &[
+    (r"ietf-ipfix-psamp", r"accuracy"),
+    (r"ietf-ipfix-psamp", r"exportingReliability"),
+    (r"ietf-ipfix-psamp", r"extendedTypeInformation"),
+    (r"ietf-ipfix-psamp", r"flowKeys"),
+    (r"ietf-ipfix-psamp", r"meteringReliability"),
+    (r"ietf-ipfix-psamp", r"meteringStatistics"),
+    (r"ietf-ipfix-psamp", r"reducingRedundancy"),
+    (r"ietf-ipfix-psamp", r"selectionSequence"),
+    (r"ietf-ipfix-psamp", r"selectionStatistics"),
 ];

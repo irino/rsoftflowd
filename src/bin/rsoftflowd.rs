@@ -3,7 +3,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 #![forbid(unsafe_code)]
-use rsoftflowd::exporter::report::{Report, Sequence};
+use rsoftflowd::exporter::report::{Report, ReportOptions, Sequence, SequenceCounters};
 use rsoftflowd::flow::flow_table_report;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -241,11 +241,26 @@ struct PointSelection {
 }
 
 /// Gives every Cache of Packet Reports its Report Interpretation (RFC 5476 section 6.5).
-fn set_reports(caches: &mut [Metering], units: &[(usize, u32)], layouts: &[Option<Layout>]) {
+fn set_reports(
+    caches: &mut [Metering],
+    units: &[(usize, u32)],
+    layouts: &[Option<Layout>],
+    cache_args: &[&RsoftflowdArgs],
+) {
     for (cache, &(index, _)) in caches.iter_mut().zip(units) {
         let layout = layouts.get(index).and_then(Option::as_ref);
+        let of_cache = cache_args[index];
+        let options: Vec<ReportOptions> = std::iter::once(of_cache)
+            .chain(&of_cache.more_exporters)
+            .map(|exporter| exporter.report_options)
+            .collect();
         // Only the records with a selectionSequenceId are Packet Reports.
         if !layout.is_some_and(|l| l.immediate && l.fields.iter().any(|f| f.ie.id == 301)) {
+            if options.iter().any(|o| o.configured) {
+                log::warn!(
+                    "The options of the Exporting Process are not used: its Cache is not an immediateCache with selectionSequenceId"
+                );
+            }
             continue;
         }
         let sequences: Vec<Sequence> = cache
@@ -260,14 +275,44 @@ fn set_reports(caches: &mut [Metering], units: &[(usize, u32)], layouts: &[Optio
                 })
             })
             .collect();
-        match Report::new(&sequences) {
-            Ok(report) => cache.run.set_report(&report),
+        match options
+            .into_iter()
+            .map(|options| Report::new(&sequences, options))
+            .collect()
+        {
+            Ok(reports) => cache.run.set_reports(reports),
             Err(e) => {
                 eprintln!("rsoftflowd: cannot use the configuration file: {e}");
                 std::process::exit(1);
             }
         }
     }
+}
+
+/// Sends the periodic PSAMP Reports of a Cache that are due, and with `force` the statistics.
+fn send_reports(cache: &mut Metering, force: bool) {
+    let Metering {
+        run,
+        param,
+        targets,
+        selection,
+        ..
+    } = cache;
+    let counters = || {
+        selection
+            .iter()
+            .flat_map(|selection| &selection.processes)
+            .map(|process| {
+                let (observed, selected) = process.counters();
+                SequenceCounters {
+                    id: process.sequence_id,
+                    observed,
+                    selected,
+                }
+            })
+            .collect()
+    };
+    run.send_reports(&counters, force, targets, param);
 }
 
 /// Gives a packet of the Observation Point `point` to every Cache that it feeds, once for
@@ -869,6 +914,7 @@ fn run_main_loop(
             } else {
                 run.send_idle_template(targets, param);
             }
+            send_reports(cache, false);
         }
 
         // Small sleep to yield CPU in live mode, unless we processed packets
@@ -890,6 +936,7 @@ fn run_main_loop(
                 log::warn!("Shutting down on user request");
                 for c in &mut caches {
                     c.run.expire(ExpireMode::All, &c.targets, &mut c.param);
+                    send_reports(c, true);
                 }
             }
             // -M: everything that was handed over is sent before the counters are read.
@@ -1430,7 +1477,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     for cache in &mut caches {
         cache.param.system_boot_time = started;
     }
-    set_reports(&mut caches, &units, &layouts);
+    set_reports(&mut caches, &units, &layouts, &cache_args);
     // The threads are started here, after the fork of the daemonization.  With -M the export
     // thread takes the sockets (PSAMP sends from the packet path, so it has none).  -M is
     // refused with a cacheLayout, so that there is one Cache.

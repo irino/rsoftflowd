@@ -26,6 +26,7 @@ use crate::exporter::export_common::{
     ipfix_get_max_l4_payload_size, ipfix_idle_templates, template_initial_count,
     template_refresh_packets, template_refresh_seconds, template_resend_generation,
 };
+use crate::exporter::report::SequenceCounters;
 
 /// The first Template ID that a Layout can have (RFC 7011: 256 and up are Data Sets).
 pub const FIRST_TEMPLATE_ID: u16 = 256;
@@ -1042,6 +1043,9 @@ pub struct LayoutClock {
     resend_seen: u64,
     /// The settings of an Exporting Process; `None` for those of the command line.
     settings: Option<TemplateSettings>,
+    /// When the periodic PSAMP Reports were sent last (or their intervals started).
+    definitions_at: Option<std::time::Instant>,
+    statistics_at: Option<std::time::Instant>,
 }
 
 /// When an Exporting Process sends its Template again.
@@ -1064,6 +1068,8 @@ impl LayoutClock {
             sent_at: None,
             resend_seen: template_resend_generation(),
             settings: None,
+            definitions_at: None,
+            statistics_at: None,
         }
     }
 
@@ -1148,8 +1154,22 @@ pub fn send_layout_flows(
         &mut sequence,
     );
     crate::exporter::export_common::netflow9_store_sequence(sequence);
-    let mut sent: u32 = 0;
-    let version = encoder.version;
+    let sent = send_messages(encoder.version, messages, target, param);
+    if sent >= 0 {
+        param.flows_exported += exported as u64;
+        param.packets_sent += sent as u64;
+    }
+    sent
+}
+
+/// Sends the messages.  Returns how many, or -1 when one could not be sent.
+fn send_messages(
+    version: u16,
+    messages: Vec<Message>,
+    target: &NetflowTarget,
+    param: &mut FlowTrackParameters,
+) -> i32 {
+    let mut sent = 0;
     for message in messages {
         log::debug!("Sending flow packet len = {}", message.bytes.len());
         let message_records = message.data_records - message.option_data_records;
@@ -1173,9 +1193,86 @@ pub fn send_layout_flows(
         }
         sent += 1;
     }
-    param.flows_exported += exported as u64;
-    param.packets_sent += u64::from(sent);
-    sent as i32
+    sent
+}
+
+/// Whether an interval of `ms` milliseconds (0: never) has passed since `at`, which is then
+/// set to now.  The first call starts the interval.
+fn interval_passed(at: &mut Option<std::time::Instant>, ms: u32) -> bool {
+    if ms == 0 {
+        return false;
+    }
+    let now = std::time::Instant::now();
+    let passed = at.is_some_and(|at| now - at >= std::time::Duration::from_millis(ms.into()));
+    if passed || at.is_none() {
+        *at = Some(now);
+    }
+    passed
+}
+
+/// Sends the periodic PSAMP Reports when their intervals have passed, and the statistics
+/// also with `force`.  `counters` is called only when the statistics are sent.  Returns the
+/// number of messages sent, or -1 when one could not be sent.
+pub fn send_layout_reports(
+    encoder: &LayoutEncoder,
+    counters: &dyn Fn() -> Vec<SequenceCounters>,
+    force: bool,
+    target: &NetflowTarget,
+    param: &mut FlowTrackParameters,
+    clock: &mut LayoutClock,
+) -> i32 {
+    let Some(report) = &encoder.report else {
+        return 0;
+    };
+    let definitions = interval_passed(&mut clock.definitions_at, report.options.sequence_ms);
+    let statistics = interval_passed(&mut clock.statistics_at, report.options.statistics_ms);
+    let mut sets = Vec::new();
+    if definitions {
+        sets.extend_from_slice(report.definitions());
+    }
+    if statistics || force {
+        sets.extend(counters().iter().filter_map(|c| report.statistics_set(c)));
+    }
+    if sets.is_empty() {
+        return 0;
+    }
+    let max_payload = encoder
+        .max_payload
+        .unwrap_or_else(ipfix_get_max_l4_payload_size);
+    let to_every = target.is_loadbalance && target.destinations.len() > 1;
+    // The Templates are sent first when they are due (the sequence number of NetFlow v9 is
+    // not used: the Reports are IPFIX).
+    let (mut messages, _) = encoder.build_packets(&[], param, clock, max_payload, to_every, &mut 0);
+    let mut packet = Vec::new();
+    let mut records = 0;
+    let mut sets = sets.into_iter().peekable();
+    while let Some(set) = sets.next() {
+        if records == 0 {
+            export_build_flow_header(&mut packet, encoder.version, param);
+        }
+        packet.extend_from_slice(&set);
+        records += 1;
+        if sets
+            .peek()
+            .is_none_or(|next| packet.len() + next.len() > max_payload)
+        {
+            encoder.close_message(&mut packet, 0, 0, param, &mut 0);
+            param.ipfix_data_records += records;
+            messages.push(Message {
+                bytes: std::mem::take(&mut packet),
+                to_every_destination: true,
+                data_records: records,
+                option_data_records: records,
+            });
+            clock.packet_done();
+            records = 0;
+        }
+    }
+    let sent = send_messages(encoder.version, messages, target, param);
+    if sent >= 0 {
+        param.packets_sent += sent as u64;
+    }
+    sent
 }
 
 fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usize>) -> Source {

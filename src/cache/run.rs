@@ -193,13 +193,38 @@ impl LayoutRun {
         }
     }
 
-    /// Sets the Report Interpretation of the Packet Reports, for every Exporting Process
-    /// with Templates.
-    pub fn set_report(&mut self, report: &crate::exporter::report::Report) {
-        for encoder in std::iter::once(&mut self.encoder).chain(self.fanout.encoders_mut()) {
-            if let LayoutRunEncoder::Template(encoder) = encoder {
-                encoder.report = Some(report.clone());
+    /// Sets the Report Interpretation of the Packet Reports of the Exporting Processes, in
+    /// their order.
+    pub fn set_reports(&mut self, reports: Vec<crate::exporter::report::Report>) {
+        let encoders = std::iter::once(&mut self.encoder).chain(self.fanout.encoders_mut());
+        for (encoder, report) in encoders.zip(reports) {
+            if let LayoutRunEncoder::Template(encoder) = encoder
+                && encoder.version == 10
+            {
+                encoder.report = Some(report);
             }
+        }
+    }
+
+    /// Sends the periodic PSAMP Reports that are due, and with `force` the statistics.
+    pub fn send_reports(
+        &mut self,
+        counters: &dyn Fn() -> Vec<crate::exporter::report::SequenceCounters>,
+        force: bool,
+        targets: &NetflowTarget,
+        param: &mut FlowTrackParameters,
+    ) {
+        if !self.discard
+            && self.fanout.send_reports(
+                &self.encoder,
+                &mut self.clock,
+                targets,
+                counters,
+                force,
+                param,
+            ) < 0
+        {
+            log::error!("Unable to send the PSAMP Reports");
         }
     }
 

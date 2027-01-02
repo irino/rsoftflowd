@@ -10,6 +10,7 @@ use super::generated::{
     Direction, Ipfix, IpfixCache, IpfixCacheFlowLookup, IpfixExportingProcess, IpfixObservationPoint,
 };
 use super::pipeline;
+use crate::exporter::report::ReportOptions;
 use crate::cache::layout::compile::{Layout, compile_cache};
 use crate::opts::{InputOptions, RsoftflowdArgs};
 use crate::wire::ip_udp_header_size;
@@ -487,6 +488,7 @@ fn apply_exporter(
     warnings: &mut Warnings,
     errors: &mut Vec<String>,
 ) {
+    apply_options(exporter, &mut args.report_options, errors);
     let mut destinations = Vec::new();
     for destination in &exporter.destination {
         macro_rules! take {
@@ -681,6 +683,42 @@ fn apply_exporter(
         }
         if args.fallback && args.netflow_version == "ntopng" {
             errors.push("exportingProcess: fallback is not supported with ntopng".to_string());
+        }
+    }
+}
+
+/// The `options` of an Exporting Process (RFC 6728 section 4.4.4): the PSAMP Reports.
+fn apply_options(
+    exporter: &IpfixExportingProcess,
+    report: &mut ReportOptions,
+    errors: &mut Vec<String>,
+) {
+    *report = ReportOptions::default();
+    let mut seen = Vec::new();
+    for options in &exporter.options {
+        report.configured = true;
+        let options_type = options.options_type.as_deref().unwrap_or_default();
+        let kind = options_type
+            .strip_prefix("ietf-ipfix-psamp:")
+            .unwrap_or(options_type);
+        if seen.contains(&kind) {
+            errors.push(format!(
+                "exportingProcess: optionsType \"{kind}\" is there twice"
+            ));
+        }
+        seen.push(kind);
+        match (kind, options.options_timeout) {
+            ("selectionSequence", timeout) => report.sequence_ms = timeout.unwrap_or(0),
+            ("selectionStatistics", Some(0)) => errors.push(
+                "exportingProcess: the selectionStatistics are sent periodically: optionsTimeout 0 is not supported"
+                    .to_string(),
+            ),
+            ("selectionStatistics", timeout) => {
+                report.statistics_ms = timeout.unwrap_or(report.statistics_ms);
+            }
+            _ => errors.push(format!(
+                "exportingProcess: optionsType \"{kind}\" is not supported"
+            )),
         }
     }
 }
@@ -1018,6 +1056,32 @@ mod tests {
         assert_eq!(path_splits(&config), [[true, true]]);
         assert!(pipeline::resolve(&config).unwrap().unused.is_empty());
         assert_eq!(check_layout(&config, &args), Ok(vec![]));
+    }
+
+    #[test]
+    fn the_options_of_an_exporting_process_set_the_intervals_of_the_reports() {
+        let of = |options: &str| {
+            let json = format!(r#"{{"name": "E", "options": [{options}]}}"#);
+            let exporter = serde_json::from_str(&json).unwrap();
+            let (mut report, mut errors) = (ReportOptions::default(), Vec::new());
+            apply_options(&exporter, &mut report, &mut errors);
+            (report, errors)
+        };
+        let (report, errors) = of(
+            r#"{"name": "a", "optionsType": "selectionSequence", "optionsTimeout": 5},
+               {"name": "b", "optionsType": "ietf-ipfix-psamp:selectionStatistics",
+                "optionsTimeout": 7}"#,
+        );
+        assert_eq!((report.sequence_ms, report.statistics_ms), (5, 7));
+        assert!(errors.is_empty(), "{errors:?}");
+        for refused in [
+            r#"{"name": "a", "optionsType": "selectionStatistics", "optionsTimeout": 0}"#,
+            r#"{"name": "a", "optionsType": "meteringStatistics"}"#,
+            r#"{"name": "a", "optionsType": "selectionSequence"},
+               {"name": "b", "optionsType": "selectionSequence"}"#,
+        ] {
+            assert_eq!(of(refused).1.len(), 1, "{refused}");
+        }
     }
 
     #[test]

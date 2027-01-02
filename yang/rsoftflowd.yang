@@ -19,6 +19,12 @@ module rsoftflowd {
      doc/deprecated/GOFLOWD-CACHE-LAYOUT-DESIGN.en.md, section 8, tells why each
      leaf of the Cache Layout is here.";
 
+  revision "2027-01-02" {
+    description
+      "The list options of the Exporting Process is supported for the
+       PSAMP Report Interpretation.";
+  }
+
   revision "2026-12-29" {
     description
       "Add the leaf counterWatermark of the Cache, and the UDP collector
@@ -302,10 +308,6 @@ module rsoftflowd {
     deviate not-supported;
   }
 
-  deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:options" {
-    description "No Options Template of the configuration.";
-    deviate not-supported;
-  }
   deviation "/ipfix:ipfix/ipfix:exportingProcess/ipfix:destination/"
           + "ipfix:DestinationParameters/ipfix:fileWriter" {
     description "No file as a destination.";

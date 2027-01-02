@@ -1619,6 +1619,17 @@ impl SelectionProcess {
             .map(|(id, entry)| (id, entry.selector.report()))
     }
 
+    /// The packets at the input of the first Selector, and those that each Selector selected.
+    pub fn counters(&self) -> (u64, Vec<u64>) {
+        let observed = self.selectors.first().map_or(0, |s| s.packets_observed);
+        let selected = self
+            .selectors
+            .iter()
+            .map(|s| s.packets_observed - s.packets_dropped)
+            .collect();
+        (observed, selected)
+    }
+
     /// Returns the name of the selection process.
     pub fn name(&self) -> &str {
         &self.name

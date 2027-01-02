@@ -204,13 +204,19 @@ fn the_selection_sequence_and_the_selectors_are_reported_before_the_packet_repor
     }
     // Selector 1 is BOB (6) of 8 octets from offset 0, which selects all its 32 bit output,
     // without digestOutput (false is 2).
-    let mut selector = vec![1, 2, 0, 40];
+    let mut selector = vec![1, 3, 0, 40];
     selector.extend_from_slice(&1u64.to_be_bytes());
     selector.extend_from_slice(&6u16.to_be_bytes());
     for value in [0, 8, 0, u32::MAX, 0, u32::MAX] {
         selector.extend_from_slice(&value.to_be_bytes());
     }
     selector.extend_from_slice(&[2, 0]);
+    // The statistics at the end: 2 packets observed, 2 selected.
+    let mut statistics = vec![1, 2, 0, 28];
+    for value in [1u64, 2, 2] {
+        statistics.extend_from_slice(&value.to_be_bytes());
+    }
+    assert!(contains(&messages, &statistics), "{messages:02x?}");
     let place = |record: &[u8]| messages.windows(record.len()).position(|w| w == record);
     // The Packet Report: Data Set 512 with the selectionSequenceId.
     let packet_report = place(&[2, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 1]);

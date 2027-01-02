@@ -6,6 +6,7 @@
 
 use crate::exporter::export_common::IPFIX_OPTION_TEMPLATE_SET_ID;
 use crate::exporter::layout::pad_and_close_set;
+pub use crate::opts::ReportOptions;
 use crate::selector::SelectorReport;
 
 /// The first Template ID of these Options Templates; 256 is that of the option record of
@@ -23,6 +24,19 @@ const SELECTOR_ALGORITHM: u16 = 304;
 const MAX_SELECTED_RANGES: usize = 16;
 const HASH_SELECTED_RANGE_MIN: u16 = 331;
 
+const PACKETS_OBSERVED: u16 = 318;
+const PACKETS_SELECTED: u16 = 319;
+
+/// The counters of a Selection Sequence (RFC 5476 section 6.5.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceCounters {
+    pub id: u64,
+    /// The packets at the input of the first Selector.
+    pub observed: u64,
+    /// The packets that each Selector selected.
+    pub selected: Vec<u64>,
+}
+
 /// A Selection Sequence of a Cache (RFC 5476 section 3.2.2).
 #[derive(Clone, Debug)]
 pub struct Sequence {
@@ -39,13 +53,17 @@ pub struct Report {
     templates: Vec<Vec<(u16, u16)>>,
     /// Data Sets with one record each.
     definitions: Vec<Vec<u8>>,
+    pub(crate) options: ReportOptions,
 }
 
 impl Report {
     /// The Selection Sequence Report Interpretation of each of `sequences` and the Selector
     /// Report Interpretation of each Selector that is in one.
-    pub fn new(sequences: &[Sequence]) -> Result<Self, String> {
-        let mut report = Report::default();
+    pub fn new(sequences: &[Sequence], options: ReportOptions) -> Result<Self, String> {
+        let mut report = Report {
+            options,
+            ..Report::default()
+        };
         let mut selectors = std::collections::BTreeMap::new();
         for sequence in sequences {
             let mut values = vec![
@@ -60,6 +78,14 @@ impl Report {
                 selectors.insert(*id, selector);
             }
             report.add_definition(&values)?;
+            // The Options Template of the statistics is sent with the others, before the
+            // first statistics.
+            let statistics = SequenceCounters {
+                id: sequence.id,
+                observed: 0,
+                selected: vec![0; sequence.selectors.len()],
+            };
+            report.data_set(&statistics_values(&statistics))?;
         }
         for (id, selector) in selectors {
             let ranges = selector
@@ -103,23 +129,30 @@ impl Report {
 
     /// A Data Set of one record, whose first field is the scope.
     fn data_set(&mut self, values: &[(u16, Vec<u8>)]) -> Result<Vec<u8>, String> {
-        let fields = values
-            .iter()
-            .map(|(ie, value)| (*ie, value.len() as u16))
-            .collect();
-        let mut set = self.template_id(fields)?.to_be_bytes().to_vec();
-        set.extend_from_slice(&[0, 0]);
-        for (_, value) in values {
-            set.extend_from_slice(value);
-        }
-        pad_and_close_set(&mut set, 0);
-        Ok(set)
+        let id = self.template_id(fields_of(values))?;
+        Ok(data_set_of(id, values))
     }
 
     fn add_definition(&mut self, values: &[(u16, Vec<u8>)]) -> Result<(), String> {
         let set = self.data_set(values)?;
         self.definitions.push(set);
         Ok(())
+    }
+
+    pub(crate) fn definitions(&self) -> &[Vec<u8>] {
+        &self.definitions
+    }
+
+    /// The Data Set of the statistics of a Selection Sequence that [`Report::new`] was given;
+    /// `None` for one that it was not.
+    pub(crate) fn statistics_set(&self, counters: &SequenceCounters) -> Option<Vec<u8>> {
+        let values = statistics_values(counters);
+        let fields: Vec<(u16, u16)> = fields_of(&values);
+        let at = self.templates.iter().position(|t| *t == fields)?;
+        Some(data_set_of(
+            FIRST_REPORT_TEMPLATE_ID + u16::try_from(at).ok()?,
+            &values,
+        ))
     }
 
     /// The Sets that go with the Templates: each with one record, and whether it is an Options
@@ -130,6 +163,40 @@ impl Report {
             .map(|(id, fields)| (options_template_set(id, fields), 1, false));
         templates.chain(self.definitions.iter().map(|set| (set.clone(), 1, true)))
     }
+}
+
+/// The IE and the length of each value.
+fn fields_of(values: &[(u16, Vec<u8>)]) -> Vec<(u16, u16)> {
+    values
+        .iter()
+        .map(|(ie, value)| (*ie, value.len() as u16))
+        .collect()
+}
+
+/// A Data Set of one record.
+fn data_set_of(template_id: u16, values: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    let mut set = template_id.to_be_bytes().to_vec();
+    set.extend_from_slice(&[0, 0]);
+    for (_, value) in values {
+        set.extend_from_slice(value);
+    }
+    pad_and_close_set(&mut set, 0);
+    set
+}
+
+fn statistics_values(counters: &SequenceCounters) -> Vec<(u16, Vec<u8>)> {
+    let number = |value: u64| value.to_be_bytes().to_vec();
+    let mut values = vec![
+        (SELECTION_SEQUENCE_ID, number(counters.id)),
+        (PACKETS_OBSERVED, number(counters.observed)),
+    ];
+    values.extend(
+        counters
+            .selected
+            .iter()
+            .map(|&selected| (PACKETS_SELECTED, number(selected))),
+    );
+    values
 }
 
 /// An Options Template Set with one record of one scope field (RFC 7011 section 3.4.2).
@@ -165,10 +232,20 @@ mod tests {
             observation_point,
             selectors: vec![(1, selector(1)), (2, selector(1))],
         };
-        let report = Report::new(&[sequence(7, 1), sequence(9, 2)]).unwrap();
+        let report =
+            Report::new(&[sequence(7, 1), sequence(9, 2)], ReportOptions::default()).unwrap();
         let sets: Vec<_> = report.sets().collect();
-        // One Template of the sequences, one of the selectors; 2 + 2 records.
-        assert_eq!(sets.len(), 6);
+        // The Templates of the sequences, the statistics and the selectors; 2 + 2 records.
+        assert_eq!(sets.len(), 7);
+        let statistics = report
+            .statistics_set(&SequenceCounters {
+                id: 9,
+                observed: 100,
+                selected: vec![10, 1],
+            })
+            .unwrap();
+        assert_eq!(statistics[..4], [1, 2, 0, 36]);
+        assert_eq!(statistics[28..36], 1u64.to_be_bytes());
         assert_eq!(
             sets[0].0,
             [
@@ -176,11 +253,11 @@ mod tests {
                 0, 0
             ]
         );
-        let record = &sets[2].0;
+        let record = &sets[3].0;
         assert_eq!(record[..4], [1, 1, 0, 36]);
         assert_eq!(record[4..12], 7u64.to_be_bytes());
         assert_eq!(record[12..20], 1u64.to_be_bytes());
         assert_eq!(record[28..36], 2u64.to_be_bytes());
-        assert!(!sets[1].2 && sets[2].2);
+        assert!(!sets[2].2 && sets[3].2);
     }
 }
