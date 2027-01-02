@@ -926,6 +926,17 @@ impl FilterHashSelector {
     }
 }
 
+impl FilterHashSelector {
+    /// The octets of the IP payload that go into the hash input.  A payload that ends early
+    /// gives what it has, maybe nothing: the Hash Function runs with the shorter input
+    /// (RFC 5476 section 6.5.2.6, and `ipPayloadSize` of RFC 6728).
+    fn hashed_payload<'a>(&self, payload: &'a [u8]) -> &'a [u8] {
+        let start = self.ip_payload_offset.min(payload.len());
+        let rest = &payload[start..];
+        &rest[..self.ip_payload_size.min(rest.len())]
+    }
+}
+
 impl Selector for FilterHashSelector {
     /// Selects packets based on the BOB hash function applied to packet fields
     /// according to RFC 5475 §6.2.4.1 (supporting both IPv4 and IPv6, VLAN tags, MPLS label stacks, and zero-allocation stack buffer).
@@ -1019,15 +1030,14 @@ impl Selector for FilterHashSelector {
             let flags_frag = &ip_packet[6..8];
             let src_ip = &ip_packet[12..16];
             let dst_ip = &ip_packet[16..20];
-            let payload_full = &ip_packet[ihl..];
-            if self.ip_payload_offset >= payload_full.len() {
-                return false;
-            }
-            let payload_start = &payload_full[self.ip_payload_offset..];
-            if payload_start.len() < self.ip_payload_size {
-                return false;
-            }
-            let payload = &payload_start[..self.ip_payload_size];
+            // The payload ends where the Total Length says, before any padding of the link
+            // layer.  0 is what a capture has before segmentation offload has set it.
+            let end = match usize::from(u16::from_be_bytes([ip_packet[2], ip_packet[3]])) {
+                0 => ip_packet.len(),
+                total if total < ihl => return false,
+                total => total.min(ip_packet.len()),
+            };
+            let payload = self.hashed_payload(&ip_packet[ihl..end]);
 
             let needed = 2 + 2 + 4 + 4 + payload.len();
             if needed > input.len() {
@@ -1068,15 +1078,13 @@ impl Selector for FilterHashSelector {
                 dst_addr[15],
             ];
 
-            let payload_full = &ip_packet[40..];
-            if self.ip_payload_offset >= payload_full.len() {
-                return false;
-            }
-            let payload_start = &payload_full[self.ip_payload_offset..];
-            if payload_start.len() < self.ip_payload_size {
-                return false;
-            }
-            let payload = &payload_start[..self.ip_payload_size];
+            // A Payload Length of 0 is that of a packet with nothing after the header (Next
+            // Header 59), of a jumbogram, or of segmentation offload.
+            let end = match usize::from(u16::from_be_bytes([payload_len[0], payload_len[1]])) {
+                0 if ip_packet[6] != 59 => ip_packet.len(),
+                length => (40 + length).min(ip_packet.len()),
+            };
+            let payload = self.hashed_payload(&ip_packet[40..end]);
 
             let needed = 2 + 5 + 5 + payload.len();
             if needed > input.len() {
@@ -2049,6 +2057,56 @@ mod tests {
         // The 255th entry with the bottom of stack bit is the end of the stack, as in C.
         stack[14 + 254 * 4 + 2] |= 0x01;
         assert!(selector.select(0, 0, &stack));
+    }
+
+    /// The hash values of the frames, for a selector that takes every hash value.
+    fn digests(offset: u64, size: u64, frames: &[&[u8]]) -> Vec<u64> {
+        let mut selector =
+            FilterHashSelector::new(None, None, Some(offset), Some(size), Some(true), &[]).unwrap();
+        frames
+            .iter()
+            .map(|frame| {
+                assert!(selector.select(0, 0, frame));
+                selector.digest().unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn filter_hash_hashes_a_short_payload_as_it_is() {
+        for ip in [
+            ipv4_packet(17, 0, &ports_1234_80(8)),
+            ipv6_packet(17, &ports_1234_80(8)),
+        ] {
+            let frame = hash_frame(&[], 0, &ip);
+            let mut padded = frame.clone();
+            padded.extend_from_slice(&[0xa5; 18]);
+            // The payload has 8 octets: a larger size takes the same input, and the padding
+            // of the link layer is not part of it.
+            let expected = digests(0, 8, &[&frame])[0];
+            assert_eq!(digests(0, 32, &[&frame, &padded]), [expected, expected]);
+            // An offset beyond the payload leaves the header fields only.
+            let header = digests(0, 0, &[&frame])[0];
+            assert_ne!(header, expected);
+            assert_eq!(digests(64, 8, &[&frame, &padded]), [header, header]);
+        }
+    }
+
+    #[test]
+    fn filter_hash_takes_the_captured_octets_when_the_length_is_not_set() {
+        let mut v4 = ipv4_packet(17, 0, &ports_1234_80(8));
+        let mut v6 = ipv6_packet(17, &ports_1234_80(8));
+        for (ip, field) in [(&mut v4, 2), (&mut v6, 4)] {
+            let expected = digests(0, 8, &[&hash_frame(&[], 0, ip)])[0];
+            ip[field..field + 2].fill(0);
+            let unset = digests(0, 8, &[&hash_frame(&[], 0, ip)])[0];
+            // The IPv6 Payload Length is part of the hash input, the IPv4 Total Length is not.
+            if field == 2 {
+                assert_eq!(unset, expected);
+            } else {
+                assert_ne!(unset, digests(0, 0, &[&hash_frame(&[], 0, ip)])[0]);
+            }
+        }
     }
 
     #[test]

@@ -206,7 +206,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | --- | --- | --- | --- |
 | D1 | `selectAll`, `sampCountBased`, `sampTimeBased`, `sampRandOutOfN`, `sampUniProb` | `src/selector/mod.rs` | 済 |
 | D2 | `filterMatch` | 主要 IE（DSCP, precedence, UDP/TCP 別ポート, `post*` 別名, `fragmentIdentification`, 最外層 `vlanId`, ICMP type/code, `:` / `-` 区切り MAC、`protocolIdentifier` は u8 または `+6` 等のプロトコル名）対応。`ieEnterpriseNumber != 0` は未対応。**目標**: softflowd と goflowd でフローキーにできるフィールドの和集合に対応する | 一部 |
-| D3 | `filterHash` | IPv4 フラグ＋オフセットをワイヤ上の 2 バイトで IPSX 入力に使用（RFC 5475 32〜63 ビット）。VLAN タグの有無にかかわらず一致させ、Ethernet の MPLS（`0x8847`）フレームも内側の IP パケットを対象にする。IP ペイロードが `ipPayloadOffset` + `ipPayloadSize` に満たないパケットは選ばない。`ipPayloadSize > 116` は設定エラー。`digestOutput` は PSAMP（E1）依存のため未対応 | 一部 |
+| D3 | `filterHash` | IPv4 フラグ＋オフセットをワイヤ上の 2 バイトで IPSX 入力に使用（RFC 5475 32〜63 ビット）。VLAN タグの有無にかかわらず一致させ、Ethernet の MPLS（`0x8847`）フレームも内側の IP パケットを対象にする。IP ペイロードが短いパケットは、ある分だけ（なければヘッダ項目だけ）を入力にする（RFC 5476 6.5.2.6 節、RFC 6728 `ipPayloadSize`。RFC 5475 7.2 節の「適用できない」より優先）。ペイロードの終わりは IPv4 Total Length / IPv6 Payload Length で決め、リンク層の padding は含めない。`snapLength` で切れたパケットは、全体を取り込む観測点と値が異なりうる。`ipPayloadSize > 116` は設定エラー。`digestOutput` は PSAMP（E1）依存のため未対応 | 一部 |
 | D4 | Selector の直列適用（設定順） | `SelectionProcess::select` | 済 |
 | D5 | Selector 統計（`packetsObserved`, `packetsDropped`） | 計数済みだが未出力 | 部品あり |
 

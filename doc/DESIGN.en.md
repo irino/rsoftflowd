@@ -204,7 +204,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | --- | --- | --- | --- |
 | D1 | `selectAll`, `sampCountBased`, `sampTimeBased`, `sampRandOutOfN`, `sampUniProb` | `src/selector/mod.rs` | Done |
 | D2 | `filterMatch` | Major IEs supported; `ieEnterpriseNumber != 0` unsupported. **Goal**: support the union of fields that can be flow keys in both softflowd and goflowd | Partial |
-| D3 | `filterHash` | IPSX hash over IPv4 flags+offset (RFC 5475 bits 32–63). Matches regardless of VLAN tag presence; handles Ethernet MPLS (`0x8847`) frames targeting inner IP packets. Rejects packets shorter than `ipPayloadOffset + ipPayloadSize`. Errors if `ipPayloadSize > 116`. `digestOutput` pending PSAMP (E1) | Partial |
+| D3 | `filterHash` | BOB hash with the IPv4 flags+offset as on the wire (RFC 5475 bits 32–63). Matches regardless of VLAN tag presence; handles Ethernet MPLS (`0x8847`) frames targeting inner IP packets. A shorter IP payload gives what it has (or the header fields only) to the hash (RFC 5476 section 6.5.2.6 and `ipPayloadSize` of RFC 6728, over the "cannot be applied" of RFC 5475 section 7.2). The payload ends at the IPv4 Total Length / IPv6 Payload Length, without link layer padding. A packet cut by `snapLength` can get a value that differs from that of an Observation Point that captures it whole. Errors if `ipPayloadSize > 116`. `digestOutput` pending PSAMP (E1) | Partial |
 | D4 | Chained Selectors in config order | `SelectionProcess::select` | Done |
 | D5 | Selector stats (`packetsObserved`, `packetsDropped`) | Counted internally, not yet exported/displayed | Parts |
 
