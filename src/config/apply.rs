@@ -716,6 +716,7 @@ fn apply_options(
             ("selectionStatistics", timeout) => {
                 report.statistics_ms = timeout.unwrap_or(report.statistics_ms);
             }
+            ("accuracy", timeout) => report.accuracy_ms = Some(timeout.unwrap_or(0)),
             _ => errors.push(format!(
                 "exportingProcess: optionsType \"{kind}\" is not supported"
             )),

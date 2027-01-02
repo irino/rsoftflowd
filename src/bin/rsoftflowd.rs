@@ -275,10 +275,19 @@ fn set_reports(
                 })
             })
             .collect();
+        let elements: Vec<u16> = layout
+            .iter()
+            .flat_map(|l| &l.fields)
+            .map(|field| field.ie.id)
+            .collect();
         match options
             .into_iter()
-            .map(|options| Report::new(&sequences, options))
-            .collect()
+            .map(|options| {
+                let mut report = Report::new(&sequences, options)?;
+                report.add_accuracy(&elements)?;
+                Ok::<_, String>(report)
+            })
+            .collect::<Result<Vec<_>, _>>()
         {
             Ok(reports) => cache.run.set_reports(reports),
             Err(e) => {

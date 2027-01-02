@@ -206,13 +206,13 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | D2 | `filterMatch` | Major IEs supported; `ieEnterpriseNumber != 0` unsupported. **Goal**: support the union of fields that can be flow keys in both softflowd and goflowd | Partial |
 | D3 | `filterHash` | BOB hash with the IPv4 flags+offset as on the wire (RFC 5475 bits 32–63). Matches regardless of VLAN tag presence; handles Ethernet MPLS (`0x8847`) frames targeting inner IP packets. A shorter IP payload gives what it has (or the header fields only) to the hash (RFC 5476 section 6.5.2.6 and `ipPayloadSize` of RFC 6728, over the "cannot be applied" of RFC 5475 section 7.2). The payload ends at the IPv4 Total Length / IPv6 Payload Length, without link layer padding. A packet cut by `snapLength` can get a value that differs from that of an Observation Point that captures it whole. Errors if `ipPayloadSize > 116`. `digestOutput` pending PSAMP (E1) | Partial |
 | D4 | Chained Selectors in config order | `SelectionProcess::select` | Done |
-| D5 | Selector stats (`packetsObserved`, `packetsDropped`) | Counted internally, not yet exported/displayed | Parts |
+| D5 | Selector stats (`packetsObserved`, `packetsDropped`) | Exported as Selection Sequence Statistics (10b2-3); not shown in the statistics text | Partial |
 
 ### E. Cache
 
 | ID | Item | Status & Details | State |
 | --- | --- | --- | --- |
-| E1 | `immediateCache` (PSAMP) | One record of the `cacheLayout` IEs per packet, including `observationTime*` 322–325 (WP10b). Packet sections (312–315), `digestHashValue`, `selectionSequenceId` and the Selection Sequence Options remain (WP10b2) | Partial |
+| E1 | `immediateCache` (PSAMP) | One record of the `cacheLayout` IEs per packet, including `observationTime*` 322–325 (WP10b). Packet sections (312–315), `digestHashValue`, `selectionSequenceId` and the Report Interpretation are done; the MPLS sections (316, 317) remain (10b2-4) | Partial |
 | E2 | `timeoutCache` | Ignores TCP FIN/RST (`tcp.rst=0`, `tcp.fin=0`) | Done |
 | E3 | `naturalCache` | TCP FIN/RST expiry with grace period | Done |
 | E4 | `permanentCache`, `exportInterval` | The flows stay and are exported periodically; a full Cache takes no new flow, logs it once and counts it (WP10c) | Done |
@@ -255,7 +255,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 | G9 | `sendBufferSize` | `SO_SNDBUF` of the export sockets, limited by the OS (WP10d); not used by `ntopng` | Done |
 | G10 | `maxPacketSize` | Convert `--max-l4-payload-size` by adding IP (v4/v6) + UDP header sizes; used by Layout v1/v5 export | Done for v1 / v5 (WP1c1) |
 | G11 | `rateLimit` | A token bucket per destination (`src/exporter/pacer.rs`, WP10d). Filled every 1 ms; it holds 10 ms of the rate, or one message when larger. The queue holds one second; further messages are dropped and counted as failures (IPFIX sequence numbers advance). Messages with a Template are not dropped. With `-r` the input waits instead. The rest is sent at the rate before the program ends. Send errors after queueing are only logged (the first one) | Done |
-| G12 | `options` / `optionsTemplate*` | Fixed `softflowd` Options only | Todo |
+| G12 | `options` / `optionsTemplate*` | `selectionSequence` / `selectionStatistics` / `accuracy` of `options`; the other `optionsType`s and `optionsTemplate*` are not done | Partial |
 | G13 | `fileWriter` (RFC 5655) | Excluded via `deviation` | Excluded |
 | G14 | `transportLayerSecurity` | Deferred (Section 4 & WP11) | Deferred |
 | G15 | `ntopng` extension | `extendedVersion` added to `yang/rsoftflowd.yang` (WP4a); connected to export via `--config` (WP4b) | Done |
@@ -810,7 +810,7 @@ The requirements of RFC 5476 and the steps. They build on `immediateCache` (WP10
 |---|---|---|---|
 | 10b2-1 | Packet content: `dataLinkFrameSection` (315), `ipHeaderPacketSection` (313), `ipPayloadPacketSection` (314), `dataLinkFrameSize` (312) | 6.4.1 MUST | Done |
 | 10b2-2 | `selectionSequenceId` (301), `digestHashValue` (326, `digestOutput` of `filterHash`) | 6.4.1 MUST | Done |
-| 10b2-3 | Report Interpretation: Selection Sequence, Selector, Selection Sequence Statistics (periodic), Accuracy | 6.5 (the first three MUST, Accuracy SHOULD in 6.5.4) | Todo |
+| 10b2-3 | Report Interpretation: Selection Sequence, Selector, Selection Sequence Statistics (periodic), Accuracy | 6.5 (the first three MUST, Accuracy SHOULD in 6.5.4) | Done |
 | 10b2-4 | `mplsLabelStackSection` (316), `mplsPayloadPacketSection` (317) | Choices of 6.4.1 | Todo |
 
 The export rate limit (6.3 MUST) is done by `rateLimit` (WP10d).

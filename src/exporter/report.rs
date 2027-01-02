@@ -24,6 +24,8 @@ const SELECTOR_ALGORITHM: u16 = 304;
 const MAX_SELECTED_RANGES: usize = 16;
 const HASH_SELECTED_RANGE_MIN: u16 = 331;
 
+const INFORMATION_ELEMENT_ID: u16 = 303;
+const ABSOLUTE_ERROR: u16 = 320;
 const PACKETS_OBSERVED: u16 = 318;
 const PACKETS_SELECTED: u16 = 319;
 
@@ -53,6 +55,8 @@ pub struct Report {
     templates: Vec<Vec<(u16, u16)>>,
     /// Data Sets with one record each.
     definitions: Vec<Vec<u8>>,
+    /// The Data Sets of the Accuracy Report Interpretation.
+    accuracy: Vec<Vec<u8>>,
     pub(crate) options: ReportOptions,
 }
 
@@ -111,6 +115,29 @@ impl Report {
         Ok(report)
     }
 
+    /// Adds the Accuracy Report Interpretation (RFC 5476 section 6.5.4) of those of
+    /// `elements` that are observation times, if the configuration asks for it.
+    pub fn add_accuracy(&mut self, elements: &[u16]) -> Result<(), String> {
+        if self.options.accuracy_ms.is_none() {
+            return Ok(());
+        }
+        for &element in elements {
+            let Some(error) = absolute_error(element) else {
+                continue;
+            };
+            let set = self.data_set(&[
+                (INFORMATION_ELEMENT_ID, element.to_be_bytes().to_vec()),
+                (ABSOLUTE_ERROR, error.to_be_bytes().to_vec()),
+            ])?;
+            self.accuracy.push(set);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn accuracy(&self) -> &[Vec<u8>] {
+        &self.accuracy
+    }
+
     /// The ID of the Options Template with these fields, which is made if there is none.
     fn template_id(&mut self, fields: Vec<(u16, u16)>) -> Result<u16, String> {
         let at = match self.templates.iter().position(|t| *t == fields) {
@@ -161,7 +188,21 @@ impl Report {
         let templates = (FIRST_REPORT_TEMPLATE_ID..)
             .zip(&self.templates)
             .map(|(id, fields)| (options_template_set(id, fields), 1, false));
-        templates.chain(self.definitions.iter().map(|set| (set.clone(), 1, true)))
+        let records = self.definitions.iter().chain(&self.accuracy);
+        templates.chain(records.map(|set| (set.clone(), 1, true)))
+    }
+}
+
+/// The largest error of an observation time, in the unit of its Information Element: the
+/// packets have microseconds, and `dateTimeMicroseconds` loses the lowest bits of the
+/// fraction.  The accuracy of the clock is not known and not a part of it.
+fn absolute_error(element: u16) -> Option<f64> {
+    match element {
+        // observationTimeSeconds, Milliseconds, Microseconds and Nanoseconds.
+        322 | 323 => Some(1.0),
+        324 => Some(2.0),
+        325 => Some(1000.0),
+        _ => None,
     }
 }
 
@@ -259,5 +300,23 @@ mod tests {
         assert_eq!(record[12..20], 1u64.to_be_bytes());
         assert_eq!(record[28..36], 2u64.to_be_bytes());
         assert!(!sets[2].2 && sets[3].2);
+    }
+
+    #[test]
+    fn accuracy_is_reported_for_observation_times_when_it_is_configured() {
+        let options = ReportOptions {
+            accuracy_ms: Some(0),
+            ..ReportOptions::default()
+        };
+        let mut report = Report::new(&[], options).unwrap();
+        report.add_accuracy(&[8, 324]).unwrap();
+        let [record] = report.accuracy() else {
+            panic!("{:?}", report.accuracy());
+        };
+        assert_eq!(record[..6], [1, 1, 0, 16, 1, 68]);
+        assert_eq!(record[6..14], 2f64.to_be_bytes());
+        let mut report = Report::new(&[], ReportOptions::default()).unwrap();
+        report.add_accuracy(&[324]).unwrap();
+        assert!(report.accuracy().is_empty() && report.sets().next().is_none());
     }
 }

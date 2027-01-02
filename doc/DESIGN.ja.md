@@ -208,13 +208,13 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | D2 | `filterMatch` | 主要 IE（DSCP, precedence, UDP/TCP 別ポート, `post*` 別名, `fragmentIdentification`, 最外層 `vlanId`, ICMP type/code, `:` / `-` 区切り MAC、`protocolIdentifier` は u8 または `+6` 等のプロトコル名）対応。`ieEnterpriseNumber != 0` は未対応。**目標**: softflowd と goflowd でフローキーにできるフィールドの和集合に対応する | 一部 |
 | D3 | `filterHash` | IPv4 フラグ＋オフセットをワイヤ上の 2 バイトで IPSX 入力に使用（RFC 5475 32〜63 ビット）。VLAN タグの有無にかかわらず一致させ、Ethernet の MPLS（`0x8847`）フレームも内側の IP パケットを対象にする。IP ペイロードが短いパケットは、ある分だけ（なければヘッダ項目だけ）を入力にする（RFC 5476 6.5.2.6 節、RFC 6728 `ipPayloadSize`。RFC 5475 7.2 節の「適用できない」より優先）。ペイロードの終わりは IPv4 Total Length / IPv6 Payload Length で決め、リンク層の padding は含めない。`snapLength` で切れたパケットは、全体を取り込む観測点と値が異なりうる。`ipPayloadSize > 116` は設定エラー。`digestOutput` は PSAMP（E1）依存のため未対応 | 一部 |
 | D4 | Selector の直列適用（設定順） | `SelectionProcess::select` | 済 |
-| D5 | Selector 統計（`packetsObserved`, `packetsDropped`） | 計数済みだが未出力 | 部品あり |
+| D5 | Selector 統計（`packetsObserved`, `packetsDropped`） | Selection Sequence Statistics として出力（10b2-3）。画面の統計には未表示 | 一部 |
 
 ### E. Cache
 
 | ID | 項目 | 現状と詳細 | 状態 |
 | --- | --- | --- | --- |
-| E1 | `immediateCache`（PSAMP 統合） | パケットごとに `cacheLayout` の IE を 1 レコードにする（`observationTime*` 322〜325 を含む。WP10b）。パケットの切り出し（312〜315）、`digestHashValue`、`selectionSequenceId` と Selection Sequence の Options は未（WP10b2） | 一部 |
+| E1 | `immediateCache`（PSAMP 統合） | パケットごとに `cacheLayout` の IE を 1 レコードにする（`observationTime*` 322〜325 を含む。WP10b）。パケットの切り出し（312〜315）、`digestHashValue`、`selectionSequenceId`、Report Interpretation は実装済み。MPLS セクション（316, 317）は未（10b2-4） | 一部 |
 | E2 | `timeoutCache` | TCP FIN/RST で終了しない（`-t tcp.rst=0`, `tcp.fin=0`） | 済 |
 | E3 | `naturalCache` | TCP FIN/RST を猶予時間付きで終了 | 済 |
 | E4 | `permanentCache`, `exportInterval` | フローを残したまま定期エクスポート。満杯時は新フローを破棄し、満杯時点でログ出力＋破棄数を統計計上（WP10c） | 済 |
@@ -257,7 +257,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 | G9 | `sendBufferSize` | 送信ソケットの `SO_SNDBUF`。上限は OS による（WP10d）。`ntopng` では使わない | 済 |
 | G10 | `maxPacketSize` | `--max-l4-payload-size` に IP（v4/v6）+ UDP ヘッダ長を加算して換算。Layout 経路の v1/v5 出力で使用 | v1 / v5 対応済み（WP1c1）|
 | G11 | `rateLimit` | 宛先ごとのトークンバケット（`src/exporter/pacer.rs`、WP10d）。1 ms ごとに補充し、容量は 10 ms 分と 1 Message の大きいほう。待ち行列は 1 秒分で、超過した Message は破棄して送信失敗として数える（IPFIX の連番は進む）。Template を含む Message は破棄しない。`-r` のファイル入力では破棄せず空きを待つ。終了時は残りをレートどおりに送る。待ち行列に入れた後の送信エラーはログのみ（最初の 1 回） | 済 |
-| G12 | `options` / `optionsTemplate*` | softflowd 固定の Options のみ | 未 |
+| G12 | `options` / `optionsTemplate*` | `options` の `selectionSequence` / `selectionStatistics` / `accuracy` に対応。他の `optionsType` と `optionsTemplate*` は未 | 一部 |
 | G13 | `fileWriter`（RFC 5655） | `deviation` で除外中 | 対象外 |
 | G14 | `transportLayerSecurity` | 後回し（4 章 TLS/DTLS、WP11） | 後回し |
 | G15 | `ntopng` 拡張定義 | `yang/rsoftflowd.yang` に `extendedVersion` を追加（WP4a 済）。`--config` からの出力へ接続完了（WP4b 済） | 済 |
@@ -866,7 +866,7 @@ RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
 |---|---|---|---|
 | 10b2-1 | パケット内容: `dataLinkFrameSection`（315）、`ipHeaderPacketSection`（313）、`ipPayloadPacketSection`（314）、`dataLinkFrameSize`（312） | 6.4.1 MUST | 済 |
 | 10b2-2 | `selectionSequenceId`（301）、`digestHashValue`（326、`filterHash` の `digestOutput`） | 6.4.1 MUST | 済 |
-| 10b2-3 | Report Interpretation: Selection Sequence、Selector、Selection Sequence Statistics（定期）、Accuracy | 6.5（前 3 つ MUST、Accuracy は 6.5.4 で SHOULD） | 未 |
+| 10b2-3 | Report Interpretation: Selection Sequence、Selector、Selection Sequence Statistics（定期）、Accuracy | 6.5（前 3 つ MUST、Accuracy は 6.5.4 で SHOULD） | 済 |
 | 10b2-4 | `mplsLabelStackSection`（316）、`mplsPayloadPacketSection`（317） | 6.4.1 の選択肢 | 未 |
 
 出力レート制限（6.3 MUST）は `rateLimit`（WP10d）で対応済み。

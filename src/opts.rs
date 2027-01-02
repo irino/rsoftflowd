@@ -46,6 +46,9 @@ pub struct ReportOptions {
     pub sequence_ms: u32,
     /// The interval of the Selection Sequence Statistics in milliseconds, which is not 0.
     pub statistics_ms: u32,
+    /// The Accuracy Report of the observation times, which is sent only when it is there:
+    /// its interval in milliseconds, 0 to go with the Templates only.
+    pub accuracy_ms: Option<u32>,
     /// The configuration file has `options`.
     pub configured: bool,
 }
@@ -55,6 +58,7 @@ impl Default for ReportOptions {
         ReportOptions {
             sequence_ms: 0,
             statistics_ms: STATISTICS_INTERVAL_MS,
+            accuracy_ms: None,
             configured: false,
         }
     }

@@ -261,7 +261,7 @@ pub struct LayoutEncoder {
     /// `--max-l4-payload-size`.
     pub max_payload: Option<usize>,
     /// The Report Interpretation of the Packet Reports, which goes with the IPFIX Templates.
-    pub report: Option<crate::exporter::report::Report>,
+    pub report: Option<Box<crate::exporter::report::Report>>,
     /// By IPV4, ICMPV4, IPV6, ICMPv6; a Layout that is not split has the first only.
     variants: [Option<Variant>; 4],
     /// `None` when the Layout is not split.
@@ -1046,6 +1046,7 @@ pub struct LayoutClock {
     /// When the periodic PSAMP Reports were sent last (or their intervals started).
     definitions_at: Option<std::time::Instant>,
     statistics_at: Option<std::time::Instant>,
+    accuracy_at: Option<std::time::Instant>,
 }
 
 /// When an Exporting Process sends its Template again.
@@ -1070,6 +1071,7 @@ impl LayoutClock {
             settings: None,
             definitions_at: None,
             statistics_at: None,
+            accuracy_at: None,
         }
     }
 
@@ -1226,9 +1228,16 @@ pub fn send_layout_reports(
     };
     let definitions = interval_passed(&mut clock.definitions_at, report.options.sequence_ms);
     let statistics = interval_passed(&mut clock.statistics_at, report.options.statistics_ms);
+    let accuracy = interval_passed(
+        &mut clock.accuracy_at,
+        report.options.accuracy_ms.unwrap_or(0),
+    );
     let mut sets = Vec::new();
     if definitions {
         sets.extend_from_slice(report.definitions());
+    }
+    if accuracy {
+        sets.extend_from_slice(report.accuracy());
     }
     if statistics || force {
         sets.extend(counters().iter().filter_map(|c| report.statistics_set(c)));

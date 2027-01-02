@@ -201,7 +201,7 @@ impl LayoutRun {
             if let LayoutRunEncoder::Template(encoder) = encoder
                 && encoder.version == 10
             {
-                encoder.report = Some(report);
+                encoder.report = Some(Box::new(report));
             }
         }
     }
