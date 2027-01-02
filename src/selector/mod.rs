@@ -29,6 +29,30 @@ impl std::fmt::Display for SelectorError {
 
 impl std::error::Error for SelectorError {}
 
+/// What the Selector Report Interpretation says about a Selector (RFC 5476 section 6.5.2):
+/// `selectorAlgorithm` and the Information Elements of its parameters, each with its value as
+/// it is exported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectorReport {
+    pub algorithm: u16,
+    pub parameters: Vec<(u16, Vec<u8>)>,
+}
+
+impl SelectorReport {
+    fn new<const N: usize>(algorithm: u16, parameters: [(u16, Vec<u8>); N]) -> Self {
+        SelectorReport {
+            algorithm,
+            parameters: parameters.into(),
+        }
+    }
+
+    /// Systematic count-based Sampling (RFC 5476 section 6.5.2.1).
+    fn count_based(interval: u64, space: u64) -> Self {
+        let number = |value: u64| (value as u32).to_be_bytes().to_vec();
+        Self::new(1, [(305, number(interval)), (306, number(space))])
+    }
+}
+
 /// A trait representing a single packet selector step.
 pub trait Selector: Send + Sync {
     /// Determines whether a packet should be selected.
@@ -49,6 +73,9 @@ pub trait Selector: Send + Sync {
     fn digest(&self) -> Option<u64> {
         None
     }
+
+    /// The configuration of the Selector, as it is reported to the Collector.
+    fn report(&self) -> SelectorReport;
 }
 
 /// A selector that selects all packets (`selectAll`).
@@ -56,6 +83,11 @@ pub trait Selector: Send + Sync {
 pub struct SelectAllSelector;
 
 impl Selector for SelectAllSelector {
+    fn report(&self) -> SelectorReport {
+        // No selectorAlgorithm stands for selectAll: every packet of every interval.
+        SelectorReport::count_based(1, 0)
+    }
+
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, _packet: &[u8]) -> bool {
         true
     }
@@ -85,6 +117,10 @@ impl SampCountBasedSelector {
 }
 
 impl Selector for SampCountBasedSelector {
+    fn report(&self) -> SelectorReport {
+        SelectorReport::count_based(self.packet_interval, self.packet_space)
+    }
+
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, _packet: &[u8]) -> bool {
         if self.packet_space == 0 {
             return true;
@@ -126,6 +162,17 @@ impl SampTimeBasedSelector {
 }
 
 impl Selector for SampTimeBasedSelector {
+    fn report(&self) -> SelectorReport {
+        let microseconds = |value: i128| (value as u32).to_be_bytes().to_vec();
+        SelectorReport::new(
+            2,
+            [
+                (307, microseconds(self.time_interval_us)),
+                (308, microseconds(self.time_space_us)),
+            ],
+        )
+    }
+
     fn select(&mut self, timestamp_secs: u64, timestamp_usecs: u32, _packet: &[u8]) -> bool {
         let packet_time_us = i128::from(timestamp_secs) * 1_000_000 + i128::from(timestamp_usecs);
         let period = self.time_interval_us + self.time_space_us;
@@ -207,6 +254,14 @@ impl SampRandOutOfNSelector {
 }
 
 impl Selector for SampRandOutOfNSelector {
+    fn report(&self) -> SelectorReport {
+        let number = |value: u64| (value as u32).to_be_bytes().to_vec();
+        SelectorReport::new(
+            3,
+            [(309, number(self.size)), (310, number(self.population))],
+        )
+    }
+
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, _packet: &[u8]) -> bool {
         self.select_with(&mut rand::thread_rng())
     }
@@ -239,6 +294,8 @@ impl Selector for SampRandOutOfNSelector {
 /// four octets are there.
 #[derive(Clone)]
 pub struct FilterMatchSelector {
+    /// The Information Element of the configuration.
+    ie_id: u16,
     rule: MatchRule,
     datalink: i32,
     bpf: std::sync::Arc<std::sync::Mutex<Vec<pcap::BpfProgram>>>,
@@ -312,6 +369,31 @@ const MAX_VLAN_TAGS: usize = 2;
 const IPV6_SKIPPED_HEADERS: [u8; 4] = [0, 43, 44, 60];
 
 impl MatchRule {
+    /// The value in the type of the Information Element, as the Selector Report has it.
+    fn value_octets(&self) -> Vec<u8> {
+        let address = |ip: &std::net::IpAddr| match ip {
+            std::net::IpAddr::V4(v4) => v4.octets().to_vec(),
+            std::net::IpAddr::V6(v6) => v6.octets().to_vec(),
+        };
+        match self {
+            MatchRule::Protocol(v) | MatchRule::IpVersion(v) | MatchRule::NextHeader(v) => {
+                vec![*v]
+            }
+            MatchRule::ClassOfService { value, .. } | MatchRule::Icmp { value, .. } => {
+                vec![*value]
+            }
+            MatchRule::SourceIp(ip) | MatchRule::DestinationIp(ip) => address(ip),
+            MatchRule::SourcePort(v) | MatchRule::DestinationPort(v) | MatchRule::VlanId(v) => {
+                v.to_be_bytes().to_vec()
+            }
+            MatchRule::IcmpTypeCode { value, .. } => value.to_be_bytes().to_vec(),
+            MatchRule::FlowLabel(v) | MatchRule::FragmentId(v) => v.to_be_bytes().to_vec(),
+            MatchRule::Mac { address, .. } => address.to_vec(),
+            // A label stack section has 3 octets.
+            MatchRule::MplsLabel { value, .. } => value.to_be_bytes()[1..].to_vec(),
+        }
+    }
+
     /// The BPF expression of the condition, for a packet without VLAN tags.
     ///
     /// The address families are named (`ip`, `ip6`) because the Information Elements are: the
@@ -794,6 +876,7 @@ impl FilterMatchSelector {
         let datalink = crate::packet_parser::DLT_EN10MB;
         let bpf = compile_bpf(&rule, datalink)?;
         Ok(Self {
+            ie_id,
             rule,
             datalink,
             bpf: std::sync::Arc::new(std::sync::Mutex::new(bpf)),
@@ -825,6 +908,10 @@ impl FilterMatchSelector {
 }
 
 impl Selector for FilterMatchSelector {
+    fn report(&self) -> SelectorReport {
+        SelectorReport::new(5, [(self.ie_id, self.rule.value_octets())])
+    }
+
     /// Evaluates whether the packet matches the filter using the compiled BPF program.
     /// BPF handles layer 2 (including VLAN) and layer 3/4 inspection efficiently in production.
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
@@ -938,6 +1025,43 @@ impl FilterHashSelector {
 }
 
 impl Selector for FilterHashSelector {
+    fn report(&self) -> SelectorReport {
+        // BOB has 32 bits: the ranges are limited to them, and they must not overlap
+        // (section 6.5.2.6).
+        let max = u64::from(u32::MAX);
+        let mut ranges: Vec<(u64, u64)> = self
+            .selected_range
+            .iter()
+            .filter(|range| range.0 <= max)
+            .map(|range| (range.0, range.1.min(max)))
+            .collect();
+        ranges.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::new();
+        for (from, to) in ranges {
+            match merged.last_mut() {
+                Some(last) if from <= last.1 + 1 => last.1 = last.1.max(to),
+                _ => merged.push((from, to)),
+            }
+        }
+        let number = |value: u64| (value as u32).to_be_bytes().to_vec();
+        let mut parameters = vec![
+            (327, number(self.ip_payload_offset as u64)),
+            (328, number(self.ip_payload_size as u64)),
+            (329, number(0)),
+            (330, number(max)),
+        ];
+        for (from, to) in merged {
+            parameters.push((331, number(from)));
+            parameters.push((332, number(to)));
+        }
+        // A boolean of IPFIX is 1 (true) or 2 (false).
+        parameters.push((333, vec![if self.digest_output { 1 } else { 2 }]));
+        SelectorReport {
+            algorithm: 6,
+            parameters,
+        }
+    }
+
     /// Selects packets based on the BOB hash function applied to packet fields
     /// according to RFC 5475 §6.2.4.1 (supporting both IPv4 and IPv6, VLAN tags, MPLS label stacks, and zero-allocation stack buffer).
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, packet: &[u8]) -> bool {
@@ -1344,6 +1468,10 @@ impl SampUniProbSelector {
 }
 
 impl Selector for SampUniProbSelector {
+    fn report(&self) -> SelectorReport {
+        SelectorReport::new(4, [(311, self.probability.to_be_bytes().to_vec())])
+    }
+
     fn select(&mut self, _timestamp_secs: u64, _timestamp_usecs: u32, _packet: &[u8]) -> bool {
         self.select_with(&mut rand::thread_rng())
     }
@@ -1375,6 +1503,9 @@ pub struct SelectorStatistics<'a> {
 pub struct SelectionProcess {
     /// `selectionSequenceId` of this instance, which the caller gives.
     pub sequence_id: u64,
+    /// `selectorId` of the first Selector; the others follow.  [`build`] gives the Selectors
+    /// of a configuration their IDs, the same ones every time.
+    first_selector_id: u64,
     name: String,
     selectors: Vec<SelectorEntry>,
 }
@@ -1425,6 +1556,7 @@ impl SelectionProcess {
         if errors.is_empty() {
             Ok(Self {
                 sequence_id: 0,
+                first_selector_id: 1,
                 name,
                 selectors,
             })
@@ -1477,6 +1609,14 @@ impl SelectionProcess {
             packets_observed: entry.packets_observed,
             packets_dropped: entry.packets_dropped,
         })
+    }
+
+    /// The `selectorId` and the report of each Selector, in the order in which they are
+    /// called.
+    pub fn reports(&self) -> impl Iterator<Item = (u64, SelectorReport)> {
+        (self.first_selector_id..)
+            .zip(&self.selectors)
+            .map(|(id, entry)| (id, entry.selector.report()))
     }
 
     /// Returns the name of the selection process.
@@ -1582,9 +1722,14 @@ fn make_selector(
 pub fn build(config: &Ipfix) -> Result<Vec<SelectionProcess>, Vec<SelectorError>> {
     let mut processes = Vec::new();
     let mut errors = Vec::new();
+    let mut selector_id = 1;
     for process in &config.selection_process {
         match SelectionProcess::new_collecting(process) {
-            Ok(p) => processes.push(p),
+            Ok(mut p) => {
+                p.first_selector_id = selector_id;
+                selector_id += p.selectors.len() as u64;
+                processes.push(p);
+            }
             Err(mut e) => errors.append(&mut e),
         }
     }

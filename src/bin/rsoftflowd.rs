@@ -3,6 +3,7 @@
 // Copyright 2026 Hitoshi Irino <irino@sfc.wide.ad.jp>
 
 #![forbid(unsafe_code)]
+use rsoftflowd::exporter::report::{Report, Sequence};
 use rsoftflowd::flow::flow_table_report;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -237,6 +238,36 @@ struct PointSelection {
     /// The index of the Observation Point.
     point: usize,
     processes: Vec<SelectionProcess>,
+}
+
+/// Gives every Cache of Packet Reports its Report Interpretation (RFC 5476 section 6.5).
+fn set_reports(caches: &mut [Metering], units: &[(usize, u32)], layouts: &[Option<Layout>]) {
+    for (cache, &(index, _)) in caches.iter_mut().zip(units) {
+        let layout = layouts.get(index).and_then(Option::as_ref);
+        // Only the records with a selectionSequenceId are Packet Reports.
+        if !layout.is_some_and(|l| l.immediate && l.fields.iter().any(|f| f.ie.id == 301)) {
+            continue;
+        }
+        let sequences: Vec<Sequence> = cache
+            .selection
+            .iter()
+            .flat_map(|selection| {
+                selection.processes.iter().map(|process| Sequence {
+                    id: process.sequence_id,
+                    // Numbered from 1 in the order of the configuration.
+                    observation_point: selection.point as u64 + 1,
+                    selectors: process.reports().collect(),
+                })
+            })
+            .collect();
+        match Report::new(&sequences) {
+            Ok(report) => cache.run.set_report(&report),
+            Err(e) => {
+                eprintln!("rsoftflowd: cannot use the configuration file: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
 }
 
 /// Gives a packet of the Observation Point `point` to every Cache that it feeds, once for
@@ -1399,6 +1430,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     for cache in &mut caches {
         cache.param.system_boot_time = started;
     }
+    set_reports(&mut caches, &units, &layouts);
     // The threads are started here, after the fork of the daemonization.  With -M the export
     // thread takes the sockets (PSAMP sends from the packet path, so it has none).  -M is
     // refused with a cacheLayout, so that there is one Cache.

@@ -259,6 +259,8 @@ pub struct LayoutEncoder {
     /// The largest L4 payload of a message of this Exporting Process; `None` for the one of
     /// `--max-l4-payload-size`.
     pub max_payload: Option<usize>,
+    /// The Report Interpretation of the Packet Reports, which goes with the IPFIX Templates.
+    pub report: Option<crate::exporter::report::Report>,
     /// By IPV4, ICMPV4, IPV6, ICMPv6; a Layout that is not split has the first only.
     variants: [Option<Variant>; 4],
     /// `None` when the Layout is not split.
@@ -399,6 +401,7 @@ impl LayoutEncoder {
             if_index: 0,
             option_template_id: ids.option_id,
             max_payload: None,
+            report: None,
             variants,
             axes: split.then_some(axes),
         })
@@ -614,6 +617,11 @@ impl LayoutEncoder {
             sets.push((opt_data_set, 1, true));
         }
 
+        if self.version == 10
+            && let Some(report) = &self.report
+        {
+            sets.extend(report.sets());
+        }
         sets
     }
 
@@ -1301,7 +1309,7 @@ fn write_first(value: Option<Value>, length: u16, out: &mut Vec<u8>) {
 }
 
 /// Pads the set that starts at `set_start` to a multiple of 4 octets and writes its length.
-fn pad_and_close_set(packet: &mut Vec<u8>, set_start: usize) {
+pub(crate) fn pad_and_close_set(packet: &mut Vec<u8>, set_start: usize) {
     let pad = (4 - (packet.len() - set_start) % 4) % 4;
     packet.resize(packet.len() + pad, 0);
     let length = (packet.len() - set_start) as u16;

@@ -191,3 +191,31 @@ fn digests_and_digest_fields_have_to_agree() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("digestHashValue"));
 }
+
+#[test]
+fn the_selection_sequence_and_the_selectors_are_reported_before_the_packet_reports() {
+    let fields = r#"{"name": "i", "ieName": "selectionSequenceId"}"#;
+    let (out, messages) = report("interpretation", fields, false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // Selection Sequence 1 is Selector 1 at Observation Point 1.
+    let mut sequence = vec![1, 1, 0, 28];
+    for value in [1u64, 1, 1] {
+        sequence.extend_from_slice(&value.to_be_bytes());
+    }
+    // Selector 1 is BOB (6) of 8 octets from offset 0, which selects all its 32 bit output,
+    // without digestOutput (false is 2).
+    let mut selector = vec![1, 2, 0, 40];
+    selector.extend_from_slice(&1u64.to_be_bytes());
+    selector.extend_from_slice(&6u16.to_be_bytes());
+    for value in [0, 8, 0, u32::MAX, 0, u32::MAX] {
+        selector.extend_from_slice(&value.to_be_bytes());
+    }
+    selector.extend_from_slice(&[2, 0]);
+    let place = |record: &[u8]| messages.windows(record.len()).position(|w| w == record);
+    // The Packet Report: Data Set 512 with the selectionSequenceId.
+    let packet_report = place(&[2, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 1]);
+    for record in [&sequence, &selector] {
+        assert!(place(record).is_some(), "{messages:02x?}");
+        assert!(place(record) < packet_report, "{messages:02x?}");
+    }
+}

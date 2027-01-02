@@ -22,6 +22,7 @@ pub mod pacer;
 pub mod process;
 pub mod psamp;
 pub mod record;
+pub mod report;
 pub mod zmq_pub;
 
 pub use fixed::FixedEncoder;
