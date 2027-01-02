@@ -212,7 +212,7 @@ Legend: **Done** / **Partial** / **Parts** (building blocks exist, not wired) / 
 
 | ID | Item | Status & Details | State |
 | --- | --- | --- | --- |
-| E1 | `immediateCache` (PSAMP) | One record of the `cacheLayout` IEs per packet, including `observationTime*` 322–325 (WP10b). Packet sections (312–315), `digestHashValue`, `selectionSequenceId` and the Report Interpretation are done; the MPLS sections (316, 317) remain (10b2-4) | Partial |
+| E1 | `immediateCache` (PSAMP) | One record of the `cacheLayout` IEs per packet, including `observationTime*` 322–325 (WP10b). Packet sections (312–315), `digestHashValue`, `selectionSequenceId` and the Report Interpretation are done; so are the MPLS sections (316, 317) | Done |
 | E2 | `timeoutCache` | Ignores TCP FIN/RST (`tcp.rst=0`, `tcp.fin=0`) | Done |
 | E3 | `naturalCache` | TCP FIN/RST expiry with grace period | Done |
 | E4 | `permanentCache`, `exportInterval` | The flows stay and are exported periodically; a full Cache takes no new flow, logs it once and counts it (WP10c) | Done |
@@ -797,7 +797,7 @@ Manual check: run `rsoftflowd-collector` and `rsoftflowd -r sample.pcap -v 1` (a
 - **Status**: `[ ]` / **Commit**: `_______`
 - **WP10a `[x]`** (`9abb020`): a `collectingProcess` with one `udpCollector` is the input of `-R` (`localPort`, 4739 by default, and the added leaf `receiveBufferSize`, 4 MiB by default). It cannot be used with `ifName` / `offlineFile` of the `observationPoint`. The rest (`--collector`, addresses, Template management) stays in WP10.
 - **WP10b `[x]`**: `immediateCache`: one record per packet, exported at the next scan. It needs a `cacheLayout`, which cannot have `isFlowKey` or Reverse IEs; `maxFlows` and `-t` are not used.
-- **WP10b2 `[ ]`**: the rest of the PSAMP Packet Report (RFC 5476): packet sections, `digestOutput` of `filterHash`, `selectionSequenceId` and Report Interpretation, then the replacement of `-v psamp`.
+- **WP10b2 `[x]`**: the rest of the PSAMP Packet Report (RFC 5476): packet sections, `digestOutput` of `filterHash`, `selectionSequenceId` and Report Interpretation, then the replacement of `-v psamp`.
 - **WP10c `[x]`**: `permanentCache`. Every `exportInterval` (60 s by default) the flows with packets since their last record are exported and their delta counters start at 0 again. `flowStart*` stays that of the flow, `flowEndReason` is 2 (active timeout). It needs a `cacheLayout`, and `flowLookup: hash` does not expire on a slot collision. A flow whose counter is full is reported at once and stays. At the end and with `expire-all` all flows are exported and removed.
 - Implement `fallback` (G5), `sendBufferSize` (G9), `maxPacketSize` conversion (G10), `rateLimit` (G11), `options` (G12), Selector stats (D5).
 - Remove `deviation "/ipfix:ipfix/ipfix:collectingProcess"` and map `--collector` and `-R` configuration to YANG `collectingProcess` (H1).
@@ -811,7 +811,7 @@ The requirements of RFC 5476 and the steps. They build on `immediateCache` (WP10
 | 10b2-1 | Packet content: `dataLinkFrameSection` (315), `ipHeaderPacketSection` (313), `ipPayloadPacketSection` (314), `dataLinkFrameSize` (312) | 6.4.1 MUST | Done |
 | 10b2-2 | `selectionSequenceId` (301), `digestHashValue` (326, `digestOutput` of `filterHash`) | 6.4.1 MUST | Done |
 | 10b2-3 | Report Interpretation: Selection Sequence, Selector, Selection Sequence Statistics (periodic), Accuracy | 6.5 (the first three MUST, Accuracy SHOULD in 6.5.4) | Done |
-| 10b2-4 | `mplsLabelStackSection` (316), `mplsPayloadPacketSection` (317) | Choices of 6.4.1 | Todo |
+| 10b2-4 | `mplsLabelStackSection` (316), `mplsPayloadPacketSection` (317) | Choices of 6.4.1 | Done |
 
 The export rate limit (6.3 MUST) is done by `rateLimit` (WP10d).
 
@@ -822,6 +822,7 @@ Design:
   - What does not fit in a message (1428 by default, `--max-l4-payload-size` / `maxPacketSize`) is cut, and the record is not dropped; `dataLinkFrameSize` tells the original length. A whole Ethernet frame (1518) needs a limit of about 1600. Over UDP a message larger than the path MTU is fragmented (RFC 7011 section 10.3.3 advises against it), so use TCP or jumbo frames.
   - `dataLinkFrameSection` starts at the link layer; an error for an input that is not Ethernet.
   - `ipHeaderPacketSection` starts at the IP header, `ipPayloadPacketSection` after the IPv4 header (with options) or the fixed IPv6 header. Length 0 for a packet that is not IP, and for PPP / PFLOG inputs.
+  - `mplsLabelStackSection` starts at the top of the MPLS label stack (with enough `ieLength` it has octets of the payload too, as the IANA definition says), `mplsPayloadPacketSection` after the bottom label. They end where the IP packet under the labels ends, or with the frame when it is not IP (a pseudowire). The length is 0 without labels and for inputs other than Ethernet / Linux cooked; a stack cut before its bottom has no payload. `sectionOffset` is not supported (always 0).
   - A `cacheLayout` with a variable-length field needs other fields of 3 octets or more (padding of RFC 7011 section 3.3.1). NetFlow v1 / v5 / ntopng do not export them.
   - `dataLinkFrameSize` is the length of the received frame.
 - **`selectionSequenceId`**: numbered from 1 for each (ObservationPoint, SelectionProcess) in the order of the configuration. Exported only if the `cacheLayout` has it. A Packet Report without it does not meet PSAMP, which is warned at startup (it is not added, so that the Template is not changed implicitly).

@@ -214,7 +214,7 @@ ObservationPoint --0..*--> SelectionProcess --0..1--> Cache --0..*--> ExportingP
 
 | ID | 項目 | 現状と詳細 | 状態 |
 | --- | --- | --- | --- |
-| E1 | `immediateCache`（PSAMP 統合） | パケットごとに `cacheLayout` の IE を 1 レコードにする（`observationTime*` 322〜325 を含む。WP10b）。パケットの切り出し（312〜315）、`digestHashValue`、`selectionSequenceId`、Report Interpretation は実装済み。MPLS セクション（316, 317）は未（10b2-4） | 一部 |
+| E1 | `immediateCache`（PSAMP 統合） | パケットごとに `cacheLayout` の IE を 1 レコードにする（`observationTime*` 322〜325 を含む。WP10b）。パケットの切り出し（312〜315）、`digestHashValue`、`selectionSequenceId`、Report Interpretation は実装済み。MPLS セクション（316, 317）も実装済み | 済 |
 | E2 | `timeoutCache` | TCP FIN/RST で終了しない（`-t tcp.rst=0`, `tcp.fin=0`） | 済 |
 | E3 | `naturalCache` | TCP FIN/RST を猶予時間付きで終了 | 済 |
 | E4 | `permanentCache`, `exportInterval` | フローを残したまま定期エクスポート。満杯時は新フローを破棄し、満杯時点でログ出力＋破棄数を統計計上（WP10c） | 済 |
@@ -853,7 +853,7 @@ Cache は Layout の列を持つ。パケットはキー値がすべて取れる
 - **状態**: `[ ]` / **Commit**: `_______`
 - **WP10a `[x]`** (`9abb020`): `udpCollector` を 1 つ持つ `collectingProcess` を `-R` の入力にする（`localPort`、既定 4739。拡張 leaf `receiveBufferSize`、既定 4 MiB）。`observationPoint` の `ifName` / `offlineFile` とは併用できない。残り（`--collector`、アドレス、Template 管理など）はこの WP10 で扱う。
 - **WP10b `[x]`**: `immediateCache`。パケットごとに 1 レコードを作り、次の走査で出力する。`cacheLayout` は必須で、`isFlowKey` と Reverse IE は指定できない。`maxFlows` と `-t` は使わない。統計の `Flows` はパケットのレコード数。
-- **WP10b2 `[ ]`**: PSAMP Packet Report として残る項目（RFC 5476）: `dataLinkFrameSize` / `dataLinkFrameSection` / `ip*PacketSection`、`filterHash` の `digestOutput`、`selectionSequenceId` と Report Interpretation。`-v psamp` の置換はその後。
+- **WP10b2 `[x]`**: PSAMP Packet Report として残る項目（RFC 5476）: `dataLinkFrameSize` / `dataLinkFrameSection` / `ip*PacketSection`、`filterHash` の `digestOutput`、`selectionSequenceId` と Report Interpretation。`-v psamp` の置換はその後。
 - **WP10c `[x]`**: `permanentCache`。`exportInterval`（省略時 60 秒）ごとに、前回以降にパケットがあるフローを出力し、delta カウンタを 0 に戻す。`flowStart*` はフローの開始のまま、`flowEndReason` は 2（active timeout）。`cacheLayout` は必須で、`flowLookup: hash` はスロット衝突による期限切れをしない。カウンタが上限に達したフローは、削除せずにその時点で出力する。終了時と `expire-all` では全フローを出力して削除する。
 - **ExportingProcess 残り**: `fallback`（G5）、`sendBufferSize`（G9）、`maxPacketSize` 換算（G10）、`rateLimit`（G11）、`options` / `optionsTemplate*`（G12）、Selector 統計出力（D5）。
 - **`collectingProcess` マッピング（H1）**: `rsoftflowd.yang` の `deviation "/ipfix:ipfix/ipfix:collectingProcess"` を外し、`--collector` および `-R` の受信待受設定（アドレス・ポート・プロトコル・Observation Domain / Template 管理）を YANG 設定 `collectingProcess` に対応させる。
@@ -867,7 +867,7 @@ RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
 | 10b2-1 | パケット内容: `dataLinkFrameSection`（315）、`ipHeaderPacketSection`（313）、`ipPayloadPacketSection`（314）、`dataLinkFrameSize`（312） | 6.4.1 MUST | 済 |
 | 10b2-2 | `selectionSequenceId`（301）、`digestHashValue`（326、`filterHash` の `digestOutput`） | 6.4.1 MUST | 済 |
 | 10b2-3 | Report Interpretation: Selection Sequence、Selector、Selection Sequence Statistics（定期）、Accuracy | 6.5（前 3 つ MUST、Accuracy は 6.5.4 で SHOULD） | 済 |
-| 10b2-4 | `mplsLabelStackSection`（316）、`mplsPayloadPacketSection`（317） | 6.4.1 の選択肢 | 未 |
+| 10b2-4 | `mplsLabelStackSection`（316）、`mplsPayloadPacketSection`（317） | 6.4.1 の選択肢 | 済 |
 
 出力レート制限（6.3 MUST）は `rateLimit`（WP10d）で対応済み。
 
@@ -878,6 +878,7 @@ RFC 5476 の要件と分割。`immediateCache`（WP10b）が前提。
   - Message の上限（既定 1428、`--max-l4-payload-size` / `maxPacketSize`）に入らない分は切り詰める（レコードは破棄しない）。`dataLinkFrameSize` で元の長さが分かる。Ethernet フレーム全体（1518）を出すには上限を 1600 程度にする。UDP で経路の MTU を超えると IP フラグメントになるので（RFC 7011 10.3.3 節は避けるべきとする）、TCP かジャンボフレームを推奨する。
   - `dataLinkFrameSection` はリンク層の先頭から。データリンクがイーサネットでない入力ではエラー。
   - `ipHeaderPacketSection` は IP ヘッダの先頭から、`ipPayloadPacketSection` は IPv4 ヘッダ（オプション含む）/ IPv6 固定ヘッダの直後から。IP でないパケットと、データリンクが PPP / PFLOG の入力では長さ 0。
+  - `mplsLabelStackSection` は MPLS ラベルスタックの先頭から（`ieLength` が足りればペイロードも含む。IANA の定義）、`mplsPayloadPacketSection` はボトムラベルの直後から。中が IP なら IP パケットの終わりまで、そうでなければ（pseudowire など）フレームの終わりまで。ラベルがないパケット、イーサネット / Linux cooked 以外の入力では長さ 0。ボトムの前で切れたスタックのペイロードは長さ 0。`sectionOffset` には対応しない（常に 0）。
   - 可変長の項目を持つ `cacheLayout` は、ほかの項目が 3 オクテット以上必要（RFC 7011 3.3.1 節の padding の条件）。NetFlow v1 / v5 / ntopng では出力されない。
   - `dataLinkFrameSize` は受信したフレームの長さ。
 - **`selectionSequenceId`**: (観測点, SelectionProcess) ごとに、設定の順に 1 から割り当てる。`cacheLayout` に指定した場合だけ出力する。指定がない Packet Report は PSAMP の要件を満たさないので、起動時に警告する（Template を暗黙に変えないため、自動追加はしない）。

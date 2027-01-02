@@ -1232,7 +1232,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .flat_map(|l| &l.fields)
         .map(|f| match f.ie.id {
             315 => u32::from(f.max_octets),
-            313 | 314 => u32::from(f.max_octets) + 128,
+            313 | 314 | 316 | 317 => u32::from(f.max_octets) + 128,
             _ => 0,
         })
         .max()

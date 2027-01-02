@@ -15,6 +15,27 @@ pub const DLT_NULL: i32 = 0;
 pub const DLT_LOOP: i32 = 108;
 pub const DLT_PFLOG: i32 = 117;
 
+/// Where the MPLS label stack starts in a captured frame of `linktype`, after the VLAN tags;
+/// `None` when there is none, and for a link layer other than Ethernet and Linux cooked.
+pub fn mpls_stack_offset(linktype: i32, frame: &[u8]) -> Option<usize> {
+    let half = |at: usize| {
+        frame
+            .get(at..at + 2)
+            .map(|b| u16::from_be_bytes([b[0], b[1]]))
+    };
+    let mut offset = match linktype {
+        DLT_EN10MB => 14,
+        DLT_LINUX_SLL => 16,
+        _ => return None,
+    };
+    let mut ether_type = half(offset - 2)?;
+    while ether_type == 0x8100 || ether_type == 0x88a8 {
+        ether_type = half(offset + 2)?;
+        offset += 4;
+    }
+    matches!(ether_type, 0x8847 | 0x8848).then_some(offset)
+}
+
 /// Where the IP header starts in a captured frame of `linktype`, after the VLAN tags and
 /// the MPLS label stack; `None` when there is no IP header, and for PPP and PFLOG.
 pub fn ip_header_offset(linktype: i32, frame: &[u8]) -> Option<usize> {

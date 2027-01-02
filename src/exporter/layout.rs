@@ -736,6 +736,8 @@ impl LayoutEncoder {
                     let section = flow.report.as_deref().map_or(&[][..], |r| match id {
                         313 => &r.ip_header,
                         314 => &r.ip_payload,
+                        316 => &r.mpls_stack,
+                        317 => &r.mpls_payload,
                         _ => &r.frame,
                     });
                     let section = &section[..section.len().min(room)];
@@ -1296,7 +1298,7 @@ fn source_of(field: &Field, firsts: &[u16], place_of: &dyn Fn(u16) -> Option<usi
     match id {
         301 => Source::SelectionSequence,
         312 => Source::FrameSize,
-        313..=315 => Source::Section(field.ie.id),
+        313..=317 => Source::Section(field.ie.id),
         // The place is given by the caller.
         326 => Source::Digest(0),
         1 => Source::Octets,

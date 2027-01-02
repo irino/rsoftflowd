@@ -13,15 +13,15 @@ use crate::ie::{self, Ie};
 pub const REVERSE_ENTERPRISE_NUMBER: u32 = 29305;
 
 /// The elements that give an aggregate of a flow, and can not be a flow key.
-pub(crate) const AGGREGATES: [u16; 27] = [
+pub(crate) const AGGREGATES: [u16; 29] = [
     1, 2, 6, 10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 301, 312, 313, 314,
-    315, 322, 323, 324, 325, 326,
+    315, 316, 317, 322, 323, 324, 325, 326,
 ];
 
 /// The elements of a flow as a whole.  They have no reverse.
-const WHOLE_FLOW: [u16; 24] = [
-    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 301, 312, 313, 314, 315, 322,
-    323, 324, 325, 326,
+const WHOLE_FLOW: [u16; 26] = [
+    10, 14, 21, 22, 61, 136, 150, 151, 152, 153, 154, 155, 156, 157, 301, 312, 313, 314, 315, 316,
+    317, 322, 323, 324, 325, 326,
 ];
 
 /// The length in octets of a fixed-size Information Element, including the MPLS label stack
@@ -86,15 +86,16 @@ pub struct Field {
 
 /// The Field Length of a variable-length Information Element (RFC 7011 section 7).
 pub const VARIABLE_LENGTH: u16 = 65535;
-/// ipHeaderPacketSection, ipPayloadPacketSection and dataLinkFrameSection.
-pub(crate) const SECTIONS: [u16; 3] = [313, 314, 315];
+/// ipHeaderPacketSection, ipPayloadPacketSection, dataLinkFrameSection,
+/// mplsLabelStackSection and mplsPayloadPacketSection.
+pub(crate) const SECTIONS: [u16; 5] = [313, 314, 315, 316, 317];
 /// `ieLength` of a section that has none, and the largest one: the whole payload is not
 /// exported by default (RFC 5476 section 7).
 const DEFAULT_SECTION_OCTETS: u16 = 64;
 /// A jumbo frame.
 const MAX_SECTION_OCTETS: u16 = 9216;
 /// The elements of a Packet Report (RFC 5476 section 6.4), for an immediateCache.
-const REPORT_ELEMENTS: [u16; 10] = [301, 312, 313, 314, 315, 322, 323, 324, 325, 326];
+const REPORT_ELEMENTS: [u16; 12] = [301, 312, 313, 314, 315, 316, 317, 322, 323, 324, 325, 326];
 
 /// What the file says about a Layout besides its fields: the leaves of `cacheLayout` in
 /// `rsoftflowd.yang`, and `counterWatermark` of its Cache.

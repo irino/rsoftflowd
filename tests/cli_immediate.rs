@@ -87,6 +87,16 @@ fn each_packet_is_one_record_of_the_configured_fields() {
 /// Runs one immediateCache with the `fields` and a hash Selector with `digest`, and returns
 /// the output and the messages that were sent.
 fn report(name: &str, fields: &str, digest: bool) -> (std::process::Output, Vec<u8>) {
+    report_of(pcap(), name, fields, digest)
+}
+
+/// `report()` with the packets of `file`.
+fn report_of(
+    mut file: Vec<u8>,
+    name: &str,
+    fields: &str,
+    digest: bool,
+) -> (std::process::Output, Vec<u8>) {
     let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     socket
         .set_read_timeout(Some(Duration::from_millis(500)))
@@ -95,7 +105,6 @@ fn report(name: &str, fields: &str, digest: bool) -> (std::process::Output, Vec<
     let base = std::env::temp_dir().join(format!("rsoftflowd-{name}-{}", std::process::id()));
     let (pcap_path, config_path) = (base.with_extension("pcap"), base.with_extension("json"));
     // The frames have 6 octets of padding, which is not a part of the IP packet.
-    let mut file = pcap();
     let mut at = 24;
     while at < file.len() {
         file[at + 8] += 6;
@@ -224,4 +233,43 @@ fn the_selection_sequence_and_the_selectors_are_reported_before_the_packet_repor
         assert!(place(record).is_some(), "{messages:02x?}");
         assert!(place(record) < packet_report, "{messages:02x?}");
     }
+}
+
+/// `pcap()` with two MPLS labels before each IP packet.
+fn mpls_pcap() -> Vec<u8> {
+    let mut file = pcap();
+    let mut at = 24;
+    while at < file.len() {
+        file[at + 8] += 8;
+        file[at + 12] += 8;
+        file[at + 16 + 12..at + 16 + 14].copy_from_slice(&[0x88, 0x47]);
+        file.splice(at + 30..at + 30, [0, 1, 0, 64, 0, 2, 1, 64]);
+        at += 16 + usize::from(file[at + 8]);
+    }
+    file
+}
+
+#[test]
+fn a_packet_report_has_the_mpls_label_stack_and_what_is_below_it() {
+    let fields = r#"{"name": "i", "ieName": "selectionSequenceId"},
+        {"name": "s", "ieName": "mplsLabelStackSection", "ieLength": 10},
+        {"name": "p", "ieName": "mplsPayloadPacketSection", "ieLength": 100}"#;
+    let (out, messages) = report_of(mpls_pcap(), "mpls", fields, false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // The labels and 2 octets below them, then the 28 octets of the IP packet without the
+    // padding of the frame.
+    let mut record = vec![
+        0, 0, 0, 0, 0, 0, 0, 1, 10, 0, 1, 0, 64, 0, 2, 1, 64, 0x45, 0, 28,
+    ];
+    record.extend_from_slice(&[0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0]);
+    record.extend_from_slice(&[10, 0, 0, 1, 10, 0, 0, 2, 4, 0, 0, 53, 0, 8, 0, 0]);
+    assert!(contains(&messages, &record), "{messages:02x?}");
+
+    // Without labels both are empty.
+    let (out, messages) = report("no-mpls", fields, false);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        contains(&messages, &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0]),
+        "{messages:02x?}"
+    );
 }

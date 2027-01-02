@@ -22,7 +22,7 @@ use crate::common::{
 };
 use crate::expire::ExpireMode;
 use crate::packet_parser::ParsedPacket;
-use crate::packet_parser::ip_header_offset;
+use crate::packet_parser::{ip_header_offset, mpls_stack_offset};
 
 /// ipVersion: the address family of the packet.
 const IP_VERSION: u16 = 60;
@@ -38,6 +38,9 @@ const TCP_RST: u16 = 0x04;
 pub struct PacketReport {
     pub ip_header: Vec<u8>,
     pub ip_payload: Vec<u8>,
+    /// From the top of the MPLS label stack, and from after its bottom.
+    pub mpls_stack: Vec<u8>,
+    pub mpls_payload: Vec<u8>,
     pub frame: Vec<u8>,
     /// `dataLinkFrameSize`.
     pub frame_size: u16,
@@ -600,7 +603,9 @@ impl LayoutFlowTable {
     fn packet_report(&self, param: &FlowTrackParameters) -> PacketReport {
         let frame = self.frame.as_slice();
         let (mut header, mut payload): (&[u8], &[u8]) = (&[], &[]);
-        if let Some(ip) = ip_header_offset(self.frame_linktype, frame).map(|at| &frame[at..]) {
+        let mut ip_end = frame.len();
+        if let Some(at) = ip_header_offset(self.frame_linktype, frame) {
+            let ip = &frame[at..];
             let half = |at: usize| {
                 ip.get(at..at + 2)
                     .map_or(0, |b| usize::from(u16::from_be_bytes([b[0], b[1]])))
@@ -613,6 +618,18 @@ impl LayoutFlowTable {
             };
             header = &ip[..end.clamp(start, ip.len().max(start)).min(ip.len())];
             payload = header.get(start..).unwrap_or_default();
+            ip_end = at + header.len();
+        }
+        let (mut stack, mut below_stack): (&[u8], &[u8]) = (&[], &[]);
+        if let Some(at) = mpls_stack_offset(self.frame_linktype, frame) {
+            // The padding after an IP packet is not a part of it; where the packet under the
+            // labels is not IP, its end is not known.
+            stack = frame.get(at..ip_end.max(at)).unwrap_or_default();
+            // A stack that is cut before its bottom has no payload.
+            let labels = stack.chunks_exact(4).position(|label| label[2] & 1 != 0);
+            below_stack = labels
+                .and_then(|bottom| stack.get((bottom + 1) * 4..))
+                .unwrap_or_default();
         }
         let cut = |section: &[u8], id: u16| {
             let max = self.plan.section_octets(id);
@@ -621,6 +638,8 @@ impl LayoutFlowTable {
         PacketReport {
             ip_header: cut(header, 313),
             ip_payload: cut(payload, 314),
+            mpls_stack: cut(stack, 316),
+            mpls_payload: cut(below_stack, 317),
             frame: cut(frame, 315),
             frame_size: self.frame_length,
             selection_sequence: param.selection_sequence,
